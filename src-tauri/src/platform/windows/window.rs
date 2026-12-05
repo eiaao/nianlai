@@ -308,11 +308,11 @@ impl Placement {
     }
 }
 
-/// 呼出时的默认避让外形：必须与 src/lib/cards.ts 的 fanOutline() 逐值相同（推导见
+/// 呼出时的默认避让外形：必须与 src/lib/cards.ts 的 listOutline() 逐值相同（推导见
 /// src/lib/README.md），96 DPI 逻辑像素、窗口客户区坐标 (left, top, right, bottom)。
-/// 前端首次上报扇面外形时与此相同，avoid_update 判为无变化，窗口不滑动。
+/// 前端首次上报列表外形时与此相同，avoid_update 判为无变化，窗口不滑动。
 /// 已选清单、提示等临时元素按契约不计入外形。
-const DEFAULT_AVOID: (f64, f64, f64, f64) = (28.0, 27.0, 957.0, 529.0);
+const DEFAULT_AVOID: (f64, f64, f64, f64) = (96.0, 0.0, 744.0, 489.0);
 
 /// 内容相对光标行最后落在哪里（日志和前端用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -515,7 +515,7 @@ fn achieved(work: &RECT, row: Row, gap: i32, x: i32, y: i32, content: NativeRegi
     })
 }
 
-/// 呼出后的摆放状态：前端上报新的内容包围盒（比如从扇面变成摊开）时用它重新判断要不要挪。
+/// 呼出后的摆放状态：前端上报新的内容包围盒时用它重新判断要不要挪。
 #[derive(Debug, Clone, Copy)]
 pub struct Layout {
     work: RECT,
@@ -1830,51 +1830,51 @@ mod tests {
         ]
     }
 
-    // 默认避让外形 = 扇面（含拈起的最高一张）的真实外形，按 DPI 缩放。
+    // 默认避让外形 = 列表底板加阴影的真实外形，按 DPI 缩放。
     #[test]
-    fn default_avoid_is_the_fan_with_a_lifted_card() {
-        // 与 cards.ts fanOutline() 相同：{left 28, top 27, width 929, height 502}。
+    fn default_avoid_is_the_list() {
+        // 与 cards.ts listOutline() 相同：{left 96, top 0, width 648, height 489}。
         assert_eq!(
             default_content(960, 540, 96),
             NativeRegion {
-                left: 28,
-                top: 27,
-                right: 957,
-                bottom: 529
+                left: 96,
+                top: 0,
+                right: 744,
+                bottom: 489
             }
         );
         // 任何缩放下都与前端上报同一外形的换算结果相同，呼出后首次上报不会被判为变化。
-        let fan = Avoid {
-            left: 28.0,
-            top: 27.0,
-            width: 929.0,
-            height: 502.0,
+        let list = Avoid {
+            left: 96.0,
+            top: 0.0,
+            width: 648.0,
+            height: 489.0,
         };
         for dpi in [96u32, 120, 144, 168, 192] {
             let scale = dpi as f64 / 96.0;
             let (w, h) = ((960.0 * scale) as i32, (540.0 * scale) as i32);
             assert_eq!(
                 default_content(w, h, dpi),
-                clamp_content(convert_avoid(fan, scale).unwrap(), w, h),
+                clamp_content(convert_avoid(list, scale).unwrap(), w, h),
                 "dpi {dpi}"
             );
         }
         // 窗口被工作区压小：夹进窗口。
         assert_eq!(
-            default_content(900, 500, 96),
+            default_content(700, 450, 96),
             NativeRegion {
-                left: 28,
-                top: 27,
-                right: 900,
-                bottom: 500
+                left: 96,
+                top: 0,
+                right: 700,
+                bottom: 450
             }
         );
     }
 
-    // 问题 11：常见分辨率和缩放下，光标在上方或下方时扇面整块让开光标行；光标在正中时
-    // 外形太高（约占窗口 92%），除 1920×1080@100% 能放到上方外只能退到贴边覆盖，内容仍在工作区内。
+    // 问题 11：常见分辨率和缩放下，光标在上方或下方时列表整块让开光标行；光标在正中时
+    // 外形太高，上下可能都放不下：侧移到光标旁或贴边覆盖，内容仍在工作区内。
     #[test]
-    fn default_fan_clears_the_caret_row_unless_it_is_mid_screen() {
+    fn default_list_clears_the_caret_row_unless_it_is_mid_screen() {
         for screen in screens() {
             let (width, height) = panel_size(&screen.work, screen.dpi, screen.dpi);
             let gap = PANEL_GAP * screen.dpi as i32 / 96;
@@ -1892,7 +1892,7 @@ mod tests {
                     assert_eq!(rank, Some(2), "{} {name}: {fit:?} {p:?}", screen.name);
                 }
                 if name == "middle" && screen.name == "1920x1080@100%" {
-                    assert_eq!(fit, Fit::Above);
+                    assert_eq!(fit, Fit::Below);
                 }
             }
         }
@@ -1912,8 +1912,8 @@ mod tests {
     fn layout_for(screen: &Screen, row: Row) -> (Layout, NativeRegion) {
         let (width, height) = panel_size(&screen.work, screen.dpi, screen.dpi);
         let gap = PANEL_GAP * screen.dpi as i32 / 96;
-        let fan = default_content(width, height, screen.dpi);
-        let (p, fit) = place_content(&screen.work, row, gap, width, height, fan);
+        let list = default_content(width, height, screen.dpi);
+        let (p, fit) = place_content(&screen.work, row, gap, width, height, list);
         let layout = Layout {
             work: screen.work,
             row: Some(row),
@@ -1925,36 +1925,21 @@ mod tests {
             scale: screen.dpi as f64 / 96.0,
             fit,
         };
-        (layout, fan)
+        (layout, list)
     }
 
-    // 合并审查第 1 条：首次上报的扇面外形与默认外形相同（或落在其中）时不挪窗口。
+    // 合并审查第 1 条：首次上报的列表外形与默认外形相同，不挪窗口。
     #[test]
-    fn reporting_the_default_fan_or_a_smaller_shape_never_moves() {
+    fn reporting_the_default_list_never_moves() {
         for screen in screens() {
             for (name, row) in rows(&screen) {
-                let (layout, fan) = layout_for(&screen, row);
-                assert!(layout.adjust(fan).is_none(), "{} {name}", screen.name);
-                let lifted_less = NativeRegion {
-                    top: fan.top + 36,
-                    ..fan
-                };
-                assert!(
-                    layout.adjust(lifted_less).is_none(),
-                    "{} {name}",
-                    screen.name
-                );
-                let narrower = NativeRegion {
-                    left: fan.left + 80,
-                    right: fan.right - 20,
-                    ..fan
-                };
-                assert!(layout.adjust(narrower).is_none(), "{} {name}", screen.name);
+                let (layout, list) = layout_for(&screen, row);
+                assert!(layout.adjust(list).is_none(), "{} {name}", screen.name);
             }
         }
     }
 
-    // 摊开姿态（约 616×514 的一列）在 150% 下上下都放不下：退到侧边，至少不盖光标。
+    // 更窄的一列（约 616×514）在 150% 下上下都放不下：退到侧边，至少不盖光标。
     #[test]
     fn tall_spread_content_falls_back_to_the_side_then_overlap() {
         let screen = &screens()[2];
@@ -1997,7 +1982,7 @@ mod tests {
             bottom: 530,
         };
         let (layout, _) = layout_for(screen, row);
-        assert_eq!(layout.fit, Fit::Overlap, "150% 正中：扇面只能贴边覆盖");
+        assert_eq!(layout.fit, Fit::Overlap, "150% 正中：列表只能贴边覆盖");
         let (width, height) = (layout.width, layout.height);
         let column_w = scale_dpi(616.0, 144);
         let spread = NativeRegion {
@@ -2006,7 +1991,9 @@ mod tests {
             right: (width + column_w) / 2,
             bottom: height,
         };
-        let moved = layout.adjust(spread).expect("摊开后能侧移让开光标");
+        let moved = layout
+            .adjust(spread)
+            .expect("换成更窄的外形后能侧移让开光标");
         assert!(matches!(moved.fit, Fit::Right | Fit::Left));
         assert!(moved.adjust(spread).is_none(), "到位后不再来回挪");
         let centered = Layout {

@@ -174,40 +174,34 @@ const scenes = {
     for (const theme of ["light", "dark"]) {
       await openPanel(theme);
       await show();
-      await shot(theme === "light" ? "panel-fan" : "panel-fan-dark");
+      await shot(theme === "light" ? "panel-list" : "panel-list-dark");
     }
-  },
-  async spread() {
-    await openPanel();
-    await show();
-    await key("ArrowDown", 600);
-    await settle();
-    await shot("panel-spread");
   },
   async favorites() {
     await openPanel();
     await show();
-    await key("ArrowUp", 600);
+    await key("ArrowRight", 600);
     await settle();
     await shot("panel-favorites");
   },
   async preview() {
     await openPanel();
     await show();
-    for (let step = 0; step < 3; step += 1) await key("ArrowRight", 250);
+    for (let step = 0; step < 3; step += 1) await key("ArrowDown", 250);
     await key("Tab", 900);
     await settle();
     await shot("panel-preview");
   },
-  async demoFan() {
+  async demoList() {
     await openPanel();
     await record("demo-hand", async () => {
       await show(); await sleep(700);
-      for (const step of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"]) await key(step, 550);
-      await key("ArrowUp", 1100);
-      await key("ArrowUp", 900);
-      await key("ArrowDown", 1100);
-      await key("ArrowDown", 450); await key("ArrowDown", 450); await key("ArrowDown", 700);
+      for (const step of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) await key(step, 550);
+      await key("ArrowRight", 1100);
+      await key("ArrowDown", 600);
+      await key("ArrowLeft", 1100);
+      for (let step = 0; step < 6; step += 1) await key("ArrowDown", 300);
+      await sleep(400);
     });
   },
   async demoSearch() {

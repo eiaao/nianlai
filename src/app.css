@@ -17,5 +17,5 @@ button:disabled { cursor: default; }
 @media (forced-colors: active) {
   /* 高对比度下阴影会被去掉：选中的牌用系统高亮色描边，其余小件用文字色描边。 */
   .card[aria-selected="true"] .face { outline: 2px solid Highlight; outline-offset: -2px; }
-  .card .face, .tag, .back-head, .deck-top, .mat, .hint, .position, .statusbar, kbd { outline: 1px solid CanvasText; }
+  .card .face, .tabs, .mat, .hint, .position, .statusbar, kbd { outline: 1px solid CanvasText; }
 }

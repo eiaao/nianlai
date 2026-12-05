@@ -1,7 +1,6 @@
 <script lang="ts">
   import { displayHotkey, isMac, keyLabel } from "../platform";
-  // 一张牌 = 一个元素，两种姿态：扇面（竖牌）和摊开（横条）。位置、尺寸、旋转由 HandPanel 算好传进来，
-  // 姿态切换时同一个元素补间 translate / rotate / 宽高，两层内容交叉淡入（对象恒常性）。
+  // 一张牌 = 列表里的一行。位置和尺寸由 HandPanel 算好传进来，换选中、滚动时同一个元素补间 translate / 高度。
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView } from "../ipc";
   import type { PanelState } from "../state.svelte";
@@ -9,11 +8,11 @@
   import { GUIDE_CARD_COPY } from "../guideCards";
   import { PANEL_ACTION_COPY } from "../panelActions";
 
-  let { panel, item, index, kind, box, flat, selected, keycap, clip, delay, duration, inside }: {
-    panel: PanelState; item: HistoryItem; index: number; kind: CardKind; box: Box; flat: boolean; selected: boolean;
+  let { panel, item, index, kind, box, selected, keycap, clip, duration, inside }: {
+    panel: PanelState; item: HistoryItem; index: number; kind: CardKind; box: Box; selected: boolean;
     /** 键帽文字："1"…"7"、"Ctrl 1"…、"↵" 或空。 */
-    keycap: string; clip: string; delay: number; duration: number;
-    /** 松手位置是否还在手牌 / 一列里（在里面算取消、弹回）。 */
+    keycap: string; clip: string; duration: number;
+    /** 松手位置是否还在列表里（在里面算取消、弹回）。 */
     inside: (x: number, y: number) => boolean;
   } = $props();
 
@@ -63,8 +62,6 @@
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
   }
   function pointerMove(event: PointerEvent) {
-    panel.pointerMoved();
-    if (!press && !selected) panel.hoverSelect(index);
     if (!press || event.pointerId !== press.id) return;
     const x = event.clientX - press.x, y = event.clientY - press.y;
     if (!drag && Math.hypot(x, y) < 6) return;
@@ -79,7 +76,7 @@
     reset();
     // 拖动过就吞掉随后的 click：同一次按下只取用一次。
     dragged = wasDrag;
-    // 松在手牌 / 一列以外才粘贴；后端目前只能粘贴到原光标处。松回里面算取消，牌弹回原位。
+    // 松在列表以外才粘贴；后端目前只能粘贴到原光标处。松回里面算取消，牌弹回原位。
     if (out) panel.chooseByMouse(index, event);
   }
   function click(event: MouseEvent) {
@@ -89,16 +86,10 @@
 
   const style = $derived.by(() => {
     const x = box.x + (drag?.x ?? 0), y = box.y + (drag?.y ?? 0);
-    return `translate:${x}px ${y}px;rotate:${drag ? 0 : box.r}deg;width:${box.w}px;height:${box.h}px;`
-      + `--d:${duration}ms;--delay:${delay}ms;${clip && !drag ? `clip-path:${clip};` : ""}`;
+    return `translate:${x}px ${y}px;width:${box.w}px;height:${box.h}px;--d:${duration}ms;${clip && !drag ? `clip-path:${clip};` : ""}`;
   });
-  // 命中区域上报用的目标矩形（含旋转后的外接框）：过渡期间与当前位置取并集。
-  const target = $derived.by(() => {
-    const angle = Math.abs(box.r) * Math.PI / 180;
-    const w = box.w * Math.cos(angle) + box.h * Math.sin(angle), h = box.h * Math.cos(angle) + box.w * Math.sin(angle);
-    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
-    return `${cx - w / 2},${cy - h / 2},${cx + w / 2},${cy + h / 2}`;
-  });
+  // 命中区域上报用的目标矩形：过渡期间与当前位置取并集。
+  const target = $derived(`${box.x},${box.y},${box.x + box.w},${box.y + box.h}`);
 </script>
 
 {#snippet marked(value: string)}
@@ -107,7 +98,7 @@
 
 <div
   class="card k-{kind}"
-  class:flat class:on={selected} class:taken class:dragging={!!drag} class:favorite class:guide={guide !== null}
+  class:on={selected} class:taken class:dragging={!!drag} class:favorite class:guide={guide !== null}
   data-card-id={item.id}
   data-guide-id={item.guide_id}
   {style}
@@ -117,7 +108,6 @@
   aria-selected={selected}
   aria-label={`${keyLabel(keycap) || index + 1}，${item.title || firstLine(text) || KIND_NAME[kind]}${taken ? "，已选" : ""}`}
   tabindex="-1"
-  onpointerenter={() => { if (!press) panel.hoverSelect(index); }}
   onpointermove={pointerMove}
   onpointerdown={pointerDown}
   onpointerup={pointerUp}
@@ -128,62 +118,7 @@
   onauxclick={(event) => { if (event.button === 1 && !taken) { event.preventDefault(); panel.chooseByMouse(index, event); } }}
 >
   <div class="face">
-    <!-- 扇面牌面 -->
-    <div class="fan">
-      {#if guide}
-        <span class="kind">新手牌</span>
-        <div class="bd guide-body">
-          <strong>{guide.title}</strong>
-          {#if guide.id === "t1" || guide.id === "t2"}<p>{guide.body}</p>
-          {:else if guide.id === "t3"}
-            <div class="guide-key"><kbd>{displayHotkey(panel.hotkey)}</kbd></div>
-            <p><button type="button" data-guide-hotkey onpointerdown={(event) => event.stopPropagation()} onclick={(event) => { event.preventDefault(); event.stopPropagation(); void panel.openGuideHotkeySettings(item); }}>换一个</button></p>
-          {:else}
-            <div class="guide-switch"><input type="checkbox" role="switch" aria-label="开机时启动" data-guide-autostart checked={panel.autostart} disabled={!panel.autostartReady || panel.autostartBusy}
-              onpointerdown={(event) => event.stopPropagation()} onclick={(event) => event.stopPropagation()}
-              onchange={(event) => { event.stopPropagation(); const control = event.currentTarget; const requested = control.checked; control.checked = panel.autostart; void panel.setGuideAutostart(requested, item); }} />
-              <span>{panel.autostart ? "开着" : "关着"}</span></div>
-            <p>{panel.autostart ? `电脑开机后，拈来就在${isMac ? "菜单栏" : "托盘"}里等着。` : `要用时从${isMac ? "“应用程序”" : "开始菜单"}打开拈来。`}</p>
-            {#if panel.autostartError}<p class="guide-error" role="alert">{panel.autostartError}</p>{/if}
-          {/if}
-        </div>
-        <div class="foot">{keyLabel(isMac ? "Backspace" : "Delete")} 扔掉</div>
-      {:else}
-        {#if kind === "image"}
-          <div class="img">{#if image}<img src={image.url} alt="" draggable="false" />{/if}</div>
-        {/if}
-        <span class="kind">{#if item.title}{@render marked(item.title)}{:else}{KIND_NAME[kind]}{/if}</span>
-        <div class="bd">
-          {#if kind === "short"}
-            <div class="short" class:big={[...text.trim()].length <= 10}>{@render marked(text.trim() || "（空白）")}</div>
-          {:else if kind === "long"}
-            <div class="long">{@render marked(text.trim())}</div>
-          {:else if kind === "code"}
-            <pre>{@render marked(text)}</pre>
-          {:else if kind === "link" && link}
-            <div class="host">{@render marked(link.host)}</div>
-            <div class="path">{@render marked(link.prefix)}<b>{@render marked(link.tail)}</b></div>
-          {:else if kind === "color" && color}
-            <div class="cv"><i class="chip" style={`background:${color.hex}`}></i>
-              <div class="vals"><span class="hex">{@render marked(color.value)}</span><span class="sub">{color.format === "HEX" ? `RGB ${color.rgb.join(", ")}` : color.hex}</span>
-                <span class="sub hsl">HSL {color.hsl[0]}°, {color.hsl[1]}%, {color.hsl[2]}%</span></div></div>
-          {:else if kind === "file"}
-            <div class="files">
-              {#each item.file_names.slice(0, 5) as name}<div><i class="ext">{fileExt(name)}</i><span>{@render marked(name)}</span></div>{/each}
-              {#if item.file_names.length > 5}<div class="dim">还有 {item.file_names.length - 5} 个</div>{/if}
-            </div>
-          {:else if kind === "mail" && mail}
-            <div class="user">{@render marked(mail.user)}</div><div class="domain">@{@render marked(mail.domain)}</div>
-          {:else if kind === "number"}
-            <div class="number">{@render marked(text.trim())}</div>
-          {/if}
-        </div>
-        <div class="foot">{item.title ? "收藏" : meta}</div>
-        {#if showSeal}<i class="seal" aria-label="收藏">藏</i>{/if}
-      {/if}
-    </div>
-
-    <!-- 摊开的行面：单行；选中时展开 3–4 行 -->
+    <!-- 行面：单行；选中时展开 3–4 行 -->
     <div class="row">
       <span class="ks"></span>
       {#if action}
@@ -208,7 +143,7 @@
           <div class="guide-row action-row"><b>{action.title}</b><span>{action.body.replace("↵", keyLabel("↵"))}</span></div>
         {:else if guide}
           <div class="guide-row" class:has-error={guide.id === "t4" && !!panel.autostartError}><b>{guide.title}</b><span>{guide.id === "t3" ? displayHotkey(panel.hotkey) : guide.id === "t4" ? (panel.autostart ? `电脑开机后，拈来就在${isMac ? "菜单栏" : "托盘"}里等着。` : `要用时从${isMac ? "“应用程序”" : "开始菜单"}打开拈来。`) : guide.body}</span>
-            {#if selected && flat}
+            {#if selected}
               {#if guide.id === "t3"}<button type="button" data-guide-hotkey onpointerdown={(event) => event.stopPropagation()} onclick={(event) => { event.preventDefault(); event.stopPropagation(); void panel.openGuideHotkeySettings(item); }}>换一个</button>{/if}
               {#if guide.id === "t4"}<input type="checkbox" role="switch" aria-label="开机时启动" data-guide-autostart checked={panel.autostart} disabled={!panel.autostartReady || panel.autostartBusy}
                 onpointerdown={(event) => event.stopPropagation()} onclick={(event) => event.stopPropagation()}
@@ -217,7 +152,7 @@
             {/if}
           </div>
         {:else}
-        {#if !(selected && flat)}
+        {#if !selected}
           <div class="r1">
             {#if kind === "long"}<b>{@render marked(lines[0] ?? "")}</b>　<span class="dim">{@render marked(lines.slice(1).join("　"))}</span>
             {:else if kind === "link" && link}<b>{@render marked(link.host)}</b><span class="dim prefix">{@render marked(link.prefix)}</span><span class="tail">{@render marked(link.tail)}</span>
@@ -257,76 +192,29 @@
 </div>
 
 <style>
-  .card { position: absolute; left: 0; top: 0; transform-origin: 50% 100%; cursor: pointer; user-select: none;
-    transition: translate var(--d) cubic-bezier(.2,.8,.2,1) var(--delay), rotate var(--d) cubic-bezier(.2,.8,.2,1) var(--delay),
-      width var(--d) cubic-bezier(.2,.8,.2,1) var(--delay), height var(--d) cubic-bezier(.2,.8,.2,1) var(--delay); }
+  .card { position: absolute; left: 0; top: 0; cursor: pointer; user-select: none;
+    transition: translate var(--d) cubic-bezier(.2,.8,.2,1), width var(--d) cubic-bezier(.2,.8,.2,1), height var(--d) cubic-bezier(.2,.8,.2,1); }
   .card.dragging { transition: none; cursor: grabbing; }
-  .face { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; background: var(--hand-card); box-shadow: var(--hand-card-shadow); transition: border-radius var(--d), box-shadow 160ms; }
-  .on .face, .dragging .face { box-shadow: var(--hand-selected-shadow); }
-  .flat .face { border-radius: 8px; box-shadow: var(--hand-row-shadow); }
-  .flat.on .face { box-shadow: var(--hand-pop); }
+  .face { position: absolute; inset: 0; overflow: hidden; border-radius: 8px; background: var(--hand-card); box-shadow: var(--hand-row-shadow); transition: box-shadow 160ms; }
+  .on .face { box-shadow: var(--hand-pop); }
+  .dragging .face { box-shadow: var(--hand-selected-shadow); }
   .face::after { content: ""; position: absolute; inset: 0; z-index: 5; background: var(--hand-card-back); opacity: 0; transition: opacity 160ms; pointer-events: none; }
-  .flat:not(.on):not(.taken):hover .face::after { opacity: .5; }
-  /* 两层内容交叉：扇面层先淡出，行面层后 40% 淡入。 */
-  .fan { position: absolute; inset: 0; opacity: 1; transition: opacity 110ms linear calc(var(--delay) + var(--d) * .5); }
-  .row { position: absolute; inset: 0; z-index: 1; display: flex; align-items: flex-start; gap: 8px; padding: 7px 12px 0 8px; opacity: 0; transition: opacity 90ms linear var(--delay); }
-  .flat .fan { opacity: 0; transition-delay: var(--delay); }
-  .flat .row { opacity: 1; transition: opacity 100ms linear calc(var(--delay) + var(--d) * .6); }
+  .card:not(.on):not(.taken):hover .face::after { opacity: .5; }
+  .row { position: absolute; inset: 0; z-index: 1; display: flex; align-items: flex-start; gap: 8px; padding: 7px 12px 0 8px; }
 
-  .kc { position: absolute; left: 10px; top: 10px; z-index: 6; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--hand-key); color: var(--hand-ink);
-    box-shadow: inset 0 0 0 1px var(--hand-key-line), inset 0 -2px 0 var(--hand-key-line); font: 700 15px/26px var(--font-ui); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums;
-    transition: left var(--d) var(--delay), top var(--d) var(--delay); }
-  .flat .kc { left: 8px; top: 7px; }
+  .kc { position: absolute; left: 8px; top: 7px; z-index: 6; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--hand-key); color: var(--hand-ink);
+    box-shadow: inset 0 0 0 1px var(--hand-key-line), inset 0 -2px 0 var(--hand-key-line); font: 700 15px/26px var(--font-ui); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .kc:empty { visibility: hidden; }
   .kc small { margin-right: 4px; font-size: 12px; font-weight: 500; }
   .on .kc { background: var(--hand-seal); color: var(--hand-on-seal); box-shadow: inset 0 -2px 0 rgba(0,0,0,.22); }
   .taken .kc { opacity: .5; }
 
-  .kind { position: absolute; z-index: 2; left: 44px; right: 30px; top: 14px; overflow: hidden; color: var(--hand-ink-3); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-  .favorite .kind { color: var(--hand-ink-2); font-weight: 600; }
-  .bd { position: absolute; left: 12px; right: 12px; top: 46px; bottom: 32px; overflow: hidden; color: var(--hand-ink); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
-  .foot { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 8px; overflow: hidden; color: var(--hand-ink-3); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-  .seal { position: absolute; z-index: 3; right: 10px; top: 10px; width: 18px; height: 18px; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 12px/18px var(--font-display); font-style: normal; text-align: center; }
-  .short { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 15px; line-height: 22px; }
-  .short.big { font-size: 20px; font-weight: 500; line-height: 28px; }
-  .long { white-space: pre-wrap; mask-image: linear-gradient(#000 70%, transparent); }
-  .long::first-line { font-weight: 600; }
-  .bd pre, .r4 pre { margin: 0; font: 12px/18px var(--font-mono); white-space: pre; }
-  .host { font-size: 15px; font-weight: 700; line-height: 20px; }
-  .path { margin-top: 4px; color: var(--hand-ink-3); font-size: 12px; line-height: 18px; }
-  .path b, .tail { display: inline-block; color: var(--hand-ink); font-weight: 600; white-space: nowrap; }
-  .cv { display: flex; flex-direction: column; gap: 6px; }
-  .chip { width: 56px; height: 56px; display: block; flex: none; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--hand-line-strong); }
-  .vals { display: flex; flex-direction: column; min-width: 0; }
-  .hex { font: 600 15px/20px var(--font-mono); white-space: nowrap; }
-  .sub { color: var(--hand-ink-3); font-size: 12px; line-height: 16px; white-space: nowrap; }
-  .hsl { display: none; }
-  .on:not(.flat) .cv { flex-direction: row; align-items: center; gap: 12px; }
-  .on:not(.flat) .chip { width: 64px; height: 64px; }
-  .on:not(.flat) .hsl { display: block; }
-  .img { position: absolute; inset: 0; background: var(--hand-card-back); }
-  .img img, .thumb img, .thumb4 img { width: 100%; height: 100%; display: block; object-fit: cover; }
-  .k-image .kind, .k-image .foot { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
-  .files > div { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 22px; white-space: nowrap; }
-  .files span { overflow: hidden; text-overflow: ellipsis; }
-  .ext { flex: none; min-width: 32px; height: 18px; padding: 0 4px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--hand-line-strong); color: var(--hand-ink-2); font: 600 12px/18px var(--font-mono); font-style: normal; text-align: center; }
-  .user { font-size: 15px; font-weight: 700; line-height: 22px; }
-  .domain { color: var(--hand-ink-3); font-size: 13px; line-height: 20px; }
-  .number { height: 100%; display: flex; align-items: center; font: 500 15px/24px var(--font-mono); overflow-wrap: normal; word-break: keep-all; }
-
-  .guide-body { top: 44px; bottom: 29px; }
-  .guide-body > strong { display: block; margin-bottom: 8px; color: var(--hand-ink); font-size: 15px; line-height: 20px; }
-  .guide-body p { margin: 0; color: var(--hand-ink-2); font-size: 12px; line-height: 18px; }
-  .guide-body button, .guide-row button { min-height: 26px; padding: 2px 9px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card-back); color: var(--hand-ink); font-size: 12px; }
-  .guide-key { margin: 4px 0 10px; overflow: hidden; }
-  .guide-key kbd { display: inline-flex; max-width: 100%; padding: 4px 7px; overflow: hidden; border-radius: 4px; background: var(--hand-key); box-shadow: inset 0 0 0 1px var(--hand-key-line); font: 600 12px/18px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-  .guide-switch { display: flex; align-items: center; gap: 7px; margin: 2px 0 8px; color: var(--hand-ink-2); font-size: 12px; }
-  .guide-switch input, .guide-row input { width: 30px; height: 18px; flex: none; appearance: none; margin: 0; border: 1px solid var(--hand-line-strong); border-radius: 9px; background: var(--hand-card-back); cursor: pointer; }
-  .guide-switch input::after, .guide-row input::after { content: ""; display: block; width: 12px; height: 12px; margin: 2px; border-radius: 50%; background: var(--hand-ink-3); transition: translate 120ms; }
-  .guide-switch input:checked, .guide-row input:checked { border-color: var(--hand-seal); background: var(--hand-seal); }
-  .guide-switch input:checked::after, .guide-row input:checked::after { background: var(--hand-on-seal); translate: 12px 0; }
-  .guide-switch input:disabled, .guide-row input:disabled { cursor: default; opacity: .55; }
-  .guide-body .guide-error { margin-top: 5px; color: var(--state-critical); line-height: 15px; }
+  .guide-row button { min-height: 26px; padding: 2px 9px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card-back); color: var(--hand-ink); font-size: 12px; }
+  .guide-row input { width: 30px; height: 18px; flex: none; appearance: none; margin: 0; border: 1px solid var(--hand-line-strong); border-radius: 9px; background: var(--hand-card-back); cursor: pointer; }
+  .guide-row input::after { content: ""; display: block; width: 12px; height: 12px; margin: 2px; border-radius: 50%; background: var(--hand-ink-3); transition: translate 120ms; }
+  .guide-row input:checked { border-color: var(--hand-seal); background: var(--hand-seal); }
+  .guide-row input:checked::after { background: var(--hand-on-seal); translate: 12px 0; }
+  .guide-row input:disabled { cursor: default; opacity: .55; }
   .guide-row { display: flex; align-items: center; gap: 10px; min-width: 0; line-height: 26px; }
   .guide-row.has-error { flex-wrap: wrap; }
   .guide-row b { flex: none; }
@@ -350,16 +238,18 @@
   .t-file span { position: relative; top: 1px; }
   .t-number { border-radius: 0; box-shadow: inset 0 -1.5px 0 var(--hand-ink-2); font-size: 13px; }
   .swatch, .thumb { box-shadow: inset 0 0 0 1px var(--hand-line-strong); }
+  .thumb img, .thumb4 img { width: 100%; height: 100%; display: block; object-fit: cover; }
   .rb { flex: 1; min-width: 0; color: var(--hand-ink); font-size: 13px; line-height: 26px; }
   .k-short .rb { font-size: 15px; }
   .r1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .k-link .r1 { display: flex; min-width: 0; }
   .k-link .r1 b { flex: none; }
+  .tail { display: inline-block; color: var(--hand-ink); font-weight: 600; white-space: nowrap; }
   .prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .r4 { line-height: 20px; padding-top: 3px; }
   .lines { max-height: 84px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .lines::first-line { font-weight: 600; }
-  .r4 pre { line-height: 20px; max-height: 84px; overflow: hidden; }
+  .r4 pre { margin: 0; font: 12px/20px var(--font-mono); white-space: pre; max-height: 84px; overflow: hidden; }
   .r4 > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .r4 .lines { white-space: pre-wrap; }
   .small { font-size: 12px; }
@@ -378,16 +268,12 @@
   .taken .face { background: var(--hand-card-back); box-shadow: none; outline: 1.5px dashed var(--hand-line-strong); outline-offset: -1.5px; }
   .taken .face > :not(.hold) { opacity: .18; }
   .taken .mt { visibility: hidden; }
-  .tk { position: absolute; z-index: 7; left: 10px; top: 46px; height: 22px; padding: 0 8px; border-radius: 4px; background: var(--hand-paper); box-shadow: inset 0 0 0 1px var(--hand-line-strong); color: var(--hand-ink-2); font-size: 12px; line-height: 22px; }
-  .flat .tk { left: auto; right: 12px; top: 9px; }
-  .missing { position: absolute; z-index: 7; left: 10px; bottom: 28px; padding: 0 6px; border-radius: 3px; background: var(--state-critical-bg); color: var(--state-critical); font-size: 12px; line-height: 18px; }
-  .flat .missing { left: auto; right: 170px; bottom: auto; top: 11px; }
+  .tk { position: absolute; z-index: 7; right: 12px; top: 9px; height: 22px; padding: 0 8px; border-radius: 4px; background: var(--hand-paper); box-shadow: inset 0 0 0 1px var(--hand-line-strong); color: var(--hand-ink-2); font-size: 12px; line-height: 22px; }
+  .missing { position: absolute; z-index: 7; right: 170px; top: 11px; padding: 0 6px; border-radius: 3px; background: var(--state-critical-bg); color: var(--state-critical); font-size: 12px; line-height: 18px; }
   .drop { position: absolute; z-index: 8; left: 50%; bottom: -30px; translate: -50% 0; padding: 0 10px; border-radius: 12px; background: var(--hand-paper); box-shadow: var(--hand-pop); color: var(--hand-ink-2); font-size: 12px; line-height: 24px; white-space: nowrap; }
   .hold { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: 3px; background: var(--state-critical); transform-origin: left; animation: hold linear forwards; }
   @keyframes hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
   mark { padding: 0 1px; border-radius: 2px; background: var(--hand-mark); box-shadow: inset 0 -1.5px 0 var(--hand-line-strong); color: inherit; }
   /* 减少动画：位置尺寸直接到位，只留 100ms 淡入淡出。 */
-  :global(html[data-motion="none"]) .card, :global(html[data-reduce-motion="true"]) .card { transition-duration: 0ms; transition-delay: 0ms; }
-  :global(html[data-motion="none"]) .card .fan, :global(html[data-motion="none"]) .card .row,
-  :global(html[data-reduce-motion="true"]) .card .fan, :global(html[data-reduce-motion="true"]) .card .row { transition: opacity 100ms linear; }
+  :global(html[data-motion="none"]) .card, :global(html[data-reduce-motion="true"]) .card { transition-duration: 0ms; }
 </style>

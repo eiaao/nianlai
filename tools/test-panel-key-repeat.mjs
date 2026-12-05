@@ -491,20 +491,20 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
 
   await suite.test("方向和翻页键允许重复导航，确认还要等待其它已观察键抬起", async (context) => {
     const { panel } = await activatedPanel(context, PanelState, ipc);
-    keydown(panel, { key: "ArrowRight" });
-    keydown(panel, { key: "ArrowRight", repeat: true });
-    assert.equal(panel.selected, 3);
+    keydown(panel, { key: "ArrowDown" });
+    keydown(panel, { key: "ArrowDown", repeat: true });
+    assert.equal(panel.selected, 3, "按下和重复各走一条");
     keydown(panel, { key: "End" });
     keyup(panel, { key: "End" });
-    assert.equal(panel.selected, 6, "扇面里 End 停在第 7 张，不越出扇面");
+    assert.equal(panel.selected, 8, "End 到最后一条");
     keydown(panel, { key: "Home" });
     keyup(panel, { key: "Home" });
-    keydown(panel, { key: "ArrowRight" });
+    keydown(panel, { key: "ArrowDown" });
     assert.equal(panel.selected, 1);
     keydown(panel, { key: "Enter" });
     keyup(panel, { key: "Enter" });
     assert.deepEqual(ipc.calls, []);
-    keyup(panel, { key: "ArrowRight" });
+    keyup(panel, { key: "ArrowDown" });
     assert.deepEqual(ipc.calls, [{ command: "pasteItem", session: 37, id: 102, mode: "paste" }]);
   });
 
@@ -822,16 +822,16 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
 
   await suite.test("迟到的其它键或修饰键 keyup 不清除当前待选择的 held 证据", async (context) => {
     const { panel, advance } = await activatedPanel(context, PanelState, ipc);
-    keydown(panel, { key: "ArrowRight" });
+    keydown(panel, { key: "ArrowDown" });
     advance(1);
     keydown(panel, { key: "Enter", ctrlKey: true });
     keyup(panel, { key: "Enter", ctrlKey: true });
     keyup(panel, { key: "Control", code: "ControlLeft", timeStamp: 1000 });
-    keyup(panel, { key: "ArrowRight", timeStamp: 1000 });
+    keyup(panel, { key: "ArrowDown", timeStamp: 1000 });
     assert.deepEqual(ipc.calls, []);
     keyup(panel, { key: "Control", code: "ControlLeft" });
     assert.deepEqual(ipc.calls, []);
-    keyup(panel, { key: "ArrowRight" });
+    keyup(panel, { key: "ArrowDown" });
     assert.equal(ipc.calls.length, 1);
     assert.equal(ipc.calls[0].id, 103);
   });
@@ -868,7 +868,7 @@ async function createPanel(context, PanelState, ipc, options = {}) {
   await flush();
   if (!options.skipShown) {
     ipc.emit("shown", shown(options));
-    // 普通 quick 的夹具代表“搜索中”：搜索词非空，结果就是 searchItems（总是摊开）。
+    // 普通 quick 的夹具代表“搜索中”：搜索词非空，结果就是 searchItems。
     if (!options.interaction || options.interaction === "quick") { panel.mode = "search"; panel.query = "合成"; }
     panel.searchItems = items();
     panel.selected = 1;
@@ -1443,7 +1443,7 @@ test("普通 Quick 的 Tab 与 Esc 浮层分层键位", async (suite) => {
     assert.equal(panel.selected, start, "预览开着时不切换条目");
     assert.equal(panel.previewOpen, true);
     ipc.emit("key", { session: 37, key: "Tab" });
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
+    ipc.emit("key", { session: 37, key: "ArrowDown" });
     assert.equal(panel.selected, start + 1, "关掉预览后方向键照常切换");
   });
 
@@ -1470,16 +1470,16 @@ test("普通 Quick 的 Tab 与 Esc 浮层分层键位", async (suite) => {
     assert.equal(panel.previewOpen, true, "复制后预览和面板都不关");
   });
 
-  await suite.test("搜索模式 Space 仍交给输入框，手牌左右键始终换牌", async (context) => {
+  await suite.test("搜索模式 Space 仍交给输入框，列表上下键始终换牌", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     const before = panel.selected;
     const event = keydown(panel, { key: " ", code: "Space" });
     assert.equal(event.defaultPrevented, false);
     assert.deepEqual(ipc.calls, []);
     panel.mode = "quick";
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
+    ipc.emit("key", { session: 37, key: "ArrowDown" });
     assert.equal(panel.selected, before + 1);
-    ipc.emit("key", { session: 37, key: "ArrowLeft" });
+    ipc.emit("key", { session: 37, key: "ArrowUp" });
     assert.equal(panel.selected, before);
   });
 });
@@ -1505,7 +1505,6 @@ test("交互优化：收藏不占槽位、本次呼出不挪位置、删除可�
     const { panel } = await quick(context);
     assert.deepEqual(panel.filtered.slice(0, 3).map((item) => item.id), [108, 109, 101]);
     assert.deepEqual(panel.handSource.map((item) => item.id), [101, 102, 103, 104, 105, 106, 107]);
-    assert.equal(panel.fanItems.length, 7);
     ipc.emit("key", { session: 37, key: "1" });
     assert.deepEqual(ipc.calls, [{ command: "pasteItem", session: 37, id: 101, mode: "paste" }]);
   });
@@ -1521,7 +1520,7 @@ test("交互优化：收藏不占槽位、本次呼出不挪位置、删除可�
     assert.equal(panel.currentItem.id, 103);
     assert.equal(panel.currentItem.favorite, true);
     assert.equal(panel.handSource[2].id, 103, "数字与当前页键帽保持一致");
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
+    ipc.emit("key", { session: 37, key: "ArrowDown" });
     assert.equal(panel.currentItem.id, 104, "紧接着的方向键落在原来的下一条");
     panel.switchHandList("favorites");
     panel.selected = 0;
@@ -1783,73 +1782,63 @@ test("v10 手牌：分页、拈一叠、逐张放和数字搜索", async (suite)
   const { PanelState, ipc, cleanup } = await compilePanel();
   suite.after(cleanup);
 
-  await suite.test("扇面 → 摊开 → 扇面：同一批条目、顺序不变，选中项按规则保留", async (context) => {
+  await suite.test("列表：↑ ↓ 逐条、到头不动，Home / End、PgDn，顺序不变", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick";
     panel.selected = 3;
-    assert.equal(panel.pose, "fan");
     const order = panel.handSource.map((item) => item.id);
-    assert.deepEqual(panel.fanItems.map((item) => item.id), order.slice(0, 7));
     ipc.emit("key", { session: 37, key: "ArrowDown" });
-    assert.equal(panel.pose, "spread", "最近扇面 ↓ 摊开");
-    assert.equal(panel.currentItem.id, 104, "↓ 摊开后选中的还是同一张");
-    assert.deepEqual(panel.handSource.map((item) => item.id), order, "摊开不重排");
-    ipc.emit("key", { session: 37, key: "ArrowDown" });
-    assert.equal(panel.currentItem.id, 105, "摊开里 ↓ 逐条");
-    ipc.emit("key", { session: 37, key: "Escape" });
-    assert.equal(panel.pose, "fan");
-    assert.equal(panel.currentItem.id, 105, "收回后原来选中的在前 7 张里就保持选中");
-    assert.deepEqual(ipc.calls, []);
-    ipc.emit("key", { session: 37, key: "PageDown" });
-    assert.equal(panel.pose, "spread");
-    assert.equal(panel.selected, 7, "PgDn 摊开到第 8 条");
+    assert.equal(panel.currentItem.id, 105, "↓ 下一条");
+    ipc.emit("key", { session: 37, key: "ArrowUp" });
+    assert.equal(panel.currentItem.id, 104, "↑ 上一条");
+    assert.deepEqual(panel.handSource.map((item) => item.id), order, "移动不重排");
     ipc.emit("key", { session: 37, key: "Home" });
-    assert.equal(panel.pose, "fan");
-    assert.equal(panel.selected, 0, "第 8 条以后收回时回到第 1 张");
-    panel.selected = 6;
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
-    assert.equal(panel.pose, "spread", "第 7 张再按 → 摊开");
-    assert.equal(panel.selected, 7);
-    panel.selected = 0;
+    assert.equal(panel.selected, 0);
     ipc.emit("key", { session: 37, key: "ArrowUp" });
-    assert.equal(panel.pose, "fan", "第一条按 ↑ 收回");
-    assert.deepEqual(panel.handSource.map((item) => item.id), order);
-  });
-
-  await suite.test("← → 在扇面、摊开、搜索三种状态都是上一张 / 下一张", async (context) => {
-    const { panel } = await createPanel(context, PanelState, ipc);
-    const before = panel.selected;
-    const right = keydown(panel, { key: "ArrowRight" });
-    assert.equal(right.defaultPrevented, true, "搜索中 → 不移动输入光标");
-    assert.equal(panel.selected, before + 1);
-    keydown(panel, { key: "ArrowLeft" });
-    assert.equal(panel.selected, before);
-    panel.mode = "quick"; panel.selected = 2;
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
-    assert.equal(panel.selected, 3, "扇面");
-    panel.spreadOpen(3);
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
-    assert.equal(panel.selected, 4, "摊开");
-    ipc.emit("key", { session: 37, key: "ArrowLeft" });
-    assert.equal(panel.selected, 3);
-    assert.equal(panel.pose, "spread");
-  });
-
-  await suite.test("常用扇面：↑ ↓ 都回到最近，PgDn 才摊开（超过 7 张时）", async (context) => {
-    const list = items().map((item, index) => ({ ...item, favorite: true, favorite_position: index + 1 }));
-    const history = { items: [...list, { ...items()[0], id: 300 }], total: 10, recording: true, last_recorded_ms: null, store_status: null };
-    const { panel } = await createPanel(context, PanelState, ipc, { history });
-    panel.mode = "quick"; panel.selected = 0;
-    ipc.emit("key", { session: 37, key: "ArrowUp" });
-    assert.equal(panel.handList, "favorites");
+    assert.equal(panel.selected, 0, "第一条再按 ↑ 不动");
+    ipc.emit("key", { session: 37, key: "End" });
+    assert.equal(panel.selected, order.length - 1, "End 到最后一条");
     ipc.emit("key", { session: 37, key: "ArrowDown" });
-    assert.equal(panel.handList, "recent", "常用里 ↓ 只回到最近");
-    assert.equal(panel.pose, "fan");
-    ipc.emit("key", { session: 37, key: "ArrowUp" });
+    assert.equal(panel.selected, order.length - 1, "最后一条再按 ↓ 不动");
+    ipc.emit("key", { session: 37, key: "Home" });
     ipc.emit("key", { session: 37, key: "PageDown" });
-    assert.equal(panel.pose, "spread");
+    assert.ok(panel.selected > 1, "PgDn 翻一屏");
+    assert.deepEqual(ipc.calls, []);
+  });
+
+  await suite.test("← → 切换最近 / 收藏；没有收藏时给提示；搜索中留给输入框", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    assert.equal(panel.searching, true);
+    const before = panel.selected;
+    const event = keydown(panel, { key: "ArrowRight" });
+    assert.equal(event.defaultPrevented, false, "搜索中 ← → 移动输入光标");
+    assert.equal(panel.selected, before);
+    assert.equal(panel.handList, "recent");
+    panel.mode = "quick"; panel.query = "";
+    ipc.emit("key", { session: 37, key: "ArrowRight" });
+    assert.equal(panel.handList, "recent", "没有收藏就不切");
+    assert.match(panel.notice, /还没有收藏/);
+  });
+
+  await suite.test("收藏标签：← → 来回切，切过去从第一条开始；数字对应当前标签", async (context) => {
+    const list = items().map((item, index) => index < 3 ? { ...item, favorite: true, favorite_position: index + 1 } : item);
+    const history = { items: list, total: list.length, recording: true, last_recorded_ms: null, store_status: null };
+    const { panel } = await createPanel(context, PanelState, ipc, { history });
+    panel.mode = "quick"; panel.selected = 2;
+    assert.equal(panel.handList, "recent");
+    assert.deepEqual(panel.handSource.map((item) => item.id).slice(0, 2), [104, 105]);
+    ipc.emit("key", { session: 37, key: "ArrowRight" });
     assert.equal(panel.handList, "favorites");
-    assert.equal(panel.selected, 7);
+    assert.equal(panel.selected, 0);
+    assert.deepEqual(panel.handSource.map((item) => item.id), [101, 102, 103]);
+    ipc.emit("key", { session: 37, key: "ArrowRight" });
+    assert.equal(panel.handList, "favorites", "已经在收藏，再按 → 不动");
+    ipc.emit("key", { session: 37, key: "2" });
+    assert.deepEqual(ipc.calls.at(-1), { command: "pasteItem", session: 37, id: 102, mode: "paste" });
+    panel.busy = false;
+    ipc.emit("key", { session: 37, key: "ArrowLeft" });
+    assert.equal(panel.handList, "recent");
+    assert.equal(panel.currentItem.id, 104);
   });
 
   await suite.test("最近为空而常用有内容时落到常用", async (context) => {
@@ -1889,7 +1878,7 @@ test("v10 手牌：分页、拈一叠、逐张放和数字搜索", async (suite)
     panel.mode = "quick";
     panel.selected = 0;
     ipc.emit("key", { session: 37, key: "Space" });
-    ipc.emit("key", { session: 37, key: "ArrowLeft" });
+    ipc.emit("key", { session: 37, key: "ArrowUp" });
     ipc.emit("key", { session: 37, key: "Space" });
     assert.deepEqual(panel.stack.map((item) => item.id), [101]);
     ipc.emit("key", { session: 37, key: "Backspace" });
@@ -1944,7 +1933,6 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     // 搜索结果里 108、109 是常用：排在最前，自成一组；键帽从看得见的第一条开始数。
     panel.searchItems = items().map((item) => item.id >= 108 ? { ...item, favorite: true, favorite_position: item.id - 107 } : item);
     panel.selected = 0;
-    assert.equal(panel.pose, "spread");
     const keycap = (digit) => panel.handSource[panel.spread.visible[digit - 1]].id;
     assert.equal(keycap(1), 108);
     for (const digit of [1, 2, 3, 7]) {
@@ -2006,7 +1994,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.deepEqual(ipc.calls.at(-1), { command: "pasteItem", session: 37, id: before[0], mode: "paste" });
   });
 
-  await suite.test("Esc 逐层退出：看全 → 搜索 → 已选（可撤销）→ 摊开 → 收起", async (context) => {
+  await suite.test("Esc 逐层退出：看全 → 搜索 → 已选（可撤销）→ 收起", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] });
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.stack = items().slice(0, 2);
@@ -2017,7 +2005,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.equal(panel.query, "合成");
     keydown(panel, { key: "Escape" });
     assert.equal(panel.query, "", "第二下清空搜索");
-    assert.equal(panel.pose, "fan", "并收回扇面");
+    assert.equal(panel.handList, "recent", "并回到“最近”");
     assert.equal(panel.stack.length, 2);
     keydown(panel, { key: "Escape" });
     assert.equal(panel.stack.length, 0, "第三下清空已选");
@@ -2027,18 +2015,15 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.deepEqual(panel.stack.map((item) => item.id), [101, 102], "Ctrl+Z 恢复已选");
     panel.stack = [];
     keydown(panel, { key: "ArrowDown" });
-    assert.equal(panel.pose, "spread");
-    keydown(panel, { key: "Escape" });
-    assert.equal(panel.pose, "fan", "第四层收回扇面");
     assert.deepEqual(ipc.calls, []);
     keydown(panel, { key: "Escape" });
-    assert.deepEqual(ipc.calls, [{ command: "hidePanel", session: 37 }], "最后才收起面板");
+    assert.deepEqual(ipc.calls, [{ command: "hidePanel", session: 37 }], "最后收起面板");
   });
 
-  await suite.test("搜索框删空回到扇面后：数字直接取用、空格多选，字母仍是搜索", async (context) => {
+  await suite.test("搜索框删空回到“最近”后：数字直接取用、空格多选，字母仍是搜索", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.query = "";
-    assert.equal(panel.pose, "fan");
+    assert.equal(panel.searching, false);
     const space = keydown(panel, { key: " ", code: "Space" });
     assert.equal(space.defaultPrevented, true);
     assert.equal(panel.stack.length, 1);
@@ -2049,42 +2034,19 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.equal(ipc.calls.at(-1)?.id, panel.handSource[2].id);
   });
 
-  await suite.test("鼠标悬停：只有真实 pointermove 之后、且不忙不在看全时才改选中", async (context) => {
-    const { panel } = await createPanel(context, PanelState, ipc);
-    panel.mode = "quick"; panel.selected = 0;
-    panel.hoverSelect(3);
-    assert.equal(panel.selected, 0, "没有 pointermove 时静止的光标不改选中");
-    panel.pointerMoved();
-    panel.hoverSelect(3);
-    assert.equal(panel.selected, 3);
-    ipc.emit("key", { session: 37, key: "ArrowRight" });
-    panel.hoverSelect(1);
-    assert.equal(panel.selected, 4, "键盘换牌后要重新移动鼠标");
-    panel.pointerMoved(); panel.busy = true;
-    panel.hoverSelect(1);
-    assert.equal(panel.selected, 4, "busy 时不改");
-    panel.busy = false; panel.previewOpen = true;
-    panel.hoverSelect(1);
-    assert.equal(panel.selected, 4, "看全打开时不改");
-    panel.previewOpen = false;
-    panel.spreadOpen(4);
-    panel.hoverSelect(1);
-    assert.equal(panel.selected, 4, "摊开里悬停只加底色");
-  });
-
-  await suite.test("滚轮：扇面向下摊开，摊开里逐条，第一条再向上收回", async (context) => {
+  await suite.test("滚轮逐条，到头不动", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick"; panel.selected = 2;
-    panel.wheel(-1);
-    assert.equal(panel.pose, "fan");
-    panel.wheel(1);
-    assert.equal(panel.pose, "spread");
-    assert.equal(panel.selected, 2);
     panel.wheel(1);
     assert.equal(panel.selected, 3);
+    panel.wheel(-1);
+    assert.equal(panel.selected, 2);
     panel.selected = 0;
     panel.wheel(-1);
-    assert.equal(panel.pose, "fan");
+    assert.equal(panel.selected, 0);
+    panel.previewOpen = true;
+    panel.wheel(1);
+    assert.equal(panel.selected, 0, "看全打开时滚轮不换牌");
   });
 
   await suite.test("新复制和复用置顶不重排冻结手牌，下次呼出才采用新顺序", async (context) => {
@@ -2202,33 +2164,17 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     });
   });
 
-  await suite.test("首尾边界：扇面 PgUp 不动，摊开首条 PgUp、末条 PgDn 不动", async (context) => {
+  await suite.test("首尾边界：首条 PgUp、末条 PgDn 不动", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick"; panel.selected = 0;
     ipc.emit("key", { session: 37, key: "PageUp" });
-    assert.equal(panel.selected, 0);
-    assert.equal(panel.pose, "fan");
-    ipc.emit("key", { session: 37, key: "PageDown" });
-    assert.equal(panel.pose, "spread");
-    assert.equal(panel.selected, 7);
-    ipc.emit("key", { session: 37, key: "PageDown" });
-    assert.equal(panel.selected, 8, "翻一屏但不越过最后一条");
+    assert.equal(panel.selected, 0, "首条 PgUp 不动");
+    for (let step = 0; step < 4; step += 1) ipc.emit("key", { session: 37, key: "PageDown" });
+    assert.equal(panel.selected, 8, "翻屏不越过最后一条");
     ipc.emit("key", { session: 37, key: "PageDown" });
     assert.equal(panel.selected, 8, "末条 PgDn 不动");
-    ipc.emit("key", { session: 37, key: "End" });
-    assert.equal(panel.selected, 8);
-    ipc.emit("key", { session: 37, key: "PageUp" });
-    ipc.emit("key", { session: 37, key: "PageUp" });
+    for (let step = 0; step < 4; step += 1) ipc.emit("key", { session: 37, key: "PageUp" });
     assert.equal(panel.selected, 0);
-    ipc.emit("key", { session: 37, key: "PageUp" });
-    assert.equal(panel.selected, 0, "首条 PgUp 不动");
-    assert.equal(panel.pose, "spread", "PgUp 不收回");
-    // 不足 7 张时扇面 PgDn 没有第 8 条可去，不动。
-    panel.collapse();
-    panel.history = { ...panel.history, items: items().slice(0, 5) };
-    ipc.emit("shown", shown({ session: 38, history: { ...panel.history, items: items().slice(0, 5) } }));
-    ipc.emit("key", { session: 38, key: "PageDown" });
-    assert.equal(panel.pose, "fan");
   });
 
   await suite.test("已选的牌不响应数字和单击单独取用；删除时同步移出已选", async (context) => {
@@ -2258,16 +2204,14 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.equal(panel.stack.length, 2);
   });
 
-  await suite.test("避让外形：扇面 / 摊开各自固定，不随选中变化；拖牌时不带；没有手牌画面时为 null", async (context) => {
+  await suite.test("避让外形：列表固定，不随选中变化；拖牌时不带；没有手牌画面时为 null", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick"; panel.selected = 0;
-    const fan = { left: 28, top: 27, width: 929, height: 502 };
-    assert.deepEqual({ ...panel.avoidOutline }, fan);
-    for (const index of [3, 6]) { panel.selected = index; assert.deepEqual({ ...panel.avoidOutline }, fan, `拈起第 ${index + 1} 张时外形不变`); }
-    panel.spreadOpen(0);
-    assert.deepEqual({ ...panel.avoidOutline }, { left: 96, top: 0, width: 648, height: 540 });
-    panel.selected = 8;
-    assert.deepEqual({ ...panel.avoidOutline }, { left: 96, top: 0, width: 648, height: 540 });
+    const list = { left: 96, top: 0, width: 648, height: 489 };
+    assert.deepEqual({ ...panel.avoidOutline }, list);
+    for (const index of [3, 8]) { panel.selected = index; assert.deepEqual({ ...panel.avoidOutline }, list, `选中第 ${index + 1} 条时外形不变`); }
+    panel.switchHandList("favorites");
+    assert.deepEqual({ ...panel.avoidOutline }, list);
     panel.dragging = true;
     assert.equal(panel.avoidOutline, undefined, "拖牌期间不带 avoid");
     panel.dragging = false;
@@ -2315,25 +2259,23 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
   await suite.test("收起后清掉手牌画面，下一次 panel:shown 前不留旧牌", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick";
-    panel.spreadOpen(3);
-    assert.ok(panel.fanItems.length > 0);
+    panel.selected = 3;
+    assert.ok(panel.handSource.length > 0);
     ipc.emit("hidden", { session: 37 });
     assert.equal(panel.visible, false);
     assert.equal(panel.history.items.length, 0);
-    assert.equal(panel.fanItems.length, 0);
     assert.equal(panel.handSource.length, 0);
-    assert.equal(panel.pose, "fan");
+    assert.equal(panel.selected, 0);
     assert.equal(panel.query, "");
     ipc.emit("shown", shown({ session: 38, history: { items: items().slice(0, 3), total: 3, recording: true, last_recorded_ms: null, store_status: null } }));
-    assert.deepEqual(panel.fanItems.map((item) => item.id), [101, 102, 103]);
+    assert.deepEqual(panel.handSource.map((item) => item.id), [101, 102, 103]);
   });
 
   await suite.test("已选第 33 张在前端拦住并给出明确提示", async (context) => {
     const many = Array.from({ length: 40 }, (_, index) => ({ ...items()[0], id: 101 + index }));
     const history = { items: many, total: many.length, recording: true, last_recorded_ms: null, store_status: null };
     const { panel } = await createPanel(context, PanelState, ipc, { history });
-    panel.mode = "quick";
-    panel.spreadOpen(0);
+    panel.mode = "quick"; panel.selected = 0;
     for (let index = 0; index < 32; index++) panel.takeCurrent();
     assert.equal(panel.stack.length, 32);
     panel.selected = 32; panel.takeCurrent();
@@ -2406,17 +2348,9 @@ test("九种牌面判定与网址拆分（纯函数）", async (suite) => {
     assert.equal(cards.linkParts("https://a.com/x?q=1 y"), null);
   });
   await suite.test("避让外形的数值与推导", () => {
-    assert.equal(cards.HAND_TOP, 285);
-    assert.deepEqual(cards.fanOutline(), { left: 112 - 84, top: 285 - 30 - 212 - 16, width: 828 + 104 + 9 + 16 - 28, height: 285 + 244 - 27 });
-    assert.deepEqual(cards.fanOutline(), { left: 28, top: 27, width: 929, height: 502 });
-    assert.deepEqual(cards.spreadOutline(), { left: 96, top: 0, width: 648, height: 540 });
-    assert.deepEqual(cards.outlineFor("spread"), cards.spreadOutline());
-    // 扇面外形必须盖住拈起最大高度的第 1 张、牌堆和常用露头。
-    const lifted = cards.fanBox(0, 0, cards.LIFT_MAX_H);
-    const fan = cards.fanOutline();
-    assert.ok(fan.top <= lifted.y && fan.left <= lifted.x);
-    assert.ok(fan.left + fan.width >= cards.DECK_X + cards.DECK_W);
-    assert.ok(fan.top <= cards.backBox(3).y);
+    // 底板 112, 13, 616 × 460，四边各加 16px 阴影；上边裁到窗口内。
+    assert.deepEqual(cards.listOutline(), { left: 112 - 16, top: 0, width: 616 + 32, height: 13 + 460 + 16 });
+    assert.deepEqual(cards.listOutline(), { left: 96, top: 0, width: 648, height: 489 });
   });
   await suite.test("颜色值换算：rgb 输入附 HEX，HSL 正确", () => {
     const color = cards.colorValue("rgb(200, 67, 43)");
@@ -2424,17 +2358,7 @@ test("九种牌面判定与网址拆分（纯函数）", async (suite) => {
     assert.deepEqual(color.hsl, [9, 65, 48]);
     assert.deepEqual(cards.colorValue("#fff").rgb, [255, 255, 255]);
   });
-  await suite.test("拈起高度随内容：短内容不加高，最大 212", () => {
-    assert.equal(cards.liftHeight(text("短")), 176);
-    const tall = cards.liftHeight(text("x\n".repeat(20)));
-    assert.ok(tall > 176 && tall <= 212, "长文加高，但不超过 212");
-    assert.equal(cards.liftHeight({ kind: "图片", preview: "图片 1280×720", file_names: [] }), 212);
-    const box = cards.fanBox(6, 6, 200);
-    assert.equal(box.x + box.w, cards.ORIGIN_X + cards.HAND_W, "第 7 张右对齐，不越出手牌右边界");
-    assert.equal(cards.fanBox(0, 0, 200).x, cards.ORIGIN_X, "第 1 张左对齐");
-    assert.equal(box.w, 248);
-  });
-  await suite.test("摊开版面：选中项总在可视区，顶边不切半截，看得见的行连续", () => {
+  await suite.test("列表版面：选中项总在可视区，顶边不切半截，看得见的行连续", () => {
     const many = Array.from({ length: 40 }, (_, index) => ({ ...text(`第 ${index} 条`), id: index, copied_ms: 0 }));
     let scroll = 0;
     for (const selected of [0, 5, 12, 30, 39, 20, 3]) {
@@ -2458,12 +2382,11 @@ test("九种牌面判定与网址拆分（纯函数）", async (suite) => {
   });
 });
 
-test("v11 HandCard 两处藏印与普通点击接线", () => {
+test("v11 HandCard 藏印与普通点击接线", () => {
   const source = readFileSync(join(root, "src/lib/panel/HandCard.svelte"), "utf8");
-  assert.match(source, /<i class="seal" aria-label="收藏">藏<\/i>/);
   assert.match(source, /<i class="sl">藏<\/i>/);
-  assert.doesNotMatch(source, /<i class="seal"[^>]*>常<\/i>|<i class="sl">常<\/i>/);
-  for (const name of ["seal", "sl"]) {
+  assert.doesNotMatch(source, /<i class="sl">常<\/i>/);
+  for (const name of ["sl"]) {
     const rule = source.match(new RegExp(`\\.${name} \\{[^}]*\\}`))?.[0];
     assert.ok(rule, `缺少 .${name} 规则`);
     assert.match(rule, /width: 18px/);
@@ -2614,11 +2537,11 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
 // 这不是禁用词反向断言：每一项都是应当出现的完整新文案。
 const v11CopySources = {
   "src/lib/cards.ts": ['item.source || "来源不明"'],
-  "src/lib/panel/SearchBox.svelte": ['placeholder="搜文字和文件名"', '>拼完再搜</span>'],
+  "src/lib/panel/SearchBox.svelte": ['placeholder="直接打字搜索文字和文件名"', '>拼完再搜</span>'],
   "src/lib/panel/HandPanel.svelte": [
     '没找到“${panel.query}”', '找到 <b>{panel.filtered.length}</b> 张{#if !panel.currentItem?.action} · 第 {panel.selected + 1 - panel.searchActions.length} 张{/if}', '"打开设置"',
     '第 <b>{panel.selected + 1}</b> 张，共 {panel.handSource.length} 张', '{head.count} 张',
-    '换个短点的词试试。按 Esc 回到全部。', '还没复制过东西', '粘贴对应一张', '上一张 / 下一张', '<b>＋</b>', '设为收藏', '取消收藏',
+    '换个短点的词试试。按 Esc 回到全部。', '还没复制过东西', '粘贴对应一张', '"选择"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
   ],
   "src/lib/panel/Footer.svelte": [
     '>知道了</button>', '收藏的要按住 {panel.holdDelete.keys} 才删',
@@ -2690,10 +2613,6 @@ function handPanelBranch(className) {
   return match[0];
 }
 
-test("v11 D HandPanel 摊开空白行使用精确说明", () => {
-  assert.ok(handPanelBranch("blank-row").includes(': "复制点什么，它就出现在这里。"'));
-});
-
-test("v11 D HandPanel 扇面空白卡使用精确说明", () => {
-  assert.ok(handPanelBranch("blank-card").includes('<strong>复制点什么，<br>它就出现在这里。</strong>'));
+test("v11 D HandPanel 空白行使用精确说明", () => {
+  assert.ok(handPanelBranch("blank-row").includes(': "复制点什么，它就出现在这里。文字、图片、文件都可以。"'));
 });

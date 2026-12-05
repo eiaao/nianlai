@@ -1,17 +1,16 @@
 <script lang="ts">
-  // 手牌只有一个真实输入框；首键、输入法与焦点握手仍由 PanelState 独占。扇面时它看不见但仍在，摊开时在一列顶部。
+  // 手牌只有一个真实输入框；首键、输入法与焦点握手仍由 PanelState 独占。它在列表顶部。
   import type { PanelState } from "../state.svelte";
   let { panel }: { panel: PanelState } = $props();
 </script>
 
 <div class="search-box" class:active={panel.mode === "search"}>
-  <span class="label" aria-hidden="true">{panel.searching ? "搜索" : panel.handList === "favorites" ? "收藏" : "最近"}</span>
   <input
     bind:this={panel.input}
     bind:value={panel.query}
     type="search"
     aria-label="搜索最近和收藏"
-    placeholder="搜文字和文件名"
+    placeholder="直接打字搜索文字和文件名"
     readonly={panel.locked}
     tabindex={panel.locked ? -1 : 0}
     spellcheck="false"

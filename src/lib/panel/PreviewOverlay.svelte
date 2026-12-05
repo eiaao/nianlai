@@ -42,7 +42,8 @@
 {/if}
 
 <style>
-  .preview-overlay { position: absolute; z-index: 200; left: 50%; top: 38px; width: 440px; height: 440px; display: flex; flex-direction: column; min-width: 0; min-height: 0; transform: translateX(-50%); overflow: hidden; border-radius: 12px; background: var(--hand-card); color: var(--hand-ink); box-shadow: var(--hand-lift); animation: appear 160ms ease-out; }
+  /* 对齐列表底板（112, 13, 616 × 460）的中线，上下各留 10px。 */
+  .preview-overlay { position: absolute; z-index: 200; left: 420px; top: 23px; width: 440px; height: 440px; display: flex; flex-direction: column; min-width: 0; min-height: 0; transform: translateX(-50%); overflow: hidden; border-radius: 12px; background: var(--hand-card); color: var(--hand-ink); box-shadow: var(--hand-lift); animation: appear 160ms ease-out; }
   header { height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--hand-line); }
   .kind { min-width: 0; overflow: hidden; color: var(--hand-ink-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
   .zoom { display: inline-flex; margin-left: auto; overflow: hidden; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--hand-line); }
