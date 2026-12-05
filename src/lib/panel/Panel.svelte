@@ -12,7 +12,7 @@
   // 原生命中区域（SetWindowRgn）也是可见区域：外扩要盖住阴影，否则阴影被裁掉。
   const SHADOW_PAD = 16;
   let lastReport = "";
-  // 避让外形只在变化时发（同一姿态不变）；换会话后重发一次。
+  // 避让外形只在变化时发（它固定不变）；换会话后重发一次。
   let lastAvoid: { session: number; key: string } | null = null;
   type Rect = { left: number; top: number; right: number; bottom: number };
   const union = (a: Rect, b: Rect): Rect => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) });
@@ -81,7 +81,7 @@
 
   // 状态变化本身（显示 / 隐藏、拖动开始结束、新会话）也重报；会话变了强制重报。
   $effect(() => {
-    panel.visible; panel.queue; panel.dragging; panel.interaction; panel.pose; panel.avoidOutline;
+    panel.visible; panel.queue; panel.dragging; panel.interaction; panel.avoidOutline;
     panel.session;
     schedule();
   });
@@ -89,7 +89,7 @@
 
 <svelte:window onkeydown={panel.keydown} onkeyup={panel.keyup} onblur={panel.windowBlur} onfocus={panel.windowFocus} oncontextmenu={(event) => event.preventDefault()} />
 
-<div bind:this={stage} class="panel-shell" class:warming={panel.warming && !panel.visible} data-mode={panel.mode} data-list={panel.handList} data-pose={panel.pose} role="dialog" tabindex="-1" aria-label="拈来手牌">
+<div bind:this={stage} class="panel-shell" class:warming={panel.warming && !panel.visible} data-mode={panel.mode} data-list={panel.handList} role="dialog" tabindex="-1" aria-label="拈来手牌">
   {#if panel.queue && !panel.visible}
     <div class="queue-pill" data-hit role="status" aria-live="polite">
       <span class="queue-count">{panel.queue.error ? "!" : panel.queue.remaining}</span>

@@ -940,14 +940,14 @@ test("迷你预览读取真实设置，主内容按钮与设置变化自动演�
   const panelBefore = (await ipcCalls()).filter((call) => ["hide_panel", "open_settings", "frontend_ready", "set_hit_regions", "pause_hotkey"].includes(call.command)).length;
   await click('[data-action="demonstrate"]');
   await waitFor(() => preview("node.dataset.demoCount === '1'"), "预览内演示");
-  assert.equal(await preview("node.dataset.demoState"), "spread");
+  assert.equal(await preview("node.dataset.demoState"), "open");
   assert.equal((await calls()).length, savesBefore, "演示不写设置");
   assert.equal((await ipcCalls()).filter((call) => ["hide_panel", "open_settings", "frontend_ready", "set_hit_regions", "pause_hotkey"].includes(call.command)).length,
     panelBefore, "演示不触真实面板 IPC，也不暂停既有呼出键");
 
   await click('[data-setting="placement"] [data-value="center"]');
   await waitFor(() => preview("node.dataset.placement === 'center' && node.dataset.demoCount === '2'"), "设置变化自动演示");
-  assert.equal(await preview("node.dataset.demoState"), "spread");
+  assert.equal(await preview("node.dataset.demoState"), "open");
   await change('[data-setting="theme"]', "dark");
   await change('[data-setting="motion"]', "none");
   await waitFor(() => preview("node.dataset.placement === 'center' && node.dataset.theme === 'dark' && node.dataset.motion === 'none' && node.dataset.reducedMotion === 'true'"), "预览跟随真实设置");
@@ -2528,8 +2528,8 @@ test("Task9 真实六页三态截图、常用牌翻背、回收站八张摊开�
     for (const page of MAIN_PAGES) {
       await openVisualScene(page, state);
       if (page === "general") {
-        await clickButton("演示一次摊开");
-        await waitFor(() => cdp.evaluate(`document.querySelector("[data-mini-preview]")?.dataset.demoState === "spread"`), `${state.id} 通用页真实演示摊开`);
+        await clickButton("演示一次呼出");
+        await waitFor(() => cdp.evaluate(`document.querySelector("[data-mini-preview]")?.dataset.demoState === "open"`), `${state.id} 通用页真实演示呼出`);
         await settleVisual();
       }
       await captureShot(`${page}-${state.id}.png`, {

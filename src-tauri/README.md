@@ -94,9 +94,9 @@
 - `avoid: {left, top, width, height} | null`：当前姿态的避让外形，只用于定位。只有收到非空且与上次不同的 `avoid` 才重新判断位置，判断结果不比当前好就不动；省略或 null（例如拖牌时上报整窗区域）绝不挪窗口。需要挪时约 120ms 缓出移动，不激活、不改层次，并发 `panel:placement {caret, placement}`。
 - `session`（可省）：给出时只对当前会话生效；`scale` 旧参数仍接受但不再使用。
 
-呼出时的默认避让外形（`window.rs` 的 `DEFAULT_AVOID`）与前端 `src/lib/cards.ts` 的 `fanOutline()` 逐值相同，96 DPI 下为 `(left 28, top 27, right 957, bottom 529)`，推导见 `src/lib/README.md`。改任一侧都要同步另一侧。已选清单、提示等临时元素不计入外形。
+呼出时的默认避让外形（`window.rs` 的 `DEFAULT_AVOID`）与前端 `src/lib/cards.ts` 的 `listOutline()` 逐值相同，96 DPI 下为 `(left 96, top 0, right 744, bottom 489)`，推导见 `src/lib/README.md`。改任一侧都要同步另一侧。已选清单、提示等临时元素不计入外形。
 
-前端首次上报的扇面外形与它相同，不会触发移动。回退顺序：光标行下方 → 上方 → 侧边（不盖光标）→ 贴空间大的一侧覆盖；内容始终在工作区内，内容以外的透明部分可以伸出工作区。`panel:shown` 带 `caret`（光标行相对窗口的 CSS 坐标）和 `placement`。
+前端首次上报的列表外形与它相同，不会触发移动。回退顺序：光标行下方 → 上方 → 侧边（不盖光标）→ 贴空间大的一侧覆盖；内容始终在工作区内，内容以外的透明部分可以伸出工作区。`panel:shown` 带 `caret`（光标行相对窗口的 CSS 坐标）和 `placement`。
 
 ### 逐张粘贴停止
 

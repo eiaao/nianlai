@@ -148,27 +148,23 @@
     data-motion={preferences.motion}
     data-reduced-motion={reduceMotion ? "true" : "false"}
     data-demo-count={demoCount}
-    data-demo-state={demoCount ? "spread" : "stacked"}
+    data-demo-state={demoCount ? "open" : "idle"}
     aria-label="面板位置与动效预览"
   >
     <div class="mini-screen" aria-hidden="true">
       <div class="mini-document"><i></i><i></i><i></i><i></i></div>
       {#if placement === "caret"}<span class="mini-caret"></span>{:else if placement === "mouse"}<span class="mini-mouse">↖</span>{/if}
       {#key demoCount}
-        <div class:spread={demoCount > 0} class="mini-hand">
+        <div class:open={demoCount > 0} class="mini-hand">
           {#each [0, 1, 2, 3, 4] as index}
-            <span
-              class="mini-card"
-              class:selected={index === 0}
-              style={`--x:${(index - 2) * 44}px;--y:${Math.abs(index - 2) * 4}px;--r:${(index - 2) * 3}deg;--delay:${index * 30}ms`}
-            ><b>{index + 1}</b><i></i><i></i></span>
+            <span class="mini-card" class:selected={index === 0} style={`--delay:${index * 40}ms`}><b>{index + 1}</b><i></i></span>
           {/each}
         </div>
       {/key}
     </div>
     <div class="preview-caption">
       <span>当前呼出键 <kbd>{displayHotkey(hotkey.trim() || "Ctrl+`")}</kbd>。用按钮只在这里演示，不会打开真实面板。</span>
-      <button type="button" data-action="demonstrate" disabled={disabled} onclick={demonstrate}>演示一次摊开</button>
+      <button type="button" data-action="demonstrate" disabled={disabled} onclick={demonstrate}>演示一次呼出</button>
     </div>
   </div>
 
@@ -211,23 +207,22 @@
   .mini-document i:nth-child(4) { top: 104px; width: 152px; opacity: .45; }
   .mini-caret { position: absolute; left: 39%; top: 56px; width: 2px; height: 20px; background: var(--hand-ink); }
   .mini-mouse { position: absolute; right: 20%; top: 40px; color: var(--hand-ink); font-size: 20px; }
-  .mini-hand { position: absolute; left: 50%; top: 92px; width: 48px; height: 68px; transform: translate(-50%, -50%); }
-  .mini-preview[data-placement="caret"] .mini-hand { left: 42%; top: 108px; }
-  .mini-preview[data-placement="mouse"] .mini-hand { left: 74%; top: 96px; }
-  .mini-preview[data-placement="center"] .mini-hand { left: 50%; top: 96px; }
-  .mini-card { position: absolute; left: 0; top: 0; width: 48px; height: 68px; display: grid; align-content: start; gap: 8px; padding: 8px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card); box-shadow: var(--hand-row-shadow); opacity: 1; transform: rotate(var(--r)); }
-  .mini-hand:not(.spread) .mini-card.selected { z-index: 1; transform: translateY(-8px); }
+  .mini-hand { position: absolute; left: 50%; top: 42px; width: 120px; display: grid; gap: 3px; padding: 5px; transform: translateX(-50%); border-radius: 6px; background: var(--hand-paper); box-shadow: var(--hand-pop); }
+  .mini-preview[data-placement="caret"] .mini-hand { left: 40%; top: 80px; transform: none; }
+  .mini-preview[data-placement="mouse"] .mini-hand { left: 74%; top: 60px; }
+  .mini-preview[data-placement="center"] .mini-hand { left: 50%; top: 42px; }
+  .mini-card { height: 15px; display: flex; align-items: center; gap: 6px; padding: 0 6px; border: 1px solid var(--hand-line); border-radius: 3px; background: var(--hand-card); opacity: 1; }
   .mini-card.selected { border-color: var(--hand-seal); }
-  .mini-card b { color: var(--hand-seal); font: 600 12px var(--font-mono); }
-  .mini-card i { display: block; width: 100%; height: 4px; background: var(--hand-line-strong); }
-  .mini-card i:last-child { width: 64%; }
-  .mini-hand.spread .mini-card { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); animation: mini-spread 360ms cubic-bezier(.2, .9, .25, 1.2) var(--delay) both; }
-  .mini-preview[data-motion="soft"] .mini-hand.spread .mini-card { animation-duration: 220ms; animation-timing-function: ease-out; }
-  .mini-preview[data-reduced-motion="true"] .mini-hand.spread .mini-card { animation: none; opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
-  @keyframes mini-spread {
-    from { opacity: 0; transform: translate(0, 28px) scale(.4); }
-    to { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
-  }
+  .mini-card b { color: var(--hand-ink-2); font: 600 12px/1 var(--font-mono); }
+  .mini-card.selected b { color: var(--hand-seal); }
+  .mini-card i { display: block; flex: 1; height: 4px; border-radius: 2px; background: var(--hand-line-strong); }
+  .mini-card:nth-child(2n) i { flex: none; width: 56%; }
+  .mini-hand.open { animation: mini-open 200ms ease-out both; }
+  .mini-hand.open .mini-card { animation: mini-row 260ms cubic-bezier(.2, .8, .2, 1) var(--delay) both; }
+  .mini-preview[data-motion="soft"] .mini-hand.open .mini-card { animation-duration: 200ms; animation-timing-function: ease-out; }
+  .mini-preview[data-reduced-motion="true"] .mini-hand.open, .mini-preview[data-reduced-motion="true"] .mini-hand.open .mini-card { animation: none; }
+  @keyframes mini-open { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes mini-row { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: none; } }
   .preview-caption { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; color: var(--hand-ink-2); font-size: 12px; line-height: 1.6; }
   .preview-caption kbd { color: var(--hand-ink); font: 600 12px var(--font-mono); }
   .preview-caption button, .placement-options button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card); color: var(--hand-ink); font-size: 12px; }

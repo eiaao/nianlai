@@ -4,7 +4,7 @@ import { tick, untrack } from "svelte";
 import * as ipc from "./ipc";
 import type { GuideSettings, HistoryItem, HistorySnapshot, HitRegion, Outline, PanelInteraction, PasteMode, QueueState, SearchSelection, Timing, UnlistenFn } from "./ipc";
 import { applyPreferences, DEFAULT_PREFERENCES, normalizePreferences, type Preferences } from "./preferences";
-import { cardKind, FAN, outlineFor, pageStep, spreadLayout, timeGroup, type SpreadLayout } from "./cards";
+import { cardKind, FAN, listOutline, pageStep, spreadLayout, timeGroup, type SpreadLayout } from "./cards";
 import { dealtGuideItems, defaultGuideSettings, GUIDE_CARD_IDS, normalizePanelGuide } from "./guideCards";
 import { matchedActionItems } from "./panelActions";
 import { isMac, keyLabel, normalizePanelKey, primary, queueErrorMessage, secondary } from "./platform";
@@ -55,9 +55,6 @@ type DomChoice = {
 type QueueSubmission = { session: number; ids: number[]; automatic: boolean };
 
 export const formatTime = (millis: number) => new Date(millis).toLocaleTimeString("zh-CN", { hour12: false });
-
-/** 两种姿态：fan 扇面（最近 7 张）；spread 摊开（同一批牌放平成一列）。搜索时总是摊开。 */
-export type Pose = "fan" | "spread";
 
 /** 逐张放正常结束（放完、取消、Esc）的停止原因；其余算异常停止。 */
 const QUEUE_NORMAL_STOPS = new Set(["done", "cancelled", "escape"]);
@@ -114,17 +111,13 @@ export class PanelState {
   private queueErrorTimer: ReturnType<typeof setTimeout> | null = null;
   // Esc 清空已选后留 5 秒，Ctrl+Z 可以恢复。
   private stackUndo: { items: HistoryItem[]; session: number; timer: ReturnType<typeof setTimeout> } | null = null;
-  #pose = $state<Pose>("fan");
-  /** 搜索词非空时才算在搜索；搜索模式下清空搜索词就回到扇面的两手牌。 */
+  /** 搜索词非空时才算在搜索；搜索模式下清空搜索词就回到“最近”列表。 */
   searching = $derived(this.mode === "search" && this.query !== "");
-  pose = $derived<Pose>(this.searching ? "spread" : this.#pose);
   // 本次呼出的“现在”：时间分组和相对时间在一次呼出里保持稳定。
   openedAt = $state(Date.now());
   // 拖动一张牌期间为 true：Panel 把命中区域临时扩到整个窗口，牌不会被窗口区域裁掉。
   dragging = $state(false);
-  // 只有真实 pointermove 之后悬停才改选中；键盘换牌后清零，避免静止的光标把选中抢回去。
-  private pointerArmed = false;
-  // 摊开的滚动位置只由选中项推动（逐条、翻屏），不是独立滚动条；见 spread。
+  // 列表的滚动位置只由选中项推动（逐条、翻屏），不是独立滚动条；见 spread。
   private spreadScroll = 0;
   queue = $state<QueueState | null>(null);
   // 等后端用 queue:changed 确认本次提交已入队，再清理仍与提交快照相同的 stack。
@@ -214,9 +207,6 @@ export class PanelState {
   handSource = $derived(this.interaction === "passive" ? []
     : this.searching ? this.searchWithActions : this.handList === "favorites" ? this.favoriteItems : this.recentWithGuides);
   visibleItems = $derived(this.interaction === "passive" ? this.visibleOrder.items : this.handSource);
-  /** 扇面上的牌（最多 7 张）。 */
-  fanItems = $derived(this.handSource.slice(0, FAN));
-  backItems = $derived(this.pose === "spread" ? [] : (this.handList === "favorites" ? this.recentItems : this.favoriteItems).slice(0, FAN));
   currentItem = $derived(this.visibleItems[this.selected] ?? null);
   kinds = $derived(this.handSource.map((item) => cardKind(item)));
   /** 本次呼出期间新复制的条数：不插进冻结的手牌，只给轻提示，下次呼出再重排。 */
@@ -228,30 +218,28 @@ export class PanelState {
   groupOf = (item: HistoryItem): string => item.action ? "操作"
     : this.searching && item.favorite ? "收藏" : timeGroup(item.copied_ms, this.openedAt);
   /**
-   * 摊开的版面（行位置、分组标题、滚动、看得见的行）。滚动只由选中项推动，
+   * 列表的版面（行位置、分组标题、滚动、看得见的行）。滚动只由选中项推动，
    * 所以这里顺手记下新的滚动量；同样的输入重复计算结果不变。
    */
-  spread = $derived.by((): SpreadLayout | null => {
-    if (this.pose !== "spread") return null;
+  spread = $derived.by((): SpreadLayout => {
     const groups = this.searching || this.handList === "recent" ? this.groupOf : null;
     const layout = spreadLayout(this.handSource, this.selected, this.spreadScroll, groups, this.kinds);
     this.spreadScroll = layout.scroll;
     return layout;
   });
   /**
-   * 上报给后端的避让外形（见 cards.ts 的 fanOutline / spreadOutline）：同一姿态固定不变。
+   * 上报给后端的避让外形（见 cards.ts 的 listOutline）：固定不变。
    * 拖牌期间是 undefined（不带 avoid，后端不因拖动挪窗口）；没有手牌画面（激活中、终止提示、被动提示）时为 null。
    */
   avoidOutline = $derived.by((): Outline | null | undefined => {
     if (this.dragging) return undefined;
     if (!this.visible || !this.interactive) return null;
-    return outlineFor(this.pose);
+    return listOutline();
   });
-  /** 数字 n 对应的条目：扇面是第 n 张；摊开是当前看得见的第 n 条（键帽随滚动重排）。 */
+  /** 数字 n 对应的条目：当前看得见的第 n 条（键帽随滚动重排）。 */
   digitTarget(digit: number): number | undefined {
     if (!Number.isInteger(digit) || digit < 1 || digit > FAN) return undefined;
-    if (this.pose === "spread") return this.spread?.visible[digit - 1];
-    return digit - 1 < this.fanItems.length ? digit - 1 : undefined;
+    return this.spread.visible[digit - 1];
   }
   private sourceIndex(id: number | undefined) { return id === undefined ? -1 : this.visibleItems.findIndex((item) => item.id === id); }
 
@@ -303,7 +291,7 @@ export class PanelState {
       const value = this.query;
       const revision = this.searchRevision;
       // 输入法组合中框里是拼音，先不搜；上屏后 compositionend 会再触发一次。
-      // 搜索词删空不发请求：回到扇面的两手牌，并让在途回复作废。
+      // 搜索词删空不发请求：回到“最近”列表，并让在途回复作废。
       if (this.visible && this.interactive && this.mode === "search" && !this.composing) untrack(() => {
         void revision;
         if (value) void this.search(value);
@@ -317,7 +305,7 @@ export class PanelState {
       if (count && index >= count) this.selected = count - 1;
     });
 
-    // 搜索词删空（Backspace 删到底）= 收回扇面，和 Esc 一致。
+    // 搜索词删空（Backspace 删到底）= 回到“最近”列表，和 Esc 一致。
     let wasSearching = false;
     $effect(() => {
       const searching = this.searching;
@@ -333,7 +321,6 @@ export class PanelState {
   }
 
   private leaveSearchResults() {
-    this.#pose = "fan";
     this.spreadScroll = 0;
     this.handList = "recent";
     this.selected = 0;
@@ -967,7 +954,7 @@ export class PanelState {
         // 一叠的普通 Enter / Ctrl+Enter / Ctrl+Shift+Enter 都是有效提交；Shift+Enter 始终只复制单张。
         if (!(key.key === "Enter" && (!key.shiftKey || primary(key)))) return null;
       } else if (!(key.key === "Enter" && !(primary(key) && key.shiftKey)) && !(primary(key) && /^[1-7]$/.test(key.key))
-        // 搜索框空着（回到扇面）时数字不再是输入，直接取用对应的牌。
+        // 搜索框空着（回到“最近”列表）时数字不再是输入，直接取用对应的牌。
         && !(!this.searching && !primary(key) && !key.shiftKey && /^[1-7]$/.test(key.key))) return null;
     } else if (event.type === "click" || event.type === "auxclick" || event.type === "pointerup") {
       const pointer = event as MouseEvent;
@@ -1013,79 +1000,40 @@ export class PanelState {
     }
   }
 
-  /** ← → 和摊开里的 ↑ ↓：上一张 / 下一张。扇面在第 7 张再往后 = 摊开到第 8 条。 */
+  /** ↑ ↓：上一条 / 下一条（看全打开时 ← → 也是）；到头不动。 */
   move = (offset: number) => {
     if (this.holdDelete) this.clearHold();
     const count = this.handSource.length;
     if (!count) return;
-    if (this.pose === "fan") {
-      const limit = Math.min(FAN, count);
-      const next = this.selected + offset;
-      if (next >= limit) {
-        if (offset > 0 && count > FAN && !this.previewOpen) this.spreadOpen(FAN);
-        else this.selected = limit - 1;
-        return;
-      }
-      this.selected = Math.max(0, next);
-      return;
-    }
     this.selected = Math.max(0, Math.min(count - 1, this.selected + offset));
   };
 
-  /** 扇面 → 摊开；index 是摊开后选中的条目。越界（没有那么多条）时不动。 */
-  spreadOpen = (index = this.selected) => {
-    if (this.previewOpen || this.pose === "spread") return;
-    const count = this.handSource.length;
-    if (!count || index < 0 || index >= count) return;
-    if (this.holdDelete) this.clearHold();
-    this.spreadScroll = 0;
-    this.#pose = "spread";
-    this.selected = index;
-  };
-
-  /** 摊开 → 扇面：原来选中的在前 7 张里就保持选中，否则回到第 1 张。 */
-  collapse = () => {
-    if (this.#pose !== "spread" || this.searching) return;
-    if (this.holdDelete) this.clearHold();
-    this.#pose = "fan";
-    this.spreadScroll = 0;
-    if (this.selected >= FAN) this.selected = 0;
-  };
-
+  /** ← →：在“最近”和“收藏”两个标签之间切换；搜索、看全打开时不切。没有收藏时给一句提示。 */
   switchHandList = (list: "recent" | "favorites") => {
-    if (this.searching || this.pose !== "fan" || this.handList === list || this.previewOpen) return;
-    if (list === "favorites" && !this.favoriteItems.length) return;
+    if (this.searching || this.handList === list || this.previewOpen) return;
+    if (list === "favorites" && !this.favoriteItems.length) {
+      this.showNotice(`还没有收藏：选中一条按 ${keyLabel("Ctrl+D")} 收藏`);
+      return;
+    }
     this.clearHold();
     this.handList = list;
+    this.spreadScroll = 0;
     this.selected = 0;
   };
 
-  /** 摊开里翻一屏（可见条数 − 1）；已在首尾时不动。 */
+  /** 翻一屏（可见条数 − 1）；已在首尾时不动。 */
   page = (direction: 1 | -1) => {
-    if (this.pose !== "spread" || this.previewOpen) return;
+    if (this.previewOpen) return;
     const count = this.handSource.length;
     if (!count) return;
     const target = Math.max(0, Math.min(count - 1, this.selected + direction * pageStep(this.spread)));
     if (target !== this.selected) { if (this.holdDelete) this.clearHold(); this.selected = target; }
   };
 
-  /** 滚轮：扇面向下 = 摊开；摊开里逐条，第一条再向上 = 收回。 */
+  /** 滚轮：逐条。 */
   wheel = (direction: 1 | -1) => {
     if (!this.visible || !this.interactive || this.busy || this.pendingDom || this.previewOpen || this.dragging) return;
-    if (this.pose === "fan") { if (direction > 0) this.spreadOpen(this.selected); return; }
-    if (direction < 0 && !this.searching && this.selected === 0) { this.collapse(); return; }
     this.move(direction);
-  };
-
-  /** 真实的鼠标移动之后，悬停才允许改选中。 */
-  pointerMoved = () => { this.pointerArmed = true; };
-
-  /** 扇面悬停拈起；忙、等待结果、看全打开、拖动或键盘刚换过牌时不改。摊开里悬停只加底色。 */
-  hoverSelect = (index: number) => {
-    if (!this.pointerArmed || !this.visible || !this.interactive || this.busy || this.pendingDom || this.awaitingRelease
-      || this.previewOpen || this.dragging || this.pose !== "fan" || this.holdDelete?.phase === "holding") return;
-    const item = this.handSource[index];
-    if (item && index < FAN && !this.isTaken(item.id)) this.selected = index;
   };
 
   // 鼠标取用入口：按设置把左键 / 中键换成粘贴模式，再走与键盘相同的 choose；“不做额外操作”只选中该条。
@@ -1172,8 +1120,7 @@ export class PanelState {
     }
     this.dropStackUndo();
     this.stack = [...this.stack, item];
-    const limit = this.pose === "fan" ? Math.min(FAN, this.handSource.length) : this.handSource.length;
-    const next = this.handSource.findIndex((entry, index) => index > this.selected && index < limit && !this.isTaken(entry.id));
+    const next = this.handSource.findIndex((entry, index) => index > this.selected && !this.isTaken(entry.id));
     if (next >= 0) this.selected = next;
   };
 
@@ -1183,7 +1130,7 @@ export class PanelState {
     this.dropStackUndo();
     this.stack = this.stack.slice(0, -1);
     const index = this.sourceIndex(item.id);
-    if (index >= 0 && (this.pose === "spread" || index < FAN)) this.selected = index;
+    if (index >= 0) this.selected = index;
   };
 
   /** Esc 清空已选：留 5 秒可用 Ctrl+Z 恢复。 */
@@ -1277,47 +1224,29 @@ export class PanelState {
     return true;
   }
 
-  /** Esc 逐层退出：看全 → 搜索（清空并收回扇面）→ 已选（清空，可撤销）→ 摊开（收回扇面）。返回是否消耗了这次 Esc。 */
+  /** Esc 逐层退出：看全 → 搜索（清空，回到“最近”）→ 已选（清空，可撤销）。返回是否消耗了这次 Esc；没消耗就收起面板。 */
   private escapeLayer() {
     if (this.previewOpen) { this.previewOpen = false; return true; }
     if (this.clearSearchForEscape()) return true;
     if (this.stack.length) { this.clearStack(); return true; }
-    if (this.pose === "spread") { this.collapse(); return true; }
     return false;
   }
 
   navigate = (key: string, event?: KeyboardEvent) => {
     if (!this.visible || !this.interactive) return;
-    // 键盘换牌后，静止的鼠标光标不能把选中抢回去。
-    this.pointerArmed = false;
     if (key === "Tab") { this.togglePreview(); return; }
     if (this.previewOpen && (key === "ArrowLeft" || key === "ArrowRight")) { this.move(key === "ArrowLeft" ? -1 : 1); return; }
     if (this.scrollPreview(key)) return;
-    const spread = this.pose === "spread";
     switch (key) {
       case "Space": this.takeCurrent(); break;
-      case "ArrowLeft": this.move(-1); break;
-      case "ArrowRight": this.move(1); break;
-      case "ArrowUp":
-        if (spread) { if (!this.searching && this.selected === 0) this.collapse(); else this.move(-1); }
-        else this.switchHandList(this.handList === "favorites" ? "recent" : "favorites");
-        break;
-      case "ArrowDown":
-        // ↓ 在常用扇面里只做“回到最近”，在最近扇面里才摊开。
-        if (spread) this.move(1);
-        else if (this.handList === "favorites") this.switchHandList("recent");
-        else this.spreadOpen(this.selected);
-        break;
-      case "PageUp": if (spread) this.page(-1); break;
-      case "PageDown": if (spread) this.page(1); else this.spreadOpen(FAN); break;
-      case "Home":
-        if (!spread) this.selected = 0;
-        else if (this.searching) this.selected = 0;
-        else this.collapse();
-        break;
-      case "End":
-        this.selected = Math.max(0, (spread ? this.handSource.length : Math.min(FAN, this.handSource.length)) - 1);
-        break;
+      case "ArrowLeft": this.switchHandList("recent"); break;
+      case "ArrowRight": this.switchHandList("favorites"); break;
+      case "ArrowUp": this.move(-1); break;
+      case "ArrowDown": this.move(1); break;
+      case "PageUp": this.page(-1); break;
+      case "PageDown": this.page(1); break;
+      case "Home": this.selected = 0; break;
+      case "End": this.selected = Math.max(0, this.handSource.length - 1); break;
       case "Enter": if (this.stack.length) void this.startStackQueue(true, "paste", event); else void this.choose(this.selected, "paste", event); break;
       case "Shift+Enter":
         // 有已选时不执行：不能悄悄丢掉已选的牌。
@@ -1483,8 +1412,10 @@ export class PanelState {
       return;
     }
     if (primary(event) || event.altKey || secondary(event) || (event.target !== this.input && event.key !== "Escape")) return;
-    // ← → 也是上一张 / 下一张，不移动输入光标；Shift+方向同样拦住，免得选中搜索框里的字。
-    if (navigation.includes(event.key)) {
+    // 方向和翻页键换选中，不移动输入光标；Shift+方向同样拦住，免得选中搜索框里的字。
+    // 例外：有搜索词时 ← → 留给输入框移动光标（搜索结果没有“最近 / 收藏”可切）。
+    const caret = this.searching && !this.previewOpen && (event.key === "ArrowLeft" || event.key === "ArrowRight");
+    if (navigation.includes(event.key) && !caret) {
       event.preventDefault();
       if (settled) this.navigate(event.key, event);
       return;
@@ -1495,7 +1426,7 @@ export class PanelState {
       this.navigate(event.key === "Enter" && event.shiftKey ? "Shift+Enter" : event.key, event);
       return;
     }
-    // 搜索框空着时回到了扇面：空格多选、Backspace 放回、数字直接取用、Delete 删除，都不进输入框。
+    // 搜索框空着时回到了“最近”列表：空格多选、Backspace 放回、数字直接取用、Delete 删除，都不进输入框。
     if (!this.searching && unmodified) {
       if (event.key === " ") { event.preventDefault(); if (!event.repeat) this.navigate("Space", event); return; }
       if (key === "Backspace") { event.preventDefault(); if (!event.repeat) this.navigate("Backspace", event); return; }
@@ -1687,10 +1618,8 @@ export class PanelState {
         this.interaction = payload.interaction;
         this.query = "";
         this.handList = "recent";
-        this.#pose = "fan";
         this.spreadScroll = 0;
         this.openedAt = Date.now();
-        this.pointerArmed = false;
         this.dragging = false;
         this.clearNotice();
         this.queue = null;
@@ -1768,8 +1697,8 @@ export class PanelState {
         this.searchStartFailed = false;
         this.mode = payload.mode;
         this.previewOpen = false;
-        // 搜索开始时姿态回到扇面：一打字（搜索词非空）就摊开；删空或 Esc 回扇面。
-        if (!this.query) { this.#pose = "fan"; this.spreadScroll = 0; }
+        // 搜索开始时列表回到顶部：一打字（搜索词非空）就换成搜索结果；删空或 Esc 回“最近”。
+        if (!this.query) this.spreadScroll = 0;
         await tick();
         if (disposed || !this.visible || payload.session !== this.session || !this.inputSurface || this.mode !== "search") return;
         if (!activated) this.input?.focus({ preventScroll: true });
@@ -1800,7 +1729,6 @@ export class PanelState {
         this.history = { ...this.history, items: [] };
         this.searchItems = [];
         this.query = "";
-        this.#pose = "fan";
         this.spreadScroll = 0;
         this.selected = 0;
         this.busy = false;
