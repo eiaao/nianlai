@@ -38,7 +38,7 @@ tauri-plugin-autostart = "=2.5.1"
 # 否则从 with_webview 拿到的 WebView2 接口类型对不上。
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Dwm",
