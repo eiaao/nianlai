@@ -496,8 +496,8 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
     let initial = tauri::image::Image::from_bytes(platform::theme::TRAY_TEMPLATE)?;
 
     TrayIconBuilder::with_id("nianlai")
-        .icon(initial)
-        .icon_as_template(cfg!(target_os = "macos"))
+        // Mac 按模板图绘制（只用透明度，随菜单栏深浅变色）；Windows / Linux 上与 icon() 相同。
+        .icon_templated(initial)
         .tooltip("拈来")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
