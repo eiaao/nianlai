@@ -8,6 +8,14 @@ updates:
     ignore:
       # 2.5.1 之后改用 auto-launch 0.6，默认先写 HKLM，且插件没有暴露改成仅当前用户的选项。
       - dependency-name: tauri-plugin-autostart
+      # 要和 Tauri 内部 wry 用的版本一致（with_webview 拿到的 WebView2 接口类型才对得上），跟着 Tauri 手动升。
+      - dependency-name: windows
+      - dependency-name: webview2-com
+      # Tauri 构建要求 Rust crate 与 npm 包（@tauri-apps/api、@tauri-apps/cli）主次版本一致，次版本两边一起手动升。
+      - dependency-name: tauri
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: tauri-build
+        update-types: ["version-update:semver-minor"]
     groups:
       cargo-patch:
         update-types: [patch]
@@ -15,6 +23,10 @@ updates:
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # 与 Rust 侧的 tauri crate 主次版本一致，次版本两边一起手动升（见上面 cargo 的说明）。
+      - dependency-name: "@tauri-apps/*"
+        update-types: ["version-update:semver-minor"]
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
