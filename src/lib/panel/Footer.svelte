@@ -29,7 +29,7 @@
     {#key panel.undo.startedAt}
       <span class="undo" role="status" aria-live="polite">
         <span class="undo-text">已放进回收站 ·</span>
-        <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => { void panel.undoDelete(); }}>撤销</button><kbd>{keyLabel("Ctrl+Z")}</kbd>
+        <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => { void panel.undoDelete(); }}>撤销</button>{#if panel.undoShortcut}<kbd>{keyLabel("Ctrl+Z")}</kbd>{/if}
         <i class="undo-progress" style={`animation-duration: ${panel.undo.duration}ms`}></i>
       </span>
     {/key}

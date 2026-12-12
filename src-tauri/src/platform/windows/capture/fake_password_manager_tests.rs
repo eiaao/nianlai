@@ -316,15 +316,16 @@ impl Lab {
         if ready != "ok" {
             return Err(format!("假进程写剪贴板失败：{ready}"));
         }
+        // 跳过的复制不再记录应用名，按本次剪贴板序号对照。
+        let sequence =
+            unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
         let event = poll(Duration::from_secs(15), || {
             self.events().into_iter().rev().find(|event| {
                 event["event"] == "capture"
                     && event["time_ms"]
                         .as_u64()
                         .is_some_and(|time| time >= started)
-                    && event["owner_process"]
-                        .as_str()
-                        .is_some_and(|owner| owner.eq_ignore_ascii_case(name))
+                    && event["sequence"] == sequence
                     && event["reason"] != "sequence_changed"
             })
         })
@@ -388,7 +389,15 @@ fn contains_body(directory: &Path, body: &str) -> Vec<PathBuf> {
 fn assert_not_recorded(event: &Value, label: &str) {
     assert_eq!(event["outcome"], "skipped", "{label}: {event}");
     assert!(event["record_id"].is_null(), "{label}: {event}");
-    assert_eq!(event["saved_formats"], json!([]), "{label}: {event}");
+    for field in [
+        "source_process",
+        "owner_process",
+        "formats",
+        "saved_formats",
+        "rule",
+    ] {
+        assert!(event.get(field).is_none(), "{label}: {event}");
+    }
 }
 
 // 会改写系统剪贴板，日常开着的拈来也会记下对照组的文字，所以平时的 cargo test 不跑；

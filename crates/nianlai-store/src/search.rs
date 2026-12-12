@@ -9,15 +9,25 @@ pub enum SearchMode {
     Substring,
     Mixed,
 }
+/// Time bounds use the same sort timestamp as the panel, inclusive start and exclusive end.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct SearchFilter {
+    pub source: Option<String>,
+    pub kind: Option<String>,
+    pub since_ms: Option<i64>,
+    pub before_ms: Option<i64>,
+}
+
 #[derive(Serialize)]
 pub struct Search {
+    pub has_more: bool,
     pub items: Vec<Metadata>,
     pub words: usize,
     pub characters: usize,
     pub mode: SearchMode,
     pub elapsed_ms: f64,
 }
-pub fn search(c: &Connection, query: &str) -> Result<Search> {
+pub fn search(c: &Connection, query: &str, filter: SearchFilter) -> Result<Search> {
     let started = Instant::now();
     let words: Vec<_> = query.split_whitespace().collect();
     let indexed = words.iter().filter(|w| w.chars().count() >= 3).count();
@@ -36,6 +46,22 @@ pub fn search(c: &Connection, query: &str) -> Result<Search> {
     );
     let mut predicates = vec![schema::LIVE.to_owned()];
     let mut params = Vec::new();
+    if let Some(source) = filter.source.filter(|s| !s.is_empty()) {
+        predicates.push("c.source = ? COLLATE NOCASE".to_owned());
+        params.push(source);
+    }
+    if let Some(kind) = filter.kind {
+        predicates.push("c.kind = ?".to_owned());
+        params.push(kind);
+    }
+    if let Some(start) = filter.since_ms {
+        predicates.push("c.sort_ms >= CAST(? AS INTEGER)".to_owned());
+        params.push(start.to_string());
+    }
+    if let Some(end) = filter.before_ms {
+        predicates.push("c.sort_ms < CAST(? AS INTEGER)".to_owned());
+        params.push(end.to_string());
+    }
     // 每个词各有一个谓词：命中正文，或命中收藏的标题 / 备注（C09）。
     // 标题 / 备注同样只折叠 ASCII 大小写；instr 不把 %、_ 和反斜杠当成通配符。
     const LABEL: &str = "c.id IN (SELECT content_id FROM favorites WHERE instr(lower(title||char(10)||note),?) > 0)";
@@ -53,12 +79,18 @@ pub fn search(c: &Connection, query: &str) -> Result<Search> {
         params.push(folded);
     }
     sql.push_str(&format!(" WHERE {}", predicates.join(" AND ")));
-    sql.push_str(" ORDER BY c.sort_ms DESC,c.sort_order DESC LIMIT 300");
-    let items = c
+    sql.push_str(&format!(
+        " ORDER BY c.sort_ms DESC,c.sort_order DESC LIMIT {}",
+        CACHE_LIMIT + 1
+    ));
+    let mut items = c
         .prepare_cached(&sql)?
         .query_map(params_from_iter(params), schema::metadata_row)?
-        .collect::<std::result::Result<_, _>>()?;
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let has_more = items.len() > CACHE_LIMIT;
+    items.truncate(CACHE_LIMIT);
     Ok(Search {
+        has_more,
         items,
         words: words.len(),
         characters: query.chars().count(),

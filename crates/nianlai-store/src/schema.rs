@@ -122,7 +122,7 @@ pub fn metadata(c: &Connection, id: usize) -> Result<Metadata> {
 pub fn recent(c: &Connection) -> Result<Vec<Metadata>> {
     let mut items = c
         .prepare(&format!(
-            "SELECT {COLUMNS} {JOINS} WHERE {LIVE} ORDER BY c.sort_ms DESC,c.sort_order DESC LIMIT 300"
+            "SELECT {COLUMNS} {JOINS} WHERE {LIVE} ORDER BY c.sort_ms DESC,c.sort_order DESC LIMIT {}",crate::CACHE_LIMIT
         ))?
         .query_map([], metadata_row)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -136,7 +136,7 @@ pub fn favorites(c: &Connection) -> Result<Vec<Metadata>> {
     let mut items = c
         .prepare(&format!(
             "SELECT {COLUMNS} FROM contents c JOIN favorites fv ON fv.content_id=c.id \
-             LEFT JOIN source_apps sa ON sa.id=c.source_app_id WHERE {LIVE} ORDER BY fv.position ASC LIMIT 300"
+             LEFT JOIN source_apps sa ON sa.id=c.source_app_id WHERE {LIVE} ORDER BY fv.position ASC"
         ))?
         .query_map([], metadata_row)?
         .collect::<std::result::Result<Vec<_>, _>>()?;

@@ -14,7 +14,7 @@ pub use backup::{
     inspect as inspect_backup, prepare_overwrite, summary as backup_summary,
 };
 pub use migrations::VERSION;
-pub use search::{Search, SearchMode};
+pub use search::{Search, SearchFilter, SearchMode};
 pub use snapshot::{
     Reason, Retention, SNAPSHOT_KEEP, SnapshotInfo, SnapshotReport, check, list_snapshots, restore,
     snapshot, snapshot_due, snapshot_file, snapshot_reason, snapshot_with, validate_snapshot,
@@ -448,8 +448,11 @@ impl Reader {
         })
     }
     pub fn search(&self, query: &str) -> Result<Search> {
+        self.search_filtered(query, SearchFilter::default())
+    }
+    pub fn search_filtered(&self, query: &str, filter: SearchFilter) -> Result<Search> {
         let query = query.to_owned();
-        self.run(move |c| search::search(c, &query))
+        self.run(move |c| search::search(c, &query, filter))
     }
     pub fn event_exists(&self, id: i64) -> Result<bool> {
         self.run(move |c| {

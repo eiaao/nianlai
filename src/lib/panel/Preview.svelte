@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { displayHotkey, isMac, keyLabel } from "../platform";
+  import { keyLabel } from "../platform";
   import { onDestroy, tick } from "svelte";
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView, PathCheck, TextChunk } from "../ipc";
@@ -14,9 +14,6 @@
   let previousId: number | null | undefined;
   const kind = $derived(item ? cardKind(item) : "short");
   const rich = $derived(item?.kind === "富文本");
-  const guideText = $derived(item?.guide_id === "t3" ? displayHotkey(panel.hotkey)
-    : item?.guide_id === "t4" ? (panel.autostart ? `电脑开机后，拈来就在${isMac ? "菜单栏" : "托盘"}里等着。` : `要用时从${isMac ? "“应用程序”" : "开始菜单"}打开拈来。`)
-      : item?.preview ?? "");
   const link = $derived(item ? linkParts(item.preview ?? "") : null);
   const color = $derived(item ? colorValue(item.preview ?? "") : null);
   const y = new SpringValue(0, (value) => { if (root) root.style.transform = `translate3d(0, ${value}px, 0)`; }, () => panel.motion);
@@ -142,7 +139,7 @@
     </div>
   {:else}
     <div class="preview-eyebrow">
-      <span>{item.action ? `操作 · ${keyLabel("↵")} 执行` : item.guide_id ? `新手牌 · ${keyLabel(isMac ? "Backspace" : "Delete")} 扔掉` : `${sourceName(item)} · ${relativeTime(item.copied_ms)}`}</span>
+      <span>{item.action ? `操作 · ${keyLabel("↵")} 执行` : `${sourceName(item)} · ${relativeTime(item.copied_ms)}`}</span>
     </div>
     {#if item.favorite && (item.title || item.note)}
       <!-- M2-6：常用的标题和备注在设置“整理”页里编辑，这里只显示。 -->
@@ -155,10 +152,6 @@
     {#if item.action}
       <h2 class="preview-title">{item.title}</h2>
       <p class="preview-text">{PANEL_ACTION_COPY[item.action].body.replace("↵", keyLabel("↵"))}</p>
-    {:else if item.guide_id}
-      <h2 class="preview-title">{item.title}</h2>
-      <p class="preview-text">{guideText}</p>
-      <p class="preview-note">新手牌是说明，贴不出去</p>
     {:else if kind === "image"}
       {#if expanded}
         <div class="image-stage" class:original={!fit} bind:this={stage} use:measure use:pan role="img" aria-label={item.preview || "图片记录"}>

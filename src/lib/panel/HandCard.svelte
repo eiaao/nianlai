@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { displayHotkey, isMac, keyLabel } from "../platform";
+  import { keyLabel } from "../platform";
   // 一张牌 = 列表里的一行。位置和尺寸由 HandPanel 算好传进来，换选中、滚动时同一个元素补间 translate / 高度。
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView } from "../ipc";
   import type { PanelState } from "../state.svelte";
   import { type Box, type CardKind, colorValue, fileExt, firstLine, imageSize, KIND_NAME, linkParts, mailParts, relativeTime, sourceName } from "../cards";
-  import { GUIDE_CARD_COPY } from "../guideCards";
   import { PANEL_ACTION_COPY } from "../panelActions";
 
   let { panel, item, index, kind, box, selected, keycap, clip, duration, inside }: {
@@ -17,7 +16,6 @@
   } = $props();
 
   const text = $derived(item.preview ?? "");
-  const guide = $derived(item.guide_id ? { id: item.guide_id, ...GUIDE_CARD_COPY[item.guide_id] } : null);
   const action = $derived(item.action ? PANEL_ACTION_COPY[item.action] : null);
   const link = $derived(kind === "link" ? linkParts(text) : null);
   const color = $derived(kind === "color" ? colorValue(text) : null);
@@ -55,6 +53,7 @@
   function pointerDown(event: PointerEvent) {
     // 新的按下重新获得点击资格；上一次拖动即使没有补 click 也不会误吞这一次。
     dragged = false;
+    if (event.button === 2) event.preventDefault();
     if (event.button !== 0 || taken || panel.busy) return;
     event.preventDefault();
     if (!DRAG_OUT) return;
@@ -98,9 +97,8 @@
 
 <div
   class="card k-{kind}"
-  class:on={selected} class:taken class:dragging={!!drag} class:favorite class:guide={guide !== null}
+  class:on={selected} class:taken class:dragging={!!drag} class:favorite
   data-card-id={item.id}
-  data-guide-id={item.guide_id}
   {style}
   data-hit
   data-hit-target={target}
@@ -108,13 +106,20 @@
   aria-selected={selected}
   aria-label={`${keyLabel(keycap) || index + 1}，${item.title || firstLine(text) || KIND_NAME[kind]}${taken ? "，已选" : ""}`}
   tabindex="-1"
+  oncontextmenu={(event) => {
+    event.preventDefault();
+    if (!panel.interactive || panel.busy || action || taken || panel.imeActive || panel.searchPending) return;
+    panel.selected = index;
+    panel.filterOpen = false;
+    panel.menu = { id: item.id, x: Math.min(event.clientX, 545), y: Math.min(event.clientY, 262) };
+  }}
   onpointermove={pointerMove}
   onpointerdown={pointerDown}
   onpointerup={pointerUp}
   onpointercancel={reset}
   onlostpointercapture={() => { if (press) { dragged = !!drag; reset(); } }}
   onclick={click}
-  onkeydown={(event) => { if (event.key === "Enter" && !taken && (!guide || event.target === event.currentTarget)) { event.stopPropagation(); void panel.choose(index, "paste", event); } }}
+  onkeydown={(event) => { if (event.key === "Enter" && !taken) { event.stopPropagation(); void panel.choose(index, "paste", event); } }}
   onauxclick={(event) => { if (event.button === 1 && !taken) { event.preventDefault(); panel.chooseByMouse(index, event); } }}
 >
   <div class="face">
@@ -140,17 +145,7 @@
       {/if}
       <div class="rb">
         {#if action}
-          <div class="guide-row action-row"><b>{action.title}</b><span>{action.body.replace("↵", keyLabel("↵"))}</span></div>
-        {:else if guide}
-          <div class="guide-row" class:has-error={guide.id === "t4" && !!panel.autostartError}><b>{guide.title}</b><span>{guide.id === "t3" ? displayHotkey(panel.hotkey) : guide.id === "t4" ? (panel.autostart ? `电脑开机后，拈来就在${isMac ? "菜单栏" : "托盘"}里等着。` : `要用时从${isMac ? "“应用程序”" : "开始菜单"}打开拈来。`) : guide.body}</span>
-            {#if selected}
-              {#if guide.id === "t3"}<button type="button" data-guide-hotkey onpointerdown={(event) => event.stopPropagation()} onclick={(event) => { event.preventDefault(); event.stopPropagation(); void panel.openGuideHotkeySettings(item); }}>换一个</button>{/if}
-              {#if guide.id === "t4"}<input type="checkbox" role="switch" aria-label="开机时启动" data-guide-autostart checked={panel.autostart} disabled={!panel.autostartReady || panel.autostartBusy}
-                onpointerdown={(event) => event.stopPropagation()} onclick={(event) => event.stopPropagation()}
-                onchange={(event) => { event.stopPropagation(); const control = event.currentTarget; const requested = control.checked; control.checked = panel.autostart; void panel.setGuideAutostart(requested, item); }} />
-                {#if panel.autostartError}<span class="guide-row-error" role="alert">{panel.autostartError}</span>{/if}{/if}
-            {/if}
-          </div>
+          <div class="action-row"><b>{action.title}</b><span>{action.body.replace("↵", keyLabel("↵"))}</span></div>
         {:else}
         {#if !selected}
           <div class="r1">
@@ -180,7 +175,7 @@
         {/if}
         {/if}
       </div>
-      <span class="mt">{#if action}<span class="src">操作 · {keyLabel("↵")} 执行</span>{:else if guide}<span class="src">新手牌 · {keyLabel(isMac ? "Backspace" : "Delete")} 扔掉</span>{:else}{#if showSeal}<i class="sl">藏</i>{/if}<span class="src">{meta}</span>{/if}</span>
+      <span class="mt">{#if action}<span class="src">操作 · {keyLabel("↵")} 执行</span>{:else}{#if showSeal}<i class="sl">藏</i>{/if}<span class="src">{meta}</span>{/if}</span>
     </div>
 
     {#if holding}<i class="hold" style={`animation-duration:${holding.duration}ms`}></i>{/if}
@@ -209,18 +204,9 @@
   .on .kc { background: var(--hand-seal); color: var(--hand-on-seal); box-shadow: inset 0 -2px 0 rgba(0,0,0,.22); }
   .taken .kc { opacity: .5; }
 
-  .guide-row button { min-height: 26px; padding: 2px 9px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card-back); color: var(--hand-ink); font-size: 12px; }
-  .guide-row input { width: 30px; height: 18px; flex: none; appearance: none; margin: 0; border: 1px solid var(--hand-line-strong); border-radius: 9px; background: var(--hand-card-back); cursor: pointer; }
-  .guide-row input::after { content: ""; display: block; width: 12px; height: 12px; margin: 2px; border-radius: 50%; background: var(--hand-ink-3); transition: translate 120ms; }
-  .guide-row input:checked { border-color: var(--hand-seal); background: var(--hand-seal); }
-  .guide-row input:checked::after { background: var(--hand-on-seal); translate: 12px 0; }
-  .guide-row input:disabled { cursor: default; opacity: .55; }
-  .guide-row { display: flex; align-items: center; gap: 10px; min-width: 0; line-height: 26px; }
-  .guide-row.has-error { flex-wrap: wrap; }
-  .guide-row b { flex: none; }
-  .guide-row span { min-width: 0; overflow: hidden; color: var(--hand-ink-2); text-overflow: ellipsis; white-space: nowrap; }
-  .guide-row .guide-row-error { flex-basis: 100%; color: var(--state-critical); line-height: 18px; text-overflow: clip; white-space: normal; }
-  .guide-row button, .guide-row input { flex: none; }
+  .action-row { display: flex; align-items: center; gap: 10px; min-width: 0; line-height: 26px; }
+  .action-row b { flex: none; }
+  .action-row span { min-width: 0; overflow: hidden; color: var(--hand-ink-2); text-overflow: ellipsis; white-space: nowrap; }
 
   .ks { flex: none; width: 26px; height: 26px; }
   :global(.searching) .ks { width: 52px; }

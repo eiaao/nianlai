@@ -1108,7 +1108,7 @@ test("收藏真实牌阵呈现多种内容、藏印与只读正面，空状态�
   assert.equal(seals.length, 4);
   for (const seal of seals) assert.deepEqual(seal, { text: "藏", width: "18px", height: "18px", radius: "4px" });
   const copy = await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`);
-  assert.match(copy, /呼出后按 ↑ 就是这一手。排好顺序，手就能记住。/);
+  assert.match(copy, /呼出后按 → 切换到收藏。排好顺序，手就能记住。/);
   assert.match(copy, /拖动换位置，数字跟着位置走/);
   assert.match(copy, /点一张翻到背面，写标题和备注/);
   assert.match(copy, /收藏/);
@@ -1668,7 +1668,8 @@ test("Task8 修复 记录与隐私保留全部控件，等待时间先在开启�
   await openSettings("privacy");
   const copy = await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`);
   assert.match(copy, /记录与隐私/);
-  assert.match(copy, /你复制的东西，哪些记、哪些不记。不记的，不会留下任何痕迹。/);
+  assert.match(copy, /跳过的内容不会加入历史。故障诊断记录可能保留跳过原因等信息。/);
+  assert.match(copy, /普通密码可能无法识别/);
   assert.match(copy, /带格式的文字/);
   assert.doesNotMatch(copy, /富文本/);
   assert.equal(await cdp.evaluate(`document.querySelectorAll("details.capture-more").length`), 1);
@@ -2174,11 +2175,11 @@ test("Task14 关于页主内容保留重看、重发的用途说明和真实操�
   await assertSettingsLayout("关于页无右栏");
   const copy = await cdp.evaluate(`document.querySelector(".about-page").textContent`);
   assert.match(copy, /再看一次首次启动[\s\S]*从复制一句话开始，重新走一遍首次启动/);
-  assert.match(copy, /再发一遍新手牌[\s\S]*保留当前首次启动状态，把四张新手牌重新放进最近/);
+  assert.match(copy, /重新显示新手提示[\s\S]*下次呼出时，在最近列表下方显示快捷键和开机启动选项/);
   assert.match(copy, /开源许可[\s\S]*都在本机查看/);
   assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll(".about-page button[data-guide-action]")].map((node) => ({ action: node.dataset.guideAction, text: node.textContent.trim() }))`), [
     { action: "replay", text: "再看一次" },
-    { action: "deal", text: "再发一遍" },
+    { action: "deal", text: "重新显示" },
   ]);
   assert.doesNotMatch(copy, /两个首次启动入口还没接入|当前只留位置/);
 });

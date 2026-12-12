@@ -42,7 +42,12 @@ const favorites = [
   item(50 * DAY, "收到，我看一下，稍后回复你。", { favorite: true, favorite_position: 3, title: "常用回复", ...from("WeChat.exe", "微信") }),
   item(60 * DAY, "9 1310 0000 7178 8888 X", { favorite: true, favorite_position: 4, title: "税号", ...from("msedge.exe", "Microsoft Edge") }),
 ];
+const scenario = query.get("scenario");
+if (scenario === "empty-favorites") favorites.length = 0;
+if (scenario === "code") recent[1].preview = "setTimeout(() => loadConfig(), 200)";
 const all = [...recent, ...favorites];
+const calls = [];
+const deleted = [];
 
 let settings = {
   hotkey: "Ctrl+`", theme: query.get("theme") ?? "light",
@@ -52,7 +57,8 @@ let settings = {
   snapshots: { max_mb: 1024 }, history: { reuse_to_top: true },
   guide: { version: 1, phase: "completed", baseline_ms: null, baseline_total: 0, sample_id: null, cards_dealt: true, dismissed: ["t1", "t2", "t3", "t4"] },
 };
-const history = () => ({ items: clone(all), total: 2318, recording: true, last_recorded_ms: now - 40_000, store_status: null });
+if (scenario === "tips") settings.guide.dismissed = [];
+const history = () => ({ items: clone(scenario === "old" ? recent : all), total: 2318, recording: true, last_recorded_ms: now - 40_000, store_status: null });
 let session = 10;
 const listeners = new Map();
 
@@ -74,7 +80,32 @@ function emit(name, payload = {}) {
 }
 
 export async function invoke(command, args = {}) {
+  if (scenario && ["paste_item", "start_queue", "set_favorite", "delete_item", "undo_delete", "open_settings"].includes(command)) {
+    calls.push({ command, ...clone(args) });
+  }
   switch (command) {
+    case "start_search": emit("panel:mode", { session, mode: "search" }); return;
+    case "set_favorite": {
+      const entry = all.find((item) => item.id === args.id);
+      if (!entry) return null;
+      entry.favorite = args.favorite;
+      entry.favorite_position = args.favorite ? favorites.length + 1 : null;
+      if (args.favorite) favorites.push(entry);
+      else favorites.splice(favorites.indexOf(entry), 1);
+      return clone(entry);
+    }
+    case "delete_item": {
+      const index = all.findIndex((item) => item.id === args.id);
+      if (index < 0) return false;
+      deleted.push([index, all.splice(index, 1)[0]]);
+      return true;
+    }
+    case "undo_delete": {
+      if (!deleted.length) return null;
+      const [index, entry] = deleted.pop();
+      all.splice(index, 0, entry);
+      return clone(entry);
+    }
     case "get_settings": return clone(settings);
     case "set_settings": settings = merge(settings, clone(args.settings)); emit("settings:changed", clone(settings)); return clone(settings);
     case "get_history": return history();
@@ -82,7 +113,11 @@ export async function invoke(command, args = {}) {
     case "search_history": {
       const words = String(args.query).trim().toLowerCase().split(/\s+/).filter(Boolean);
       const hits = all.filter((entry) => words.every((word) => `${entry.title ?? ""} ${entry.preview} ${entry.file_names.join(" ")}`.toLowerCase().includes(word)));
-      return { request_id: args.requestId, items: clone(hits) };
+      const filter = args.filter ?? {};
+      if (args.query === "慢") await new Promise((done) => setTimeout(done, 400));
+      return { request_id: args.requestId, has_more: false, items: clone(hits.filter((item) =>
+        (!filter.source || filter.source === item.source) && (!filter.kind || filter.kind === item.kind)
+        && item.copied_ms >= (filter.since_ms ?? 0) && item.copied_ms < (filter.before_ms ?? Infinity))) };
     }
     case "get_image": {
       const found = all.find((entry) => entry.id === args.id);
@@ -115,9 +150,10 @@ export function getVersion() { return Promise.resolve("0.1.0"); }
 export function getCurrentWindow() { return { close: () => Promise.resolve() }; }
 
 export const demoApi = {
+  calls: () => clone(calls),
   emit,
   show: () => {
-    const payload = { session: ++session, interaction: "quick", foregroundRevision: 1, hotkeyToShowMs: 1, history: history(), guide: clone(settings.guide) };
+    const payload = { session: ++session, interaction: "quick", manualPaste: scenario === "manual", foregroundRevision: 1, hotkeyToShowMs: 1, history: history(), guide: clone(settings.guide) };
     emit("panel:shown", payload);
     return payload.session;
   },

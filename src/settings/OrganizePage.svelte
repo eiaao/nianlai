@@ -291,7 +291,7 @@
 
 <section class="page favorite-page">
   <div class="favorite-heading">
-    <div><h2>收藏</h2><p class="page-intro">呼出后按 ↑ 就是这一手。排好顺序，手就能记住。</p></div>
+    <div><h2>收藏</h2><p class="page-intro">呼出后按 → 切换到收藏。排好顺序，手就能记住。</p></div>
     <span class="order-status" data-order-status data-phase={orderPhase} role={orderPhase === "failed" ? "alert" : "status"}>
       {#if orderPhase === "saving"}正在保存…{:else if orderPhase === "saved"}✓ 已保存{:else if orderPhase === "failed"}{orderError}{/if}
     </span>

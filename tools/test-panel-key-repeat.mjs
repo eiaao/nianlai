@@ -644,15 +644,18 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
     });
   }
 
-  await suite.test("搜索“设置”等关键词时置顶打开设置的动作牌，↵ 收起面板并打开设置", async (context) => {
+  await suite.test("无内容时完整指令可打开设置，↵ 收起面板并打开设置", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
-    for (const query of ["设置", "Settings", "sett", "shezhi"]) {
+    panel.query = "设置";
+    assert.equal(panel.handSource[0]?.id, 101, "有内容命中时保留内容首选");
+    panel.searchItems = [];
+    for (const query of ["设置", "Settings", "shezhi"]) {
       panel.query = query;
       await flush();
       assert.equal(panel.handSource[0]?.action, "open_settings", query);
       assert.equal(panel.handSource.length, panel.filtered.length + 1, "动作牌不计入真实结果");
     }
-    for (const query of ["se", "合成", "设"]) {
+    for (const query of ["se", "set", "sett", "合成", "设"]) {
       panel.query = query;
       await flush();
       assert.equal(panel.handSource.some((item) => item.action), false, query);
@@ -670,6 +673,7 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
 
   await suite.test("动作牌不能收藏、多选、删除或粘贴，负数 ID 不进内容 IPC", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
+    panel.searchItems = [];
     panel.query = "设置";
     await flush();
     panel.selected = 0;
@@ -681,7 +685,8 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
     await flush();
     assert.deepEqual(panel.stack, []);
     assert.deepEqual(ipc.calls.filter((call) => ["setFavorite", "deleteItem", "pasteItem", "startQueue"].includes(call.command)), []);
-    // 往下仍是普通搜索结果，照常粘贴。
+    // 内容命中后恢复普通搜索结果，照常粘贴。
+    panel.searchItems = items();
     panel.selected = 1;
     assert.equal(panel.currentItem?.action, undefined);
     keydown(panel, { key: "Enter" });
@@ -858,6 +863,8 @@ async function createPanel(context, PanelState, ipc, options = {}) {
     restoreGlobals.push(() => { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; });
   }
   ipc.reset();
+  ipc.store.favorites = (options.favorites ?? options.history?.items.filter((item) => item.favorite) ?? [])
+    .sort((a, b) => a.favorite_position - b.favorite_position);
   if (options.rejectSubscription) ipc.rejectNextSubscription();
   const panel = new PanelState();
   let focusCalls = 0;
@@ -1526,8 +1533,9 @@ test("交互优化：收藏不占槽位、本次呼出不挪位置、删除可�
     panel.selected = 0;
     ipc.emit("key", { session: 37, key: "Ctrl+D" });
     await flush();
-    assert.equal(panel.filtered[0].id, 108, "取消收藏也留在原位");
-    assert.equal(panel.filtered[0].favorite, false);
+    assert.equal(panel.favoriteItems.some((item) => item.id === 108), false, "取消后立即移出收藏");
+    assert.equal(panel.recentItems.at(-1).id, 108, "取消的收藏出现在最近末尾");
+    assert.deepEqual(panel.recentItems.slice(0, 7).map((item) => item.id), [101,102,103,104,105,106,107]);
     const next = pinnedHistory();
     next.items[2] = favorite(next.items[2], 3);
     ipc.emit("shown", shown({ session: 38, history: next }));
@@ -2020,18 +2028,46 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.deepEqual(ipc.calls, [{ command: "hidePanel", session: 37 }], "最后收起面板");
   });
 
-  await suite.test("搜索框删空回到“最近”后：数字直接取用、空格多选，字母仍是搜索", async (context) => {
+  await suite.test("搜索框删空仍可编辑，数字、空格、退格和删除不取用内容", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.query = "";
     assert.equal(panel.searching, false);
-    const space = keydown(panel, { key: " ", code: "Space" });
-    assert.equal(space.defaultPrevented, true);
-    assert.equal(panel.stack.length, 1);
-    const letter = keydown(panel, { key: "a", code: "KeyA" });
-    assert.equal(letter.defaultPrevented, false, "字母交给输入框");
-    const digit = keydown(panel, { key: "3", code: "Digit3" });
-    assert.equal(digit.defaultPrevented, true);
+    for (const key of [..."0123456789 a", "Backspace", "Delete", "ArrowRight"]) {
+      assert.equal(keydown(panel, { key }).defaultPrevented, false, key);
+    }
+    assert.equal(panel.stack.length, 0);
+    assert.deepEqual(ipc.calls, []);
+    keydown(panel, { key: "3", code: "Digit3", ctrlKey: true });
     assert.equal(ipc.calls.at(-1)?.id, panel.handSource[2].id);
+  });
+
+  await suite.test("收藏不依赖最近缓存，当前会话增删同步且最近数字不动", async (context) => {
+    const old = { ...items()[0], id: 9876, favorite: true, favorite_position: 1 };
+    const { panel } = await createPanel(context, PanelState, ipc, { favorites: [old] });
+    await flush();
+    panel.mode = "quick";
+    const ids = panel.handSource.map((item) => item.id);
+    await panel.toggleFavorite(101);
+    assert.deepEqual(panel.handSource.map((item) => item.id), ids);
+    panel.switchHandList("favorites");
+    assert.deepEqual(panel.handSource.map((item) => item.id), [9876, 101]);
+    await panel.toggleFavorite(9876);
+    assert.deepEqual(panel.handSource.map((item) => item.id), [101]);
+    await panel.toggleFavorite(101);
+    assert.equal(panel.handList, "recent");
+    assert.deepEqual(panel.handSource.map((item) => item.id), ids);
+  });
+
+  await suite.test("不可见行和未完成的查询不能取用或删除", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    for (const pending of [false, true]) {
+      panel.searchPending = pending;
+      panel.rowVisible = () => pending;
+      keydown(panel, { key: "Enter" });
+      keydown(panel, { key: "1", ctrlKey: true });
+      panel.pressDelete();
+      assert.deepEqual(ipc.calls, []);
+    }
   });
 
   await suite.test("滚轮逐条，到头不动", async (context) => {
@@ -2503,7 +2539,10 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     ipc.rejectNextHistorySearch();
     await panel.search("新词");
-    assert.equal(panel.message, "没搜成，再试一次");
+    assert.equal(panel.searchFailed, true);
+    assert.equal(panel.searchPending, false);
+    await panel.search("重试");
+    assert.equal(panel.searchFailed, false);
     ipc.rejectNextHistoryRead();
     await panel.refreshRecordingStatus();
     assert.equal(panel.message, "没读到，稍后再试");
@@ -2537,11 +2576,11 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
 // 这不是禁用词反向断言：每一项都是应当出现的完整新文案。
 const v11CopySources = {
   "src/lib/cards.ts": ['item.source || "来源不明"'],
-  "src/lib/panel/SearchBox.svelte": ['placeholder="直接打字搜索文字和文件名"', '>拼完再搜</span>'],
+  "src/lib/panel/SearchBox.svelte": ['输入关键词或数字', '>拼完再搜</span>'],
   "src/lib/panel/HandPanel.svelte": [
-    '没找到“${panel.query}”', '找到 <b>{panel.filtered.length}</b> 张{#if !panel.currentItem?.action} · 第 {panel.selected + 1 - panel.searchActions.length} 张{/if}', '"打开设置"',
-    '第 <b>{panel.selected + 1}</b> 张，共 {panel.handSource.length} 张', '{head.count} 张',
-    '换个短点的词试试。按 Esc 回到全部。', '还没复制过东西', '粘贴对应一张', '"选择"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
+    '正在搜索…', '<b>{panel.filtered.length}</b> 条结果', '"打开设置"', '快捷操作',
+    '第 <b>{panel.selected + 1}</b> 条，共 {panel.handSource.length} 条', '{head.count} 条', '最近显示',
+    '没有匹配的内容', '清空搜索', '取用对应条目', '"选择"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
   ],
   "src/lib/panel/Footer.svelte": [
     '>知道了</button>', '收藏的要按住 {panel.holdDelete.keys} 才删',
@@ -2567,7 +2606,7 @@ const v11CopySources = {
   "src/lib/state.svelte.ts": [
     '已复制。点一下要贴的地方，再按 Ctrl+V', '没读到，稍后再试', '这张已经不在了',
     '没设成收藏，再试一次', '没删掉，再试一次', '没有能撤销的', '没撤销成，再试一次',
-    '先选中要复制的字', '没复制成，再试一次', 'title: "没贴上"', '没搜成，再试一次',
+    '先选中要复制的字', '没复制成，再试一次', 'title: "没贴上"', 'this.searchFailed = true',
     '没做成，再试一次', '松开就贴', '松开就收起', '松开就开始逐张放',
     '窗口变了，请重选一张', '出了点岔子，收起再呼出一次', '正在复制…',
     '没打开你记下的东西。收起再呼出试试', '拈来没启动好。退出后重新打开',
@@ -2614,5 +2653,5 @@ function handPanelBranch(className) {
 }
 
 test("v11 D HandPanel 空白行使用精确说明", () => {
-  assert.ok(handPanelBranch("blank-row").includes(': "复制点什么，它就出现在这里。文字、图片、文件都可以。"'));
+  assert.ok(handPanelBranch("blank-row").includes('复制点什么，它就出现在这里。文字、图片、文件都可以。'));
 });

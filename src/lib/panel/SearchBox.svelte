@@ -10,7 +10,7 @@
     bind:value={panel.query}
     type="search"
     aria-label="搜索最近和收藏"
-    placeholder="直接打字搜索文字和文件名"
+    placeholder={panel.mode === "search" ? "输入关键词或数字" : "直接打字搜索"}
     readonly={panel.locked}
     tabindex={panel.locked ? -1 : 0}
     spellcheck="false"
@@ -21,11 +21,18 @@
     oncompositionstart={panel.startComposition}
     oncompositionend={panel.endComposition}
   />
-  {#if panel.imeActive}<span class="label">拼完再搜</span>{/if}
+  {#if panel.imeActive}<span class="label">拼完再搜</span>
+  {:else}
+    <button class="filters" type="button" tabindex="-1" class:enabled={panel.filterCount > 0 || panel.filterOpen}
+      aria-expanded={panel.filterOpen} onpointerdown={(e) => { e.preventDefault(); if (panel.mode === "quick") panel.searchPointer(e); }}
+      onclick={() => { panel.filterOpen = !panel.filterOpen; panel.menu = null; }}>筛选{panel.filterCount || ""}</button>
+  {/if}
 </div>
 
 <style>
   .search-box { width: 100%; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; background: var(--hand-card); box-shadow: inset 0 0 0 1px var(--hand-line-strong); color: var(--hand-ink-3); }
+  .filters { flex: none; padding: 3px 0 3px 9px; border: 0; border-left: 1px solid var(--hand-line); color: var(--hand-ink-2); background: transparent; font-size: 12px; }
+  .filters:hover, .filters.enabled { color: var(--hand-seal); font-weight: 600; }
   .label { flex: none; color: var(--hand-ink-3); font-size: 12px; white-space: nowrap; }
   input { width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--hand-ink); caret-color: transparent; font-size: 15px; }
   .active input { caret-color: var(--hand-ink); }

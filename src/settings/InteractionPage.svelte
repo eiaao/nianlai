@@ -26,7 +26,7 @@
 
   <div class="mouse-figure">
     <svg viewBox="0 0 44 64" aria-hidden="true"><rect x="2" y="2" width="40" height="60" rx="20" fill="var(--hand-card)" stroke="var(--hand-ink-2)" stroke-width="1.5"/><path d="M2 26h40M22 2v24" stroke="var(--hand-ink-2)" stroke-width="1.5"/><path d="M22 2.75A19.25 19.25 0 0 0 2.75 22v3.25H22z" fill="var(--hand-seal)" opacity=".85"/><rect x="19" y="9" width="6" height="11" rx="3" fill="var(--hand-ink-2)"/></svg>
-    <p>左键点牌，按滚轮是中键。两个可以分开设，比如左键直接粘贴，中键只复制。拖一张牌出去也是粘贴，这个不用设。</p>
+    <p>左键点牌，按滚轮是中键。两个可以分开设，比如左键直接粘贴，中键只复制。右键可查看仅复制、纯文本粘贴、收藏等操作。</p>
   </div>
 
   <div class="group">

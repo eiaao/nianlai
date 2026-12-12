@@ -59,6 +59,8 @@ jobs:
         run: pnpm check
       - name: 面板状态机回归
         run: node tools/test-panel-key-repeat.mjs
+      - name: 面板首次搜索与实际渲染回归
+        run: node tools/readme-media.mjs regression
       - name: 平台键名映射回归
         run: node tools/test-platform.mjs
       - name: 更新说明与版本文件生成

@@ -347,7 +347,7 @@
         <h1>这是你的第一手牌</h1>
         {#if sample}<blockquote data-sample>{sample.preview || "这条没有文字摘要"}</blockquote>{/if}
         {#if needsOpen}
-          <p><strong>先点一下能打字的地方，再呼出拈来。</strong>确认位置后再试，旧面板会话不会沿用。</p>
+          <p><strong>先点一下能打字的地方，再呼出拈来。</strong>光标闪动时，就可以再试一次。</p>
           <div class="actions">
             <button
               type="button"
@@ -360,16 +360,16 @@
           </div>
         {:else}
           <p>第 1 张就是上面这条。按 <kbd>1</kbd>，把它贴进你刚选好的位置。</p>
-          <p class="hint">面板由你操作；这里只接受这次面板真实返回的结果。</p>
+          <p class="hint">在面板里选中刚复制的内容，按回车试试。</p>
         {/if}
       {:else if visibleGuide.phase === "completed"}
         <p class="eyebrow">完成</p>
         <h1>三拍都完成了</h1>
-        <p>进度已经保存。新手牌由面板接着处理。</p>
+        <p>进度已经保存。下次呼出时，列表下方会显示新手提示。</p>
       {:else}
         <p class="eyebrow">已跳过</p>
         <h1>以后可以再看</h1>
-        <p>这次选择已经保存，不会发新手牌。</p>
+        <p>这次选择已经保存，不会显示新手提示。</p>
       {/if}
 
       {#if flow.pending}

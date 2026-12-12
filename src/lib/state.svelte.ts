@@ -111,8 +111,28 @@ export class PanelState {
   private queueErrorTimer: ReturnType<typeof setTimeout> | null = null;
   // Esc 清空已选后留 5 秒，Ctrl+Z 可以恢复。
   private stackUndo: { items: HistoryItem[]; session: number; timer: ReturnType<typeof setTimeout> } | null = null;
-  /** 搜索词非空时才算在搜索；搜索模式下清空搜索词就回到“最近”列表。 */
-  searching = $derived(this.mode === "search" && this.query !== "");
+  // 搜索框进入编辑后，空查询仍接收数字和空格。只有实际查询或筛选才替换列表。
+  filter = $state.raw<ipc.SearchFilter>({});
+  filterOpen = $state(false);
+  filterCount = $derived(Number(!!this.filter.kind) + Number(!!this.filter.source) + Number(this.filter.since_ms !== undefined));
+  searching = $derived(this.mode === "search" && (!!this.query.trim() || this.filterCount > 0));
+  searchPending = $state(false);
+  searchFailed = $state(false);
+  hasMore = $state(false);
+  manualPaste = $state(false);
+  manualHint = $state(false);
+  pasteLabel = $derived(this.manualPaste && this.mode === "search" ? "复制后手动粘贴" : "粘贴");
+  undoShortcut = $state(false);
+  private favoriteRequest = 0;
+  favoritesLoading = $state(false);
+  favoritesFailed = $state(false);
+  menu = $state<{ id: number; x: number; y: number } | null>(null);
+  // 在真实面板确认可见行与提交对象一致。仅有状态层的测试不挂载 DOM。
+  rowVisible?: (id: number) => boolean;
+  private canUseRow(item: HistoryItem) {
+    return !this.imeActive && !this.searchPending && !this.searchFailed
+      && (!this.rowVisible || this.rowVisible(item.id));
+  }
   // 本次呼出的“现在”：时间分组和相对时间在一次呼出里保持稳定。
   openedAt = $state(Date.now());
   // 拖动一张牌期间为 true：Panel 把命中区域临时扩到整个窗口，牌不会被窗口区域裁掉。
@@ -146,7 +166,7 @@ export class PanelState {
   searchRevision = $state(0);
   private resultItems = $derived(this.warming && !this.visible ? this.history.items
     : !this.interactive ? [] : this.searching ? this.searchItems : this.history.items);
-  // 快速模式的两手都在 panel:shown 时冻结 ID 顺序。新复制和复用置顶只更新条目内容，
+  // 最近页在 panel:shown 时冻结 ID 顺序。新复制和复用置顶只更新条目内容，
   // 不把新条目插进本次手牌；删除或文件失效会通过当前 items 映射自然移除，其余牌不挪位置。
   private recentIds = $state<number[] | null>(null);
   private pinnedIds = $state<number[] | null>(null);
@@ -190,22 +210,15 @@ export class PanelState {
   // 被动提示只读展示旧历史，但可操作序列仍为空，继续封锁搜索、数字和鼠标取用。
   private visibleOrder = $derived.by(() => this.interaction === "passive" ? this.orderItems(this.history.items) : this.ordered);
   private recentSet = $derived(this.recentIds ? new Set(this.recentIds) : null);
-  private pinnedSet = $derived(this.pinnedIds ? new Set(this.pinnedIds) : null);
   recentItems = $derived(this.filtered.filter((item) => this.recentSet ? this.recentSet.has(item.id) : !item.favorite));
-  favoriteItems = $derived(this.filtered.filter((item) => this.pinnedSet ? this.pinnedSet.has(item.id) : item.favorite));
-  // 新手牌只存在于“最近”的可操作手牌，不进入 history、搜索、常用、统计或任何后端集合。
-  private recentWithGuides = $derived.by(() => {
-    const real = this.recentItems;
-    const guides = dealtGuideItems(this.guide);
-    if (!guides.length) return real;
-    return real.length ? [real[0], ...guides, ...real.slice(1)] : guides;
-  });
-  // selected 始终相对当前来源：搜索时是实时结果，否则是冻结的最近 / 常用。
-  // 搜索命中“设置”等关键词时，动作牌置顶在结果最前（默认选中，↵ 直接执行）。
-  searchActions = $derived(this.searching ? matchedActionItems(this.query) : []);
-  private searchWithActions = $derived(this.searchActions.length ? [...this.searchActions, ...this.filtered] : this.filtered);
+  favoriteItems = $derived(this.favorites.filter((item) => item.file_state?.state !== "missing"));
+  guideTips = $derived(dealtGuideItems(this.guide));
+  // 命中内容时保持内容优先。完整指令只在没有内容命中时提供操作。
+  searchActions = $derived(this.searching && !this.filterCount && !this.filtered.length
+    && !this.searchPending && !this.searchFailed && !this.imeActive ? matchedActionItems(this.query) : []);
   handSource = $derived(this.interaction === "passive" ? []
-    : this.searching ? this.searchWithActions : this.handList === "favorites" ? this.favoriteItems : this.recentWithGuides);
+    : this.searching ? (this.searchActions.length ? this.searchActions : this.filtered)
+    : this.handList === "favorites" ? this.favoriteItems : this.recentItems);
   visibleItems = $derived(this.interaction === "passive" ? this.visibleOrder.items : this.handSource);
   currentItem = $derived(this.visibleItems[this.selected] ?? null);
   kinds = $derived(this.handSource.map((item) => cardKind(item)));
@@ -290,12 +303,20 @@ export class PanelState {
     $effect(() => {
       const value = this.query;
       const revision = this.searchRevision;
+      const filter = this.filter;
+      const searching = this.searching;
       // 输入法组合中框里是拼音，先不搜；上屏后 compositionend 会再触发一次。
       // 搜索词删空不发请求：回到“最近”列表，并让在途回复作废。
       if (this.visible && this.interactive && this.mode === "search" && !this.composing) untrack(() => {
         void revision;
-        if (value) void this.search(value);
-        else { this.searchRequest += 1; this.previousQuery = ""; }
+        this.menu = null;
+        if (searching) void this.search(value, filter);
+        else {
+          this.searchRequest += 1; this.previousQuery = "";
+          this.searchedQuery = "";
+          this.searchItems = [];
+          this.searchPending = this.searchFailed = this.hasMore = false;
+        }
       });
     });
 
@@ -315,7 +336,7 @@ export class PanelState {
     // t4 的开机启动开关：activated 模式下 domFocus 就绪、或从收藏/搜索切回最近列表时才满足读取条件，
     // 呼出那一刻同步一次不够；跟着条件变化重新同步（key 去重，同一会话不会重复读）。
     $effect(() => {
-      void [this.visible, this.interactive, this.searching, this.handList, this.guide, this.session];
+      void [this.visible, this.interactive, this.mode, this.handList, this.guide, this.session];
       untrack(() => this.syncGuideAutostart());
     });
   }
@@ -341,7 +362,7 @@ export class PanelState {
   }
 
   private syncGuideAutostart() {
-    const shouldRead = this.visible && this.interactive && !this.searching && this.handList === "recent"
+    const shouldRead = this.visible && this.interactive && this.mode === "quick" && this.handList === "recent"
       && this.guide.cards_dealt && !this.guide.dismissed.includes("t4");
     const key = `${this.session}:${shouldRead ? "shown" : "off"}`;
     if (key === this.guideAutostartKey) return;
@@ -364,7 +385,7 @@ export class PanelState {
   }
 
   setGuideAutostart = async (requested: boolean, item: HistoryItem) => {
-    if (item.guide_id !== "t4" || !this.visible || !this.interactive || !this.handSource.includes(item)
+    if (item.guide_id !== "t4" || !this.visible || !this.interactive || !this.guideTips.includes(item)
       || !this.autostartReady || this.autostartBusy) return;
     const session = this.session;
     const request = ++this.guideAutostartRequest;
@@ -392,7 +413,7 @@ export class PanelState {
   };
 
   openGuideHotkeySettings = async (item: HistoryItem) => {
-    if (item.guide_id !== "t3" || !this.visible || !this.interactive || !this.handSource.includes(item)) return;
+    if (item.guide_id !== "t3" || !this.visible || !this.interactive || !this.guideTips.includes(item)) return;
     const pending = { session: this.session, request: globalThis.crypto.randomUUID() };
     this.guideHotkeyPending = pending;
     this.message = "";
@@ -414,19 +435,22 @@ export class PanelState {
 
   /** 执行动作牌：与页脚回收站入口一样，先收起面板再打开设置窗口。 */
   private runAction(item: HistoryItem) {
-    if (item.action !== "open_settings" || !this.visible) return;
+    if (item.action === "open_settings") this.openSettings();
+  }
+
+  openSettings = () => {
+    if (!this.visible || !this.interactive || this.busy) return;
     const session = this.session;
     this.clearDomChoice();
     void this.command(() => ipc.hidePanel(session), session);
     void ipc.openSettings().catch(() => {});
-  }
+  };
 
-  private dismissGuide = async (item: HistoryItem) => {
-    const id = item.guide_id;
-    if (!id || !this.visible || !this.interactive || this.deleting) return;
+  dismissGuide = async () => {
+    if (!this.visible || !this.interactive || this.deleting) return;
     const session = this.session;
     const revision = this.guideRevision;
-    const dismissed = GUIDE_CARD_IDS.filter((card) => this.guide.dismissed.includes(card) || card === id);
+    const dismissed = [...GUIDE_CARD_IDS];
     this.deleting = true;
     this.message = "";
     try {
@@ -436,7 +460,7 @@ export class PanelState {
       if (revision === this.guideRevision && saved.guide) this.applyGuide(saved.guide);
       this.selected = Math.max(0, Math.min(this.selected, this.handSource.length - 1));
     } catch {
-      if (session === this.session && this.visible) this.message = "没保存上，新手牌还在，再试一次";
+      if (session === this.session && this.visible) this.message = "没能关闭新手提示，请再试一次";
     } finally {
       this.deleting = false;
     }
@@ -444,9 +468,12 @@ export class PanelState {
 
   refreshFavorites = async () => {
     const session = this.session;
+    const request = ++this.favoriteRequest;
+    this.favoritesLoading = true;
+    this.favoritesFailed = false;
     try {
       const favorites = await ipc.getFavorites();
-      if (!favorites) return;
+      if (!favorites || session !== this.session || request !== this.favoriteRequest) return;
       // 按回来那一刻的选中项追踪：请求期间用户可能已经移动过，不能拉回请求前的位置。
       const selectedId = this.currentItem?.id;
       this.favorites = favorites;
@@ -455,7 +482,9 @@ export class PanelState {
         this.selected = Math.max(0, index);
       }
     } catch {
-      // 读不到就按条目上的常用标记排，结果仍可用，不打扰用户。
+      if (request === this.favoriteRequest) this.favoritesFailed = true;
+    } finally {
+      if (request === this.favoriteRequest) this.favoritesLoading = false;
     }
   };
 
@@ -478,7 +507,7 @@ export class PanelState {
     if (!this.visible || !this.interactive || this.busy || this.favoritePending !== null) return;
     const item = this.handSource.find((entry) => entry.id === id) ?? this.filtered.find((entry) => entry.id === id);
     if (!item) return;
-    if (this.guideNotice(item)) return;
+    if (this.menu || this.filterOpen || this.guideNotice(item) || !this.canUseRow(item)) return;
     const selectedId = this.currentItem?.id;
     const session = this.session;
     if (this.pinnedIds === null || this.recentIds === null) {
@@ -489,9 +518,12 @@ export class PanelState {
     this.favoritePending = id;
     try {
       const updated = await ipc.setFavorite(id, !item.favorite);
-      if (session !== this.session) return;
+      if (session !== this.session || !this.visible) return;
       if (!updated) { this.message = "这张已经不在了"; return; }
-      // 只补丁更新返回项；常用区已冻结，这条只换星标、不换位置。
+      // 旧读取不能覆盖刚完成的修改。若列表仍在加载，补读一次更早的收藏。
+      const reload = this.favoritesLoading;
+      this.favoriteRequest++;
+      this.favoritesLoading = false;
       const patch = (entry: HistoryItem) => entry.id === id ? updated : entry;
       this.history = { ...this.history, items: this.history.items.map(patch) };
       this.searchItems = this.searchItems.map(patch);
@@ -501,9 +533,15 @@ export class PanelState {
         else this.favorites = [...this.favorites, updated];
       } else {
         this.favorites = this.favorites.filter((entry) => entry.id !== id);
+        if (!this.recentIds.includes(id) && this.history.items.some((entry) => entry.id === id)) {
+          this.pinnedIds = this.pinnedIds.filter((pinned) => pinned !== id);
+          this.recentIds = [...this.recentIds, id];
+        }
+        if (!this.favorites.length && !this.searching) this.handList = "recent";
       }
       const index = this.sourceIndex(selectedId);
       this.selected = Math.max(0, index);
+      if (reload) void this.refreshFavorites();
     } catch {
       if (session === this.session) this.message = "没设成收藏，再试一次";
     } finally {
@@ -512,6 +550,7 @@ export class PanelState {
   };
 
   private clearUndo() {
+    this.undoShortcut = false;
     this.undo = null;
     if (this.undoTimer !== null) clearTimeout(this.undoTimer);
     this.undoTimer = null;
@@ -524,8 +563,7 @@ export class PanelState {
   pressDelete = () => {
     const item = this.currentItem;
     if (!this.visible || !this.interactive || this.busy || !item || this.deleting || this.holdDelete?.phase === "holding") return;
-    if (item.action) return;
-    if (item.guide_id) { void this.dismissGuide(item); return; }
+    if (item.action || item.guide_id || !this.canUseRow(item) || this.menu || this.filterOpen) return;
     if (!item.favorite) { void this.deleteCurrent(); return; }
     const session = this.session;
     this.clearHold();
@@ -565,7 +603,7 @@ export class PanelState {
   private deleteCurrent = async () => {
     const item = this.currentItem;
     if (!this.visible || !this.interactive || this.busy || !item || this.deleting || item.action) return;
-    if (item.guide_id) { await this.dismissGuide(item); return; }
+    if (item.guide_id || !this.canUseRow(item)) return;
     const session = this.session;
     const index = this.selected;
     this.deleting = true;
@@ -578,11 +616,14 @@ export class PanelState {
       this.history = { ...this.history, items: this.history.items.filter((entry) => entry.id !== item.id), total: Math.max(0, this.history.total - 1) };
       this.searchItems = this.searchItems.filter((entry) => entry.id !== item.id);
       this.favorites = this.favorites.filter((entry) => entry.id !== item.id);
+      if (this.favoritesLoading) void this.refreshFavorites();
+      if (!this.favorites.length && !this.searching) this.handList = "recent";
       // 删掉的牌如果在已选里，同步移除，免得一起粘贴时带上已进回收站的条目。
       if (this.isTaken(item.id)) this.stack = this.stack.filter((entry) => entry.id !== item.id);
       // 删除后停在原位置（也就是下一条），没有下一条时退到上一条。
       this.selected = Math.max(0, Math.min(index, this.visibleItems.length - 1));
       this.clearUndo();
+      this.undoShortcut = true;
       this.undo = { id: item.id, session, label: deleteLabel(item), startedAt: Date.now(), duration: UNDO_MS };
       this.undoTimer = setTimeout(() => { this.undoTimer = null; this.undo = null; }, UNDO_MS);
     } catch {
@@ -607,10 +648,8 @@ export class PanelState {
       const snapshot = await ipc.getHistory();
       if (session !== this.session || !this.visible) return;
       this.history = snapshot;
-      if (restored.favorite) {
-        const favorites = await ipc.getFavorites();
-        if (favorites && session === this.session) this.favorites = favorites;
-      }
+      if (restored.favorite) await this.refreshFavorites();
+      if (session !== this.session || !this.visible) return;
       if (this.mode === "search") this.searchRevision += 1;
       this.message = "";
       const index = this.sourceIndex(restored.id);
@@ -674,24 +713,34 @@ export class PanelState {
     catch { if (feedback && this.feedback === feedback) feedback.detail = `${feedback.kind === "copied" ? "按 Ctrl+V 贴上。" : ""}系统设置没打开，请手动打开辅助功能设置`; }
   };
 
-  search = async (value: string) => {
+  search = async (value: string, filter = this.filter) => {
     const requestId = ++this.searchRequest;
     const currentSession = this.session;
-    const reset = value !== this.previousQuery || currentSession !== this.previousSession;
-    this.previousQuery = value;
+    const key = JSON.stringify([value, filter]);
+    this.searchFailed = false;
+    this.searchPending = true;
+    this.hasMore = false;
+    const reset = key !== this.previousQuery || currentSession !== this.previousSession;
+    this.previousQuery = key;
     this.previousSession = currentSession;
     if (reset) { this.selected = 0; this.searchItems = []; }
     try {
-      const reply = await ipc.searchHistory(value, requestId);
-      if (reply.request_id !== this.searchRequest || !this.visible || !this.interactive || this.mode !== "search" || this.session !== currentSession) return;
+      const reply = await ipc.searchHistory(value, requestId, filter);
+      if (requestId !== this.searchRequest || reply.request_id !== requestId || !this.visible || !this.interactive || this.mode !== "search" || this.session !== currentSession) return;
       const selectedId = this.currentItem?.id;
+      this.hasMore = !!reply.has_more;
       this.searchItems = reply.items;
       this.searchedQuery = value;
       const index = reset ? 0 : this.sourceIndex(selectedId);
       this.selected = Math.max(0, index);
       if (reset) this.spreadScroll = 0;
     } catch {
-      if (requestId === this.searchRequest && this.visible && currentSession === this.session) this.message = "没搜成，再试一次";
+      if (requestId === this.searchRequest && this.visible && currentSession === this.session) {
+        this.searchItems = [];
+        this.searchFailed = true;
+      }
+    } finally {
+      if (requestId === this.searchRequest) this.searchPending = false;
     }
   };
 
@@ -700,7 +749,7 @@ export class PanelState {
     const lower = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
     const normalized = lower(text);
     const hits = new Set<number>();
-    if (this.mode === "search") for (const word of this.searchedQuery.split(/\s+/).filter(Boolean).map(lower)) {
+    if (this.searching && !this.imeActive) for (const word of this.searchedQuery.split(/\s+/).filter(Boolean).map(lower)) {
       let at = normalized.indexOf(word);
       while (at >= 0) {
         for (let i = at; i < at + word.length; i++) hits.add(i);
@@ -804,6 +853,7 @@ export class PanelState {
     this.searchStarting = true;
     const failed = () => {
       if (!this.visible || this.session !== session || this.mode !== "quick" || !this.searchStarting) return;
+      this.filterOpen = false;
       this.clearSearchTimer();
       this.searchStarting = false;
       this.searchStartFailed = true;
@@ -876,7 +926,7 @@ export class PanelState {
       return;
     }
     const index = this.sourceIndex(choice.id);
-    if (index < 0) { this.message = "这张刚变过，请重选一张"; return; }
+    if (index < 0 || !this.canUseRow(this.handSource[index])) { this.message = "这张刚变过，请重选一张"; return; }
     this.selected = index;
     this.busy = true;
     void this.command(() => ipc.pasteItem(choice.session, choice.id!, choice.mode, choice.selection), choice.session);
@@ -953,9 +1003,7 @@ export class PanelState {
       if (forQueue) {
         // 一叠的普通 Enter / Ctrl+Enter / Ctrl+Shift+Enter 都是有效提交；Shift+Enter 始终只复制单张。
         if (!(key.key === "Enter" && (!key.shiftKey || primary(key)))) return null;
-      } else if (!(key.key === "Enter" && !(primary(key) && key.shiftKey)) && !(primary(key) && /^[1-7]$/.test(key.key))
-        // 搜索框空着（回到“最近”列表）时数字不再是输入，直接取用对应的牌。
-        && !(!this.searching && !primary(key) && !key.shiftKey && /^[1-7]$/.test(key.key))) return null;
+      } else if (!(key.key === "Enter" && !(primary(key) && key.shiftKey)) && !(primary(key) && /^[1-7]$/.test(key.key))) return null;
     } else if (event.type === "click" || event.type === "auxclick" || event.type === "pointerup") {
       const pointer = event as MouseEvent;
       if (pointer.button !== (event.type === "auxclick" ? 1 : 0) || (event.type !== "pointerup" && pointer.detail <= 0)) return null;
@@ -1008,11 +1056,11 @@ export class PanelState {
     this.selected = Math.max(0, Math.min(count - 1, this.selected + offset));
   };
 
-  /** ← →：在“最近”和“收藏”两个标签之间切换；搜索、看全打开时不切。没有收藏时给一句提示。 */
   switchHandList = (list: "recent" | "favorites") => {
     if (this.searching || this.handList === list || this.previewOpen) return;
-    if (list === "favorites" && !this.favoriteItems.length) {
-      this.showNotice(`还没有收藏：选中一条按 ${keyLabel("Ctrl+D")} 收藏`);
+    this.menu = null;
+    if (list === "favorites" && !this.favoriteItems.length && !this.favoritesLoading && !this.favoritesFailed) {
+      this.showNotice("还没有收藏。选中一条按 " + keyLabel("Ctrl+D") + " 收藏");
       return;
     }
     this.clearHold();
@@ -1051,7 +1099,8 @@ export class PanelState {
 
   choose = async (index = this.selected, pasteMode: PasteMode = "paste", event?: KeyboardEvent | MouseEvent) => {
     const item = this.handSource[index];
-    if (!this.visible || !this.interactive || this.busy || this.pendingDom || !item) return;
+    if (!this.visible || !this.interactive || this.busy || this.pendingDom || !item || this.filterOpen || this.menu) return;
+    if (!this.canUseRow(item)) return;
     if (item.action) {
       this.selected = index;
       // activated 模式只认真实的用户事件，和普通取牌同一道门。
@@ -1138,6 +1187,7 @@ export class PanelState {
     const items = this.stack;
     if (!items.length) return;
     this.dropStackUndo();
+    this.undoShortcut = false;
     this.stack = [];
     const timer = setTimeout(() => { if (this.stackUndo?.timer === timer) this.stackUndo = null; }, 5000);
     this.stackUndo = { items, session: this.session, timer };
@@ -1161,6 +1211,7 @@ export class PanelState {
 
   /** Ctrl+Shift+Enter 只负责逐张放；Shift+Enter 永远只复制当前一张，不再按上下文换义。 */
   startStackQueue = async (automatic: boolean, pasteMode: "paste" | "text", event?: KeyboardEvent) => {
+    if (this.imeActive || this.searchPending || this.searchFailed || this.menu || this.filterOpen) return;
     if (isMac && !automatic) { this.message = "macOS 版暂不支持逐张粘贴"; return; }
     const guarded = this.stack.find((item) => item.guide_id || item.action);
     if (guarded) { this.guideNotice(guarded); return; }
@@ -1215,25 +1266,32 @@ export class PanelState {
     return true;
   }
 
-  private clearSearchForEscape() {
-    if (this.mode !== "search" || !this.query) return false;
+  clearSearch = () => {
+    if (this.mode !== "search") return false;
+    this.filter = {};
+    this.filterOpen = false;
     this.clearDomChoice();
     this.query = "";
     this.searchRevision += 1;
     this.leaveSearchResults();
     return true;
-  }
+  };
 
   /** Esc 逐层退出：看全 → 搜索（清空，回到“最近”）→ 已选（清空，可撤销）。返回是否消耗了这次 Esc；没消耗就收起面板。 */
   private escapeLayer() {
     if (this.previewOpen) { this.previewOpen = false; return true; }
-    if (this.clearSearchForEscape()) return true;
+    if (this.mode === "search" && (this.query || this.filterCount)) return this.clearSearch();
     if (this.stack.length) { this.clearStack(); return true; }
     return false;
   }
 
   navigate = (key: string, event?: KeyboardEvent) => {
     if (!this.visible || !this.interactive) return;
+    if (this.menu || this.filterOpen) {
+      this.menu = null;
+      this.filterOpen = false;
+      if (!key.startsWith("Arrow")) return;
+    }
     if (key === "Tab") { this.togglePreview(); return; }
     if (this.previewOpen && (key === "ArrowLeft" || key === "ArrowRight")) { this.move(key === "ArrowLeft" ? -1 : 1); return; }
     if (this.scrollPreview(key)) return;
@@ -1364,7 +1422,7 @@ export class PanelState {
       if (unmodified && event.key.toLowerCase() === "z") { event.preventDefault(); if (!event.repeat) this.navigate("Z", event); return; }
       if (ctrlOnly && event.key.toLowerCase() === "c") { event.preventDefault(); if (!event.repeat) this.navigate("Ctrl+C", event); return; }
     }
-    if (isMac && ctrlOnly && event.key.toLowerCase() === "d") {
+    if (ctrlOnly && event.key.toLowerCase() === "d") {
       event.preventDefault();
       if (!event.repeat && settled) this.navigate("Ctrl+D", event);
       return;
@@ -1395,6 +1453,11 @@ export class PanelState {
       if (!event.repeat && settled) this.pressDelete();
       return;
     }
+    if (ctrlOnly && event.key.toLowerCase() === "z" && this.undo && this.undoShortcut) {
+      event.preventDefault();
+      if (!event.repeat && settled) void this.undoDelete();
+      return;
+    }
     if (ctrlOnly && event.key.toLowerCase() === "z" && this.stackUndo && !this.stack.length) {
       event.preventDefault();
       if (!event.repeat) this.restoreStack();
@@ -1413,8 +1476,8 @@ export class PanelState {
     }
     if (primary(event) || event.altKey || secondary(event) || (event.target !== this.input && event.key !== "Escape")) return;
     // 方向和翻页键换选中，不移动输入光标；Shift+方向同样拦住，免得选中搜索框里的字。
-    // 例外：有搜索词时 ← → 留给输入框移动光标（搜索结果没有“最近 / 收藏”可切）。
-    const caret = this.searching && !this.previewOpen && (event.key === "ArrowLeft" || event.key === "ArrowRight");
+    // 编辑搜索框时，左右键留给光标。
+    const caret = !this.previewOpen && (event.key === "ArrowLeft" || event.key === "ArrowRight");
     if (navigation.includes(event.key) && !caret) {
       event.preventDefault();
       if (settled) this.navigate(event.key, event);
@@ -1425,13 +1488,6 @@ export class PanelState {
       if (!settled || (event.key === "Enter" && event.repeat)) return;
       this.navigate(event.key === "Enter" && event.shiftKey ? "Shift+Enter" : event.key, event);
       return;
-    }
-    // 搜索框空着时回到了“最近”列表：空格多选、Backspace 放回、数字直接取用、Delete 删除，都不进输入框。
-    if (!this.searching && unmodified) {
-      if (event.key === " ") { event.preventDefault(); if (!event.repeat) this.navigate("Space", event); return; }
-      if (key === "Backspace") { event.preventDefault(); if (!event.repeat) this.navigate("Backspace", event); return; }
-      if (key === "Delete") { event.preventDefault(); if (!event.repeat) this.pressDelete(); return; }
-      if (/^[1-7]$/.test(event.key)) { event.preventDefault(); if (!event.repeat && settled) this.navigate(event.key, event); return; }
     }
   };
 
@@ -1444,6 +1500,11 @@ export class PanelState {
   };
 
   beforeInput = (event: InputEvent) => {
+    if (this.mode === "search") this.previewOpen = false;
+    this.undoShortcut = false;
+    if (this.stackUndo) { this.dropStackUndo(); this.clearNotice(); }
+    this.filterOpen = false;
+    this.menu = null;
     this.reportFirstInput(event);
     if (!this.visible || this.interaction !== "activated" || this.mode !== "quick") return;
     if (this.busy || this.searchStartFailed || !this.ensureDomInput(event)) { event.preventDefault(); return; }
@@ -1451,6 +1512,7 @@ export class PanelState {
   };
 
   searchPointer = (event: PointerEvent) => {
+    if (this.mode === "search") return;
     if (this.visible && this.interaction === "activated" && !this.busy && !this.searchStartFailed) {
       if (event.isTrusted !== true) return;
       event.preventDefault();
@@ -1504,6 +1566,8 @@ export class PanelState {
 
   startComposition = (event?: CompositionEvent) => {
     this.composing = true;
+    this.previewOpen = false;
+    this.searchRequest += 1;
     this.imeActive = true;
     this.clearDomChoice();
     if (event && this.mode === "quick" && this.ensureDomInput(event)) this.requestActivatedSearch();
@@ -1553,7 +1617,6 @@ export class PanelState {
     let disposed = false;
     void ipc.appVersion().then((value) => { if (!disposed) this.version = value; }).catch(() => {});
     const settingsReady = ipc.getSettings().then((settings) => { if (!disposed && settings) this.applySettings(settings); }).catch(() => {});
-    void this.refreshFavorites();
     const unlisten: UnlistenFn[] = [];
     const frames = new Set<number>();
     let fetching = false;
@@ -1616,6 +1679,12 @@ export class PanelState {
         this.visible = true;
         this.mode = "quick";
         this.interaction = payload.interaction;
+        this.manualPaste = !!payload.manualPaste;
+        this.manualHint = false;
+        this.filter = {};
+        this.filterOpen = false;
+        this.menu = null;
+        this.searchPending = this.searchFailed = this.hasMore = false;
         this.query = "";
         this.handList = "recent";
         this.spreadScroll = 0;
@@ -1632,13 +1701,15 @@ export class PanelState {
         this.setModifiers(false, false);
         this.imeActive = false;
         this.favoritePending = null;
+        this.favorites = payload.history.items.filter((item) => item.favorite)
+          .sort((a, b) => (a.favorite_position ?? Infinity) - (b.favorite_position ?? Infinity));
         this.pinnedIds = this.livePins(payload.history.items);
         const pinned = new Set(this.pinnedIds);
         this.recentIds = payload.history.items.filter((item) => !pinned.has(item.id)).map((item) => item.id);
         // 最近为空而常用有内容时，直接落到常用。
         if (!this.recentIds.length && this.pinnedIds.length) this.handList = "favorites";
         this.clearUndo(); this.clearHold();
-        void this.refreshFavorites();
+        if (!payload.terminal_feedback) void this.refreshFavorites();
         this.activationRetrying = false;
         this.composing = false;
         this.compositionEnded = -Infinity;
@@ -1725,9 +1796,15 @@ export class PanelState {
         this.autostartError = "";
         // 异常停止的小指示要停留约 3 秒显示原因；其余情况收起时清掉。
         if (payload.queue !== true && !this.queue?.stopped) this.queue = null;
+        this.favoriteRequest++;
+        this.favorites = [];
+        this.menu = null;
+        this.filterOpen = false;
         // 清掉手牌画面：下次呼出在 panel:shown 带来新历史之前不渲染任何旧牌（避免首帧闪出旧画面）。
         this.history = { ...this.history, items: [] };
         this.searchItems = [];
+        this.searchedQuery = this.previousQuery = "";
+        this.filter = {};
         this.query = "";
         this.spreadScroll = 0;
         this.selected = 0;
@@ -1787,6 +1864,7 @@ export class PanelState {
         if (this.visible && payload.session === this.session && this.interaction !== "passive"
           && (this.interaction !== "close_only" || payload.close_only === true)) {
           if (payload.close_only) this.setInteraction("close_only");
+          this.manualHint = !!payload.manualHint;
           this.message = payload.message; this.busy = false;
           if (!payload.close_only && ["这张已经删了，没贴", "没读出这张，剪贴板没动", "没放进剪贴板，再试一次", "原文件不在了，没贴"].some((text) => payload.message.includes(text))) {
             this.showFailure(payload.message);

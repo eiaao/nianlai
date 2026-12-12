@@ -90,14 +90,14 @@
     if (aboutGuideDealPending) return null;
     aboutGuideDealPending = true;
     try {
-      const saved = await save("about.guide", { guide: { cards_dealt: true, dismissed: [] } }, "新手牌设置已保存");
+      const saved = await save("about.guide", { guide: { cards_dealt: true, dismissed: [] } }, "新手提示设置已保存");
       if (!saved) return null;
       try {
         await ipc.notifyGuideCardsDealt();
-        return "新手牌已重新发出";
+        return "已恢复新手提示";
       } catch {
         // 设置确已保存；通知失败只影响当前可见面板，下一次 shown 会从持久 guide 恢复。
-        return "新手牌已保存，下次呼出会看到";
+        return "新手提示已保存，下次呼出会看到";
       }
     } finally {
       aboutGuideDealPending = false;

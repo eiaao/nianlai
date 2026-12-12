@@ -338,16 +338,23 @@ async fn search_history(
     history: State<'_, History>,
     query: String,
     request_id: u64,
+    filter: Option<nianlai_store::SearchFilter>,
 ) -> Result<history::SearchReply, String> {
     let history = history.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || history.search(&query, request_id))
-        .await
-        .map_err(|_| "search_worker_failed".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        history.search_filtered(&query, request_id, filter.unwrap_or_default())
+    })
+    .await
+    .map_err(|_| "search_worker_failed".to_owned())?
 }
 // E01 收藏：命令层经 State<History> 取历史服务。
 #[tauri::command]
-fn get_favorites(history: State<'_, History>) -> Result<Vec<history::Preview>, String> {
-    history.favorites()
+async fn get_favorites(history: State<'_, History>) -> Result<Vec<history::Preview>, String> {
+    // 收藏可早于最近列表的缓存范围，不在窗口线程同步读取整个收藏列表。
+    let history = history.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || history.favorites())
+        .await
+        .map_err(|_| "favorites_worker_failed".to_owned())?
 }
 #[tauri::command]
 fn set_favorite(

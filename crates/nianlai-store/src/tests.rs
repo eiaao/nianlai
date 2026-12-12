@@ -161,6 +161,57 @@ fn dedup_survives_reopen_and_search_covers_beyond_cache() {
     assert_eq!(check(&temp.0).unwrap().events, 306);
 }
 #[test]
+fn filtered_search_and_favorites_cover_the_whole_library() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let reader = store.reader().unwrap();
+    for i in 1..=301 {
+        ingest(&store, text(&format!("内容记录-{i:04}")), i, at);
+        store.set_favorite(i as usize, true).unwrap().unwrap();
+        if i == 300 {
+            assert!(!reader.search("内容").unwrap().has_more);
+        }
+    }
+    let page = reader.search("内容").unwrap();
+    assert!(page.has_more);
+    assert_eq!(page.items.len(), CACHE_LIMIT);
+    let favorites = reader.favorites().unwrap();
+    assert_eq!(favorites.len(), 301);
+    assert_eq!(favorites[0].id, 1);
+    let filter = SearchFilter {
+        source: Some("SOURCE.exe".into()),
+        kind: Some("文本".into()),
+        since_ms: Some(1),
+        before_ms: Some(3),
+    };
+    for query in ["", "内容 记录-00"] {
+        let found = reader.search_filtered(query, filter.clone()).unwrap();
+        assert_eq!(
+            found.items.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [2, 1]
+        );
+        assert!(!found.has_more);
+    }
+    for miss in [
+        SearchFilter {
+            source: Some("other".into()),
+            ..filter.clone()
+        },
+        SearchFilter {
+            kind: Some("图片".into()),
+            ..filter.clone()
+        },
+        SearchFilter {
+            since_ms: Some(3),
+            ..filter
+        },
+    ] {
+        assert!(reader.search_filtered("", miss).unwrap().items.is_empty());
+    }
+}
+
+#[test]
 fn same_observation_late_merge_collision_and_index_remain_atomic() {
     for same in [true, false] {
         let temp = Temp::new();

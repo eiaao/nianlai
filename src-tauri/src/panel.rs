@@ -123,6 +123,19 @@ fn copied_only_message(
     }
 }
 
+// 普通路径可能先归还焦点、隐藏面板，随后才知道只能复制。只为本次未取消的请求补提示。
+#[cfg(windows)]
+fn hidden_paste_hint(result: &Outcome) -> Option<&'static str> {
+    if result.request_cancelled || result.reason == Some(Reason::RequestCancelled) {
+        return None;
+    }
+    if !result.clipboard_written {
+        return Some(unwritten_message(result.reason.as_ref()));
+    }
+    (result.result == Some(PasteResult::CopiedOnly))
+        .then_some("已复制。点回输入位置，按 Ctrl+V 粘贴")
+}
+
 fn unwritten_message(reason: Option<&Reason>) -> &'static str {
     match reason {
         Some(Reason::RecordMissing) => "这张已经删了，没贴",
@@ -1764,6 +1777,7 @@ impl Panel {
                     "guide":guide,
                     "interaction":self.interaction,
                     "terminal_feedback":self.interaction == Interaction::CloseOnly,
+                    "manualPaste":cfg!(windows) && !reliable_control(&self.target),
                     // 光标行在窗口客户区里的位置（CSS 像素，可能在窗口外）；前端可选用来避让。
                     "caret":self.layout.as_ref().and_then(window::Layout::caret),
                     "placement":self.layout.as_ref().map(|layout| layout.fit.name()),
@@ -2337,7 +2351,7 @@ impl Panel {
             reason,
         });
         // 已批准 A：归还后只保留被动反馈，不再承诺管理员目标下能截键或按键立即关闭。
-        if cfg!(windows) || self.interaction != Interaction::CloseOnly {
+        if self.interaction != Interaction::CloseOnly {
             self.set_interaction(Interaction::Passive);
         }
         window::no_activate(&self.window, true)?;
@@ -2739,6 +2753,15 @@ impl Panel {
                 }
                 Some(NoSubmissionFinish::Ignore) => return Ok(()),
                 None => {}
+            }
+            #[cfg(windows)]
+            if self.mode == Mode::Hidden
+                && let Some(message) = hidden_paste_hint(&result)
+            {
+                self.show_submission_feedback(app, logger)?;
+                self.emit("panel:error", json!({"message":message,"close_only":true,"manualHint":result.clipboard_written}));
+                self.begin_hint(app, logger, ELEVATED_HINT_DWELL, "paste_feedback")?;
+                return Ok(());
             }
             // cleanup 回执超时也必须显示未知结果；不再尝试归还，也不允许用户误重试。
             let native_unknown = result.result == Some(PasteResult::NativeSubmissionUnknown);
@@ -3193,6 +3216,28 @@ mod tests {
             Outcome::from_report(result, json!({"clipboard_written":written,"reason":reason}));
         outcome.request_cancelled = cancelled;
         outcome
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hidden_paste_only_prompts_for_unexpected_fallback_or_failure() {
+        let fallback = outcome(
+            Some(PasteResult::CopiedOnly),
+            Some("target_control_unverified"),
+            true,
+            false,
+        );
+        assert!(hidden_paste_hint(&fallback).unwrap().contains("Ctrl+V"));
+        assert!(
+            hidden_paste_hint(&outcome(Some(PasteResult::Copied), None, true, false)).is_none()
+        );
+        assert!(
+            hidden_paste_hint(&outcome(Some(PasteResult::CopiedOnly), None, true, true)).is_none()
+        );
+        assert_eq!(
+            hidden_paste_hint(&outcome(None, Some("files_missing"), false, false)),
+            Some("原文件不在了，没贴")
+        );
     }
 
     // 平台层的做法：结论和原因映射写进报告，再变成有类型的结果。

@@ -14,7 +14,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const temporaryBase = resolve(tmpdir());
-const shotDirectory = resolve(root, "internal/design/v11-around/shots/implementation");
+const shotDirectory = resolve(root, process.env.SETTINGS_SHOT_DIR ?? "internal/design/v11-around/shots/implementation");
 mkdirSync(shotDirectory, { recursive: true });
 let temporary;
 let vite;
@@ -155,24 +155,14 @@ async function panelKey(key, session) {
   await api(`emit("panel:key", { session: ${session}, key: ${JSON.stringify(key)} })`);
   await settle();
 }
-/** 列表里新手牌的按钮和开关只在选中那一行出现：先用 ↓ 走到这张。 */
-async function selectGuide(id) {
-  const index = await cdp.evaluate(`[...document.querySelectorAll(".card[data-card-id]")].findIndex((node) => node.dataset.guideId === ${JSON.stringify(id)})`);
-  assert.ok(index >= 0, `找不到新手牌 ${id}`);
-  await panelKey("Home", lastSession);
-  for (let step = 0; step < index; step += 1) await panelKey("ArrowDown", lastSession);
+async function checkTip(id) {
+  assert.ok((await guideIds()).includes(id), "找不到提示 " + id);
 }
 const settleModifierHint = () => cdp.evaluate("new Promise((resolve) => setTimeout(resolve, 340))");
-async function assertGuideFooter() {
-  const hint = await text(".hint");
-  for (const key of ["↑", "↓"]) assert.match(hint, new RegExp(key));
-  for (const key of ["Delete", "Tab", "Esc"]) assert.match(hint, new RegExp(key));
-  assert.doesNotMatch(hint, /只复制|不粘贴|纯文本|设为收藏|多选|一起粘贴|逐张放/);
-}
 async function t4ErrorVisibility() {
   const state = await cdp.evaluate(`(() => {
     const card = document.querySelector('[data-guide-id="t4"]');
-    const row = card?.querySelector('.row');
+    const row = card;
     const alert = row?.querySelector('[role="alert"]');
     if (!card || !row || !alert) return null;
     let effectiveOpacity = 1;
@@ -228,13 +218,13 @@ test("激活式（管理员前台）面板：搜索框拿到焦点后保持挂�
   assert.equal(await cdp.evaluate("document.querySelector('.search-box input').value"), "abc");
 });
 
-test("新手牌只插在最近第一张真实牌之后，空库从第一张开始，dismissed/搜索/常用均隔离", async () => {
+test("新手提示独立于最近列表，空库不占位，dismissed/搜索/常用均隔离", async () => {
   let shown = await openPanel("two=1");
-  assert.deepEqual(await cardIds(), [101, -1, -2, -3, -4, 102]);
+  assert.deepEqual(await cardIds(), [101, 102]);
   assert.deepEqual(await guideIds(), ["t1", "t2", "t3", "t4"]);
   assert.equal((await api("history()")).total, 2);
-  assert.match(await text(), /新手牌/);
-  assert.match(await text(), /Delete 扔掉/);
+  assert.match(await text(), /按数字直接贴/);
+  assert.match(await text(), /知道了/);
 
   await api(`emit("panel:mode", { session: ${shown.session}, mode: "search" })`);
   await settle();
@@ -247,36 +237,31 @@ test("新手牌只插在最近第一张真实牌之后，空库从第一张开�
   await openPanel("favorite=1");
   assert.deepEqual(await guideIds(), [], "只有常用真实牌时不把新手牌混进常用");
   await openPanel("empty=1");
-  assert.deepEqual(await cardIds(), [-1, -2, -3, -4]);
+  assert.deepEqual(await cardIds(), []);
   await openPanel("dismissed=t2,t4");
   assert.deepEqual(await guideIds(), ["t1", "t3"]);
 });
 
-test("Quick 数字/Enter/左键/中键/copy/text/多选/stack/queue/favorite/delete/Ctrl+Z 对新手牌均为零内容 IPC", async () => {
+test("提示条不占数字键，也不触发内容 IPC", async () => {
   const shown = await openPanel();
   await api("clearInvokeCalls()");
-  await click(`[data-guide-id="t1"]`);
-  assert.match(await text(".statusbar"), /新手牌是说明，贴不出去/);
-  await cdp.evaluate(`document.querySelector('[data-guide-id="t1"]').dispatchEvent(new MouseEvent("auxclick", { button: 1, detail: 1, bubbles: true, cancelable: true }))`);
-  await settle();
-  for (const key of ["2", "Enter", "Shift+Enter", "Ctrl+Enter", "Ctrl+D", "Space", "Ctrl+Shift+Enter", "Tab", "Ctrl+C", "Ctrl+Z"]) await panelKey(key, shown.session);
+  await click('[data-guide-id="t1"]');
+  await click('[data-guide-id="t2"]');
+  await panelKey("2", shown.session);
   const forbidden = new Set(["paste_item", "start_queue", "set_favorite", "delete_item", "undo_delete", "get_full_text", "get_image", "get_file_paths", "copy_selection", "get_history", "get_favorites", "search_history"]);
   const leaked = (await calls()).filter((call) => forbidden.has(call.command));
   assert.deepEqual(leaked, []);
 });
 
-test("新手牌 Ctrl+Z 在已有真实删除时也不撤销；真实牌原撤销保持", async () => {
+test("只有提示条时仍能撤销刚删除的真实内容", async () => {
   const shown = await openPanel();
   await panelKey("Delete:down", shown.session);
-  await waitFor(async () => (await calls("delete_item")).length === 1, "先制造一条真实删除");
   assert.equal(await api("deletedCount()"), 1);
-  await api("clearInvokeCalls()");
+  assert.deepEqual(await cardIds(), []);
   await panelKey("Ctrl+Z", shown.session);
-  const forbidden = (await calls()).filter((call) => ["undo_delete", "get_history", "get_favorites"].includes(call.command));
-  assert.deepEqual(forbidden, []);
-  assert.equal(await api("deletedCount()"), 1, "真实已删除牌不得被新手牌撤销恢复");
-  assert.equal((await api("history()")).total, 0);
-  assert.match(await text(".statusbar"), /新手牌是说明，贴不出去/);
+  await waitFor(async () => (await calls("undo_delete")).length === 1, "撤销最近一条");
+  assert.equal(await api("deletedCount()"), 0);
+  assert.deepEqual(await cardIds(), [101]);
 
   const realShown = await openPanel("dealt=0&two=1");
   await panelKey("Delete:down", realShown.session);
@@ -288,24 +273,22 @@ test("新手牌 Ctrl+Z 在已有真实删除时也不撤销；真实牌原撤销
   assert.equal((await api("history()")).total, 2);
 });
 
-test("Delete 只部分保存 dismissed；保存前留牌、重复按不并发、失败留牌，旧响应不覆盖外部重看状态", async () => {
-  const shown = await openPanel("manualSaves=1");
-  await panelKey("ArrowDown", shown.session);
-  await panelKey("Delete:down", shown.session);
+test("关闭提示防重复，失败重试和外部重看不会相互覆盖", async () => {
+  await openPanel("manualSaves=1");
+  await click(".tips > button:last-child");
   await waitFor(async () => (await api("pendingSaves()")).length === 1, "新手牌删除保存");
   assert.deepEqual(await guideIds(), ["t1", "t2", "t3", "t4"]);
-  assert.deepEqual((await api("saveCalls()"))[0].update, { guide: { dismissed: ["t1"] } });
-  await panelKey("Delete", shown.session);
-  await panelKey("Delete:down", shown.session);
+  assert.deepEqual((await api("saveCalls()"))[0].update, { guide: { dismissed: ["t1", "t2", "t3", "t4"] } });
+  await click(".tips > button:last-child");
   assert.equal((await api("saveCalls()")).length, 1);
   await api(`rejectSave(1, "磁盘不让写")`);
   await settle();
   assert.deepEqual(await guideIds(), ["t1", "t2", "t3", "t4"]);
-  assert.match(await text(".statusbar"), /没保存上，新手牌还在，再试一次/);
+  assert.match(await text(".statusbar"), /没能关闭新手提示，请再试一次/);
   assert.equal((await calls("delete_item")).length, 0);
 
-  await panelKey("Delete:down", shown.session);
-  await waitFor(async () => (await api("pendingSaves()")).length === 1, "第二次删除保存");
+  await click(".tips > button:last-child");
+  await waitFor(async () => (await api("pendingSaves()")).length === 1, "再次保存");
   const stale = await api("settings()");
   stale.guide.dismissed = ["t1"];
   await api(`externalGuide({ cards_dealt: false })`);
@@ -378,12 +361,12 @@ test("t3 panel pending 同时校验 session/request；打开失败、hidden、�
   await api(`emit("guide:hotkey-saved", {})`);
   assert.equal((await calls("hide_panel")).length, 0);
   await api("failOpenSettings()");
-  await selectGuide("t3");
+  await checkTip("t3");
   await click(`[data-guide-id="t3"] [data-guide-hotkey]`);
   await settle();
   await api(`emit("guide:hotkey-saved", {})`);
   assert.equal((await calls("hide_panel")).length, 0);
-  await selectGuide("t3");
+  await checkTip("t3");
   await click(`[data-guide-id="t3"] [data-guide-hotkey]`);
   const oldRequest = guideRequest((await calls("open_settings")).at(-1).args.page);
   await api(`emit("panel:hidden", { session: ${shown.session} })`);
@@ -392,7 +375,7 @@ test("t3 panel pending 同时校验 session/request；打开失败、hidden、�
   lastSession = shown.session;
   await api(`emit("guide:hotkey-saved", { request: ${JSON.stringify(oldRequest)} })`);
   assert.equal((await calls("hide_panel")).length, 0);
-  await selectGuide("t3");
+  await checkTip("t3");
   await click(`[data-guide-id="t3"] [data-guide-hotkey]`);
   const request = guideRequest((await calls("open_settings")).at(-1).args.page);
   assert.equal(typeof request, "string");
@@ -406,7 +389,7 @@ test("t3 panel pending 同时校验 session/request；打开失败、hidden、�
 
 test("t3 旧保存 continuation 晚于 hidden→新 shown→第二次深链时不得 hide 新 session", async () => {
   const shownA = await openPanel("manualSaves=1", {}, "pair");
-  await selectGuide("t3");
+  await checkTip("t3");
   await click(`[data-guide-id="t3"] [data-guide-hotkey]`);
   await waitFor(() => cdp.evaluate(`document.querySelector(".recorder")?.classList.contains("recording")`), "第一次深链录制");
   const requestA = guideRequest((await calls("open_settings")).at(-1).args.page);
@@ -418,7 +401,7 @@ test("t3 旧保存 continuation 晚于 hidden→新 shown→第二次深链时�
   await api(`emit("panel:shown", ${JSON.stringify(shownB)})`);
   lastSession = shownB.session;
   await settle();
-  await selectGuide("t3");
+  await checkTip("t3");
   await click(`[data-guide-id="t3"] [data-guide-hotkey]`);
   await waitFor(async () => (await calls("open_settings")).length === 2, "第二次深链");
   const requestB = guideRequest((await calls("open_settings")).at(-1).args.page);
@@ -443,11 +426,11 @@ test("t4 只在实际显示时读真实 autostart；写后读、失败回读、�
   assert.equal((await calls("get_autostart")).length, 0);
   shown = await openPanel();
   await waitFor(async () => (await calls("get_autostart")).length === 1, "t4 实际显示读取");
-  await selectGuide("t4");
+  await checkTip("t4");
   await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(() => cdp.evaluate(`document.querySelector('[data-guide-id="t4"] [data-guide-autostart]')?.checked === true`), "写后读开启");
   await api(`autostartScenario({ writeError: "写失败", readErrors: 1 })`);
-  await selectGuide("t4");
+  await checkTip("t4");
   await change(`[data-guide-id="t4"] [data-guide-autostart]`, false);
   await waitFor(async () => (await calls("set_autostart")).length === 2, "写失败回读失败");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-guide-id="t4"] [data-guide-autostart]').checked`), true);
@@ -456,7 +439,7 @@ test("t4 只在实际显示时读真实 autostart；写后读、失败回读、�
   await openPanel("manualSaves=1");
   await waitFor(async () => (await calls("get_autostart")).length === 1, "新场景 t4 读取");
   await api(`deferAutostart({ set: true })`);
-  await selectGuide("t4");
+  await checkTip("t4");
   await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(async () => (await api("pendingAutostart()")).set === 1, "deferred 自启写");
   const current = await cdp.evaluate(`document.querySelector("[data-guide-id='t4'] [data-guide-autostart]").checked`);
@@ -471,7 +454,7 @@ test("t4 写失败可回读、重开后的陈旧响应与卸载都不会改写�
   await openPanel();
   await waitFor(async () => (await calls("get_autostart")).length === 1, "失败回读场景初次读取");
   await api(`autostartScenario({ writeError: "写失败但可回读" })`);
-  await selectGuide("t4");
+  await checkTip("t4");
   await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(async () => (await calls("get_autostart")).length === 2, "写失败后成功回读");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-guide-id="t4"] [data-guide-autostart]').checked`), false);
@@ -480,7 +463,7 @@ test("t4 写失败可回读、重开后的陈旧响应与卸载都不会改写�
   const stale = await openPanel();
   await waitFor(async () => (await calls("get_autostart")).length === 1, "陈旧响应场景初次读取");
   await api(`deferAutostart({ set: true })`);
-  await selectGuide("t4");
+  await checkTip("t4");
   await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(async () => (await api("pendingAutostart()")).set === 1, "陈旧自启写已进入");
   await api(`emit("panel:hidden", { session: ${stale.session} })`);
@@ -488,7 +471,7 @@ test("t4 写失败可回读、重开后的陈旧响应与卸载都不会改写�
   await api(`emit("panel:shown", ${JSON.stringify(reopened)})`);
   lastSession = reopened.session;
   await settle();
-  await selectGuide("t4");
+  await checkTip("t4");
   await waitFor(() => cdp.evaluate(`document.querySelector('[data-guide-id="t4"] [data-guide-autostart]')?.disabled === false`), "重开后真实状态已读");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-guide-id="t4"] [data-guide-autostart]').checked`), false);
   await api("resolveAutostartSet(true)");
@@ -498,7 +481,7 @@ test("t4 写失败可回读、重开后的陈旧响应与卸载都不会改写�
   await openPanel();
   await waitFor(async () => (await calls("get_autostart")).length === 1, "卸载场景初次读取");
   await api(`deferAutostart({ set: true })`);
-  await selectGuide("t4");
+  await checkTip("t4");
   await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(async () => (await api("pendingAutostart()")).set === 1, "卸载前自启写已进入");
   await api("destroy()");
@@ -534,7 +517,7 @@ test("About 两动作、三进行中 phase、保存/通知 pending 防重及 ope
       assert.equal(await cdp.evaluate(`document.querySelector('[data-guide-action="${action}"]').disabled`), true);
       await click(`[data-guide-action="${action}"]`);
     }
-    assert.match(await text(".about-page"), /首次启动结束后可以再看一次或再发新手牌。/);
+    assert.match(await text(".about-page"), /首次启动结束后可以再看一次或恢复新手提示。/);
     assert.equal((await calls("set_settings")).length, 0, `${phase} 零保存`);
     assert.equal((await calls("open_guide")).length, 0);
     assert.equal((await api("targetedEvents()")).filter((event) => event.name.startsWith("guide:")).length, 0);
@@ -549,7 +532,7 @@ test("About 两动作、三进行中 phase、保存/通知 pending 防重及 ope
   assert.equal((await api("targetedEvents()")).filter((event) => event.name === "guide:cards-dealt").length, 1, "通知 pending 快速双击只通知一次");
   await api("resolveGuideNotification()");
   await settle();
-  assert.match(await text(".about-page"), /新手牌已重新发出/);
+  assert.match(await text(".about-page"), /已恢复新手提示/);
 
   await open("settings", "phase=completed", "about");
   await api("failNextSave()");
@@ -583,7 +566,7 @@ test("About 两动作、三进行中 phase、保存/通知 pending 防重及 ope
   await api("failNotify()");
   await click(`[data-guide-action="deal"]`);
   await waitFor(async () => (await api("targetedEvents()")).filter((event) => event.name === "guide:cards-dealt").length === 1, "保存成功后 notify 失败");
-  assert.match(await text(".about-page"), /新手牌已保存，下次呼出会看到/);
+  assert.match(await text(".about-page"), /新手提示已保存，下次呼出会看到/);
 
   await open("settings", "phase=completed", "about");
   await api("failNextSave()");
@@ -629,17 +612,7 @@ test("About deal 通知 pending 跨 general/about 重挂仍防重", async () => 
 
 test("default/Shift/Ctrl 页脚只提示真实可用动作，t4 显示失败并留最终帧", async () => {
   let shown = await openPanel();
-  await panelKey("ArrowDown", shown.session);
-  await assertGuideFooter();
-  await panelKey("Mod:Shift", shown.session);
-  await settleModifierHint();
-  await assertGuideFooter();
-  await panelKey("Mod:Ctrl", shown.session);
-  await settleModifierHint();
-  await assertGuideFooter();
-  await panelKey("Mod:", shown.session);
-
-  shown = await openPanel("dealt=0");
+  assert.match(await text(".tips"), /右键看更多操作/);
   assert.match(await text(".hint"), /粘贴/);
   assert.match(await text(".hint"), /多选/);
   await panelKey("Mod:Shift", shown.session);
@@ -656,21 +629,20 @@ test("default/Shift/Ctrl 页脚只提示真实可用动作，t4 显示失败并�
   assert.match(await text(".hint"), /逐张放/);
 
   shown = await openPanel();
-  for (let index = 0; index < 4; index += 1) await panelKey("ArrowDown", shown.session);
   await waitFor(async () => (await calls("get_autostart")).length === 1, "t4 初次读取");
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-guide-id="t4"] .row [data-guide-autostart]') !== null`), "t4 选中行露出开关");
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-guide-id="t4"] [data-guide-autostart]') !== null`), "t4 选中行露出开关");
 
   await api(`autostartScenario({ writeError: "写失败" })`);
-  await change(`[data-guide-id="t4"] .row [data-guide-autostart]`, true);
+  await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(async () => (await calls("get_autostart")).length === 2, "t4 写失败后成功回读");
-  await waitFor(async () => (await text(`[data-guide-id="t4"] .row [role="alert"]`)).includes("写失败"), "t4 行内写失败原因");
+  await waitFor(async () => (await text(`[data-guide-id="t4"] [role="alert"]`)).includes("写失败"), "t4 行内写失败原因");
   assert.match((await t4ErrorVisibility()).text, /写失败/);
   await capture("task13-t4-error.png");
 
   await api(`autostartScenario({ writeError: "写失败且回读失败", readErrors: 1 })`);
-  await change(`[data-guide-id="t4"] .row [data-guide-autostart]`, true);
+  await change(`[data-guide-id="t4"] [data-guide-autostart]`, true);
   await waitFor(async () => (await calls("get_autostart")).length === 3, "t4 写失败且回读失败");
-  await waitFor(async () => (await text(`[data-guide-id="t4"] .row [role="alert"]`)).includes("写失败且回读失败"), "回读失败仍显示写失败原因");
+  await waitFor(async () => (await text(`[data-guide-id="t4"] [role="alert"]`)).includes("写失败且回读失败"), "回读失败仍显示写失败原因");
   assert.match((await t4ErrorVisibility()).text, /写失败且回读失败/);
 });
 
@@ -679,7 +651,7 @@ test("Mac 真实组件按准确键名渲染静态提示，后端英文错误保�
   await cdp.send("Emulation.setUserAgentOverride", { userAgent: "Macintosh" });
   try {
     const shown = await openPanel();
-    assert.match(await text(), /⌫ 扔掉/);
+    assert.match(await text(), /⌘F 搜数字/);
     assert.match(await text('[data-guide-id="t3"]'), /⌃`/);
     await api(`emit("panel:paste-result", ${JSON.stringify({ session: shown.session, paste_result: "copied_only", reason: "mac_accessibility_required", hint_dwell_ms: 3000 })})`);
     await settle();
@@ -693,17 +665,16 @@ test("Mac 真实组件按准确键名渲染静态提示，后端英文错误保�
   }
 });
 
-test("输出真实 Svelte 最终帧：真实第一张+四张新手牌、t3、t4、About 可用与失败", async () => {
+test("输出真实 Svelte 最终帧：真实第一张和新手提示、t3、t4、About 可用与失败", async () => {
   await openPanel();
-  await capture("task13-list-five-cards.png");
-  await selectGuide("t3");
+  await capture("task13-list-tips.png");
+  await checkTip("t3");
   await click(`[data-guide-id="t3"] [data-guide-hotkey]`);
   assert.equal(typeof guideRequest((await calls("open_settings")).at(-1).args.page), "string");
   let shown = await openPanel();
   for (let index = 0; index < 3; index += 1) await panelKey("ArrowDown", shown.session);
   await capture("task13-t3.png");
   shown = await openPanel();
-  for (let index = 0; index < 4; index += 1) await panelKey("ArrowDown", shown.session);
   await capture("task13-t4.png");
   await open("settings", "phase=completed", "about");
   await capture("task13-about-ready.png");

@@ -512,15 +512,29 @@ pub(super) fn run(shared: &Shared) {
                 *counts.latencies.entry(latency.ceil() as u64).or_default() += 1;
             }
         }
-        shared.logger.event("capture", json!({
-            "sequence":attempt.notice.sequence,"trigger":attempt.notice.trigger,"outcome":outcome,"reason":attempt.reason,"marker":attempt.marker,"rule":attempt.rule,
-            "enumerate_error":attempt.enumerate_error,"write_ms":write_ms,"transaction_ok":transaction_ok,"error_code":store_error,
-            "source_process":source,"owner_process":owner,"same_process":attempt.notice.source!=0 && attempt.notice.source==attempt.notice.owner,
-            "formats":attempt.all.iter().take(60).map(|(_, name)| formats::log_name(name)).collect::<Vec<_>>(),"format_count":attempt.all.len(),
-            "saved_formats":attempt.saved,"missing_formats":attempt.missing,"ole_bitmap_skipped":attempt.ole_bitmap,
-            "open_retries":attempt.retries,"open_wait_ms":attempt.wait_ms,"read_ms":read_ms,"capture_ms":started.elapsed().as_secs_f64()*1000.0,
-            "notification_to_history_ms":if changed { Some(latency) } else { None },"record_id":record["record_id"],"kind":record["kind"],"copy_count":record["copy_count"]
-        }));
+        // 跳过的私密复制只记录结果。不要将来源进程、格式名、规则或正文细节写入诊断日志。
+        if matches!(
+            attempt.reason,
+            Some("paused" | "excluded_app" | "ignore_next" | "marker" | "sensitive")
+        ) {
+            shared.logger.event(
+                "capture",
+                json!({
+                    "sequence":attempt.notice.sequence,"outcome":outcome,"reason":attempt.reason,
+                    "marker":attempt.marker,"format_count":attempt.all.len()
+                }),
+            );
+        } else {
+            shared.logger.event("capture", json!({
+                "sequence":attempt.notice.sequence,"trigger":attempt.notice.trigger,"outcome":outcome,"reason":attempt.reason,"marker":attempt.marker,"rule":attempt.rule,
+                "enumerate_error":attempt.enumerate_error,"write_ms":write_ms,"transaction_ok":transaction_ok,"error_code":store_error,
+                "source_process":source,"owner_process":owner,"same_process":attempt.notice.source!=0 && attempt.notice.source==attempt.notice.owner,
+                "formats":attempt.all.iter().take(60).map(|(_, name)| formats::log_name(name)).collect::<Vec<_>>(),"format_count":attempt.all.len(),
+                "saved_formats":attempt.saved,"missing_formats":attempt.missing,"ole_bitmap_skipped":attempt.ole_bitmap,
+                "open_retries":attempt.retries,"open_wait_ms":attempt.wait_ms,"read_ms":read_ms,"capture_ms":started.elapsed().as_secs_f64()*1000.0,
+                "notification_to_history_ms":if changed { Some(latency) } else { None },"record_id":record["record_id"],"kind":record["kind"],"copy_count":record["copy_count"]
+            }));
+        }
         if changed {
             (shared.changed)();
         }

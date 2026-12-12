@@ -203,14 +203,14 @@
       </div>
     </div></div>
 
-    <div class="group"><span class="group-title split">回收站<em>保留 7 天</em></span><div class="card trash-card-wrap">
+    <div class="group"><span class="group-title split">回收站<em>恢复单条 · 保留 7 天</em></span><div class="card trash-card-wrap">
       <div class="setting trash-summary">
         <span class="setting-copy"><strong><span class="trash-count" bind:this={trashTarget}><RollingNumber bind:this={trashNumber} value={overview?.trashed.count ?? 0} /></span> 张</strong><small>完整列表里也能拿回；彻底删除和清空只在那里做。</small></span>
       </div>
       <TrashFan bind:this={trashFan} {disabled} onchange={() => load(true)} onviewall={() => { view = "trash"; }} />
     </div></div>
 
-    <div class="group"><span class="group-title split">每天自动存档<em>留最近 {snapshots?.keep ?? 7} 份 · 最多 {limitLabel(maxMb)}</em></span><div class="card">
+    <div class="group"><span class="group-title split">每天自动存档<em>回到某天 · 留最近 {snapshots?.keep ?? 7} 份 · 最多 {limitLabel(maxMb)}</em></span><div class="card">
       <div class="setting">
         <span class="setting-copy"><strong>{latestSnapshot ? `最近一份：${shortTime(latestSnapshot.created_ms)}` : "还没有存档"}</strong><small>{snapshots?.items.length ?? 0} 份，共 {size(overview?.snapshots.bytes ?? 0)}。出了问题，可以回到其中任何一天</small></span>
         <button type="button" onclick={() => { view = "snapshots"; }}>查看存档</button>

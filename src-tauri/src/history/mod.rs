@@ -91,6 +91,7 @@ pub struct Snapshot {
 }
 #[derive(Serialize)]
 pub struct SearchReply {
+    has_more: bool,
     request_id: u64,
     items: Vec<Preview>,
 }
@@ -561,13 +562,25 @@ impl History {
         });
         snapshot
     }
+    #[cfg(test)]
     pub fn search(&self, query: &str, request_id: u64) -> Result<SearchReply, String> {
+        self.search_filtered(query, request_id, Default::default())
+    }
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        request_id: u64,
+        filter: nianlai_store::SearchFilter,
+    ) -> Result<SearchReply, String> {
         let started = Instant::now();
         let store = self.db();
         // 内存库用同一套搜索，日志里仍标 memory_substring，便于从日志区分两种模式。
         let memory = store.is_memory();
         let mut raw_error = None;
-        let (result, mode) = match store.reader().and_then(|r| r.search(query)) {
+        let (result, mode, has_more) = match store
+            .reader()
+            .and_then(|r| r.search_filtered(query, filter))
+        {
             Ok(result) => (
                 Ok(result
                     .items
@@ -579,17 +592,22 @@ impl History {
                 } else {
                     json!(result.mode)
                 },
+                result.has_more,
             ),
             Err(error) => {
                 raw_error = Some(error.to_string());
-                (Err(user_message(&error)), json!("failed"))
+                (Err(user_message(&error)), json!("failed"), false)
             }
         };
         self.logger.event("search",json!({"words":query.split_whitespace().count(),"characters":query.chars().count(),"mode":mode,
             "results":result.as_ref().map(Vec::len).ok(),"elapsed_ms":started.elapsed().as_secs_f64()*1000.0,"error_code":raw_error}));
         result.map(|mut items: Vec<Preview>| {
             self.annotate(&mut items);
-            SearchReply { request_id, items }
+            SearchReply {
+                request_id,
+                items,
+                has_more,
+            }
         })
     }
     fn finish_ingest(&self, result: nianlai_store::Result<Ingest>) -> Result<Ingest, String> {

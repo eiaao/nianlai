@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "vite";
+import { build, createServer, preview } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { cleanupHeadlessEdge } from "./headlessEdgeCleanup.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const outDir = resolve(root, "docs/images");
+const outDir = resolve(root, process.env.PANEL_SHOT_DIR || "docs/images");
 const temporaryBase = resolve(tmpdir());
 const temporary = mkdtempSync(join(temporaryBase, "nianlai-readme-"));
 const only = new Set(process.argv.slice(2));
@@ -71,9 +71,25 @@ class Cdp {
 async function viteFor(ipcFile) {
   const port = await freePort();
   const ipcPath = resolve(root, ipcFile).replace(/\\/g, "/");
-  const server = await createServer({
+  const config = {
     configFile: false, root, plugins: [svelte()], clearScreen: false, logLevel: "error",
     resolve: { alias: ["core", "event", "app", "window"].map((name) => ({ find: `@tauri-apps/api/${name}`, replacement: ipcPath })) },
+  };
+  // 回归使用生产模式编译真实面板。演示 IPC 和资源都放在临时目录，避免覆盖正式 dist。
+  if (only.has("regression") && ipcFile === "tools/readme-media/demoIpc.mjs") {
+    const outDir = join(temporary, "panel");
+    await build({
+      ...config, publicDir: false,
+      build: { outDir, rolldownOptions: { input: resolve(root, "tools/readme-media/demo.html") } },
+    });
+    const server = await preview({
+      configFile: false, root, build: { outDir }, logLevel: "error",
+      preview: { host: "127.0.0.1", port, strictPort: true },
+    });
+    return { server, base: "http://127.0.0.1:" + port };
+  }
+  const server = await createServer({
+    ...config,
     optimizeDeps: { noDiscovery: true, include: [] },
     server: { host: "127.0.0.1", port, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/internal/**", "**/target/**", "**/docs/**"] } },
   });
@@ -246,10 +262,14 @@ async function guideScenes() {
 try {
   const wanted = (name) => only.size === 0 || only.has(name);
   const panelNames = Object.keys(scenes).filter(wanted);
-  if (panelNames.length) {
+  if (panelNames.length || only.has("regression")) {
     const { server, base } = await viteFor("tools/readme-media/demoIpc.mjs");
     panelBase = base;
     try {
+      if (only.has("regression")) {
+        const { runPanelRegression } = await import("./test-panel-render.mjs");
+        await runPanelRegression({ cdp, demo, key, show, panelBase, navigate, waitFor, settle, sleep, shot });
+      }
       for (const name of panelNames) { console.log(`面板：${name}`); await scenes[name](); }
     } finally { await server.close(); }
   }

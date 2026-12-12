@@ -140,6 +140,13 @@ async function runScenario(baseline) {
     panel.navigate("Ctrl+D"); await flush();
     panel.navigate("Space");
     panel.navigate("ArrowRight");
+    // 基线忽略刚新增的收藏。新版应能立即切过去，再回最近继续选原来的第二条。
+    if (!baseline) {
+      assert.equal(panel.handList, "favorites");
+      assert.equal(panel.currentItem.id, 101);
+      panel.navigate("ArrowLeft");
+      panel.navigate("ArrowDown");
+    }
     panel.navigate("Space");
     panel.navigate("Enter"); await flush();
     ipc.emit("queue", { session, remaining: 0, total: 2, automatic: true, busy: false, stopped: "done" }); await flush();
@@ -159,7 +166,7 @@ async function runScenario(baseline) {
   }
 }
 
-test("cards_dealt=false 的真实牌 IPC 与 499d29a 逐命令、参数、顺序一致", async () => {
+test("独立读取收藏后，真实内容的操作对象和 IPC 顺序与 499d29a 一致", async () => {
   const expected = await runScenario(true);
   const actual = await runScenario(false);
   assert.ok(expected.length >= 10, `基线必须实际执行完整交互，而非空序列：${JSON.stringify(expected)}`);
@@ -167,7 +174,10 @@ test("cards_dealt=false 的真实牌 IPC 与 499d29a 逐命令、参数、顺序
     assert.ok(expected.some((call) => call.command === command), `基线缺少 ${command}：${JSON.stringify(expected)}`);
   }
   assert.ok(expected.filter((call) => call.command === "paste_item").length >= 4, JSON.stringify(expected));
-  assert.deepEqual(actual, expected);
+  // 连接时尚未显示面板，不再提前读取全部收藏。每次 shown 的读取仍逐条核对。
+  assert.deepEqual(expected[1], { command: "get_favorites", args: {} });
+  assert.deepEqual(actual, [expected[0], ...expected.slice(2)]);
+  assert.deepEqual(actual.find((call) => call.command === "start_queue").args.ids, [101, 102]);
   assert.equal(actual.filter((call) => call.command === "get_autostart").length, 0);
-  console.log(`main 对照通过：${BASE} 与当前均 ${expected.length} 次命令；粘贴/复制/纯文本/鼠标/常用/多选/队列/删除/预览顺序一致`);
+  console.log(`main 对照通过：${BASE} 与当前版本均提交同一组内容；粘贴/复制/纯文本/鼠标/常用/多选/队列/删除/预览顺序一致`);
 });

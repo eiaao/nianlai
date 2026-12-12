@@ -7,16 +7,14 @@ export const PANEL_ACTION_COPY: Readonly<Record<PanelActionId, { title: string; 
   open_settings: { title: "打开设置", body: "按 ↵ 或点一下，打开拈来的设置窗口。" },
 };
 
-// 完整命中任一关键词，或输入的是较长关键词的开头（拉丁字母至少 3 个，避免 "se" 这类常见前缀误触发）。
+// 只匹配完整指令，避免输入代码前缀时误触发。
 const KEYWORDS: Readonly<Record<PanelActionId, readonly string[]>> = {
   open_settings: ["设置", "打开设置", "设定", "偏好设置", "选项", "settings", "setting", "preferences", "preference", "options", "config", "shezhi"],
 };
 
 export function matchesAction(id: PanelActionId, query: string): boolean {
   const value = query.trim().toLowerCase();
-  if (!value) return false;
-  return KEYWORDS[id].some((keyword) => keyword === value
-    || (/^[a-z]{3,}$/.test(value) && /^[a-z]+$/.test(keyword) && keyword.startsWith(value)));
+  return KEYWORDS[id].includes(value);
 }
 
 export function panelActionItem(id: PanelActionId): HistoryItem {

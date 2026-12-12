@@ -20,6 +20,7 @@
 
   const off = $derived(!capture || disabled);
   const excluded = $derived(capture?.excluded_apps ?? []);
+  const missingDefaults = $derived(status?.default_excluded_apps.filter((app) => !excluded.some((name) => same(name, app))) ?? []);
   const suggestions = $derived([...new Set(recentApps
     .filter(({ source, source_name }) => !excluded.some((name) => same(name, source)
       || (isMac && !!source_name && same(name, source_name))))
@@ -99,7 +100,7 @@
 </script>
 
 <section class="page">
-  <div><h2>记录与隐私</h2><p class="page-intro">你复制的东西，哪些记、哪些不记。不记的，不会留下任何痕迹。</p></div>
+  <div><h2>记录与隐私</h2><p class="page-intro">跳过的内容不会加入历史。故障诊断记录可能保留跳过原因等信息。</p></div>
 
   <div class="state-grid">
     <label class="setting state-card">
@@ -113,7 +114,7 @@
   </div>
   {#if stateError}<p class="state-error" role="alert">{stateError}</p>{/if}
 
-  <div class="group"><span class="group-title split">这些程序里复制的不记<em>已经放了常见的密码管理器</em></span><div class="card">
+  <div class="group"><span class="group-title split">这些程序里复制的不记<em>{!status || !capture ? "正在读取名单" : missingDefaults.length ? "部分默认程序未排除" : "已包含全部默认程序"}</em></span><div class="card">
     <div class="setting column">
       <span class="setting-copy"><strong>名单里的程序，复制的内容不记</strong><small>按{isMac ? " App 名称或 Bundle ID " : "程序名"}匹配，不区分大小写。点 × 拿掉。</small></span>
       <ul class="chips" aria-label="排除的程序">
@@ -126,8 +127,8 @@
       <form class="add" onsubmit={(event) => { event.preventDefault(); void addApp(draft); }}>
         <input type="text" aria-label="添加程序" placeholder={isMac ? "App 名称或 Bundle ID，比如 1Password" : "程序名，比如 KeePass.exe"} bind:value={draft} disabled={off} spellcheck="false" autocomplete="off">
         <button type="submit" disabled={off || !draft.trim()}>添加程序</button>
-        {#if status && status.default_excluded_apps.some((app) => !excluded.some((name) => same(name, app)))}
-          <button type="button" class="link" disabled={off} onclick={() => saveApps([...excluded, ...status!.default_excluded_apps.filter((app) => !excluded.some((name) => same(name, app)))], "已放回默认的密码管理器")}>放回默认的密码管理器</button>
+        {#if missingDefaults.length}
+          <button type="button" class="link" disabled={off} onclick={() => saveApps([...excluded, ...missingDefaults], "已放回默认的密码管理器")}>放回默认的密码管理器</button>
         {/if}
       </form>
       {#if draftError}<p class="note error" role="alert">{draftError}</p>{/if}
@@ -139,8 +140,8 @@
     </div>
   </div></div>
 
-  <div class="group"><span class="group-title split">像密码的内容不记<em>格式明确，普通文字不会被误拦</em></span><div class="card">
-    <p class="note">密码管理器里复制的一律不记；下面每条规则都配一个打码示例。</p>
+  <div class="group"><span class="group-title split">敏感内容识别<em>识别部分密钥和访问凭据</em></span><div class="card">
+    <p class="note">普通密码可能无法识别。复制密码前，请确认应用在排除名单中，或打开“下一次复制不记”。</p>
     <div class="rules">
       {#each status?.rules ?? [] as rule (rule.id)}
         <label class="setting compact">
@@ -173,7 +174,7 @@
   <details class="capture-more">
     <summary>了解更多：拈来怎么判断记不记</summary>
     <div class="more-body">
-      <p>每次复制，拈来按这个顺序看：是不是暂停了 → 是不是来自上面那些程序 → 像不像密码 → 是不是要记的类型、是不是太大 → 是不是别的工具临时借用剪贴板。有一条对上就不记，也不会留下任何记录。</p>
+      <p>每次复制，拈来按这个顺序看：是不是暂停了 → 是不是来自上面那些程序 → 像不像密码 → 是不是要记的类型、是不是太大 → 是不是别的工具临时借用剪贴板。符合跳过规则的内容不会加入历史。</p>
       <div class="card">
         <label class="setting compact">
           <span class="setting-copy"><strong>一条文字最长多少</strong><small>超过的整条不记。</small></span>

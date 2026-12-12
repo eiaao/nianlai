@@ -57,6 +57,13 @@
   let frame = 0;
   const settle = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => syncHitRegions()); };
   onMount(() => {
+    panel.rowVisible = (id) => {
+      const row = stage.querySelector<HTMLElement>(`[data-card-id="${id}"]`);
+      if (!row || !row.getClientRects().length || row.hidden) return false;
+      if (row.checkVisibility && !row.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      const style = getComputedStyle(row);
+      return style.visibility === "visible" && style.opacity !== "0";
+    };
     const mutations = new MutationObserver(schedule);
     mutations.observe(stage, { subtree: true, childList: true, attributes: true, characterData: true });
     const resize = new ResizeObserver(schedule);
@@ -106,11 +113,11 @@
   {:else if !panel.visible && !panel.warming}
     <!-- 隐藏期不保留旧会话手牌。 -->
   {:else if panel.interaction === "close_only"}
-    <section class="terminal-feedback" data-hit>
-      <span class="terminal-mark" aria-hidden="true">△</span>
+    <section class="terminal-feedback" class:compact={panel.manualHint} data-hit>
+      {#if !panel.manualHint}<span class="terminal-mark" aria-hidden="true">△</span>{/if}
       <p role="status">{panel.feedback?.accessibility ? `${panel.feedback.title}：${panel.feedback.detail}` : panel.message || "这次没贴。收起再呼出一次"}</p>
       {#if panel.feedback?.accessibility}<button type="button" onpointerdown={(event) => event.preventDefault()} onclick={panel.openAccessibilitySettings}>去设置</button>{/if}
-      <button type="button" onclick={panel.close}>关闭面板</button>
+      <button type="button" onclick={panel.close}>{panel.manualHint ? "知道了" : "关闭面板"}</button>
     </section>
   {:else if !panel.interactive && !panel.warming && panel.interaction !== "passive" && !panel.inputSurface}
     <section class="activation" data-hit aria-label="面板激活状态">
@@ -143,6 +150,8 @@
   .activation { z-index: 400; }
   .activation p, .terminal-feedback p { margin: 0; font-size: 13px; line-height: 1.8; }
   .activation button, .terminal-feedback button { min-height: 32px; padding: 5px 12px; border: 1px solid var(--hand-line); border-radius: 6px; background: var(--hand-paper); color: var(--hand-ink); font-size: 12px; }
+  .terminal-feedback.compact { width: max-content; min-height: 0; padding: 10px 14px; gap: 18px; flex-direction: row; color: var(--hand-ink); }
+  .terminal-feedback.compact button { color: var(--hand-seal); background: transparent; border: none; }
   .terminal-mark { color: var(--state-critical); font-size: 20px; }
   .queue-pill { width: 100%; height: 100%; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 10px; border: 1px solid var(--hand-line); border-radius: 22px; background: var(--hand-paper); color: var(--hand-muted); box-shadow: var(--hand-pop); font-size: 12px; white-space: nowrap; }
   .queue-count { width: 24px; height: 24px; display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--hand-seal); color: var(--hand-on-seal); font-weight: 700; }

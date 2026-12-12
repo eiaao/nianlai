@@ -5,6 +5,7 @@
   import { cardKind, KIND_NAME } from "../cards";
 
   let { panel }: { panel: PanelState } = $props();
+  const stackIndex = $derived(panel.stack.findIndex((item) => item.id === panel.currentItem?.id));
   const kind = $derived(panel.currentItem ? cardKind(panel.currentItem) : null);
   const label = $derived.by(() => {
     const item = panel.currentItem;
@@ -32,9 +33,12 @@
     <footer>
       <span><kbd>←</kbd><kbd>→</kbd> 换一张</span><span><kbd>↑</kbd><kbd>↓</kbd> 滚动</span>
       {#if kind === "image"}<span><kbd>Z</kbd> {panel.previewZoom === "fit" ? "查看原图" : "适应窗口"}</span>{/if}
-      {#if panel.currentItem?.action}<span><kbd>{keyLabel("↵")}</kbd> 打开设置</span>{:else if panel.currentItem?.guide_id}<span>说明只读，贴不出去</span>{:else}
+      {#if panel.stack.length}
+        <span>{stackIndex < 0 ? "当前预览未加入" : `当前为已选第 ${stackIndex + 1} 条`}</span>
+        <strong><kbd>{keyLabel("↵")}</kbd> 粘贴已选 {panel.stack.length} 条</strong>
+      {:else if panel.currentItem?.action}<span><kbd>{keyLabel("↵")}</kbd> 打开设置</span>{:else}
         {#if kind && kind !== "image"}<span>选中文字后 <kbd>{keyLabel("Ctrl+C")}</kbd> 复制</span>{/if}
-        <span><kbd>{keyLabel("↵")}</kbd> 粘贴</span>
+        <span><kbd>{keyLabel("↵")}</kbd> {panel.pasteLabel}</span>
       {/if}
       <span><kbd>{keyLabel("Tab")}</kbd> 合上</span>
     </footer>

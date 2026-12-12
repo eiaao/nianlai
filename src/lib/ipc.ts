@@ -127,17 +127,18 @@ export type HotkeyStatus = {
   requested: string; active: string | null; error: string | null; detail: string | null;
   warning: string | null; overridden: boolean; disabled: boolean;
 };
-export type SearchReply = { request_id: number; items: HistoryItem[] };
+export type SearchFilter = { source?: string; kind?: string; since_ms?: number; before_ms?: number };
+export type SearchReply = { has_more: boolean; request_id: number; items: HistoryItem[] };
 export type SessionEvent = { session: number };
 export type Timing = SessionEvent & { hotkeyToShowMs: number; showToPaintMs?: number };
 export type PanelInteraction = "quick" | "activation_pending" | "activation_failed" | "activated" | "passive" | "close_only";
 // panel:shown 还带 caret / placement（后端避让结果），前端不用，所以不声明。
-export type PanelShown = Timing & { history: HistorySnapshot; interaction: PanelInteraction; foregroundRevision: number; terminal_feedback?: boolean; guide?: GuideSettings };
+export type PanelShown = Timing & { history: HistorySnapshot; interaction: PanelInteraction; foregroundRevision: number; terminal_feedback?: boolean; manualPaste?: boolean; guide?: GuideSettings };
 export type PanelInteractionEvent = SessionEvent & { interaction: PanelInteraction };
 export type ForegroundRevision = SessionEvent & { revision: number };
 export type PanelKey = SessionEvent & { key: string };
 export type PanelMode = SessionEvent & { mode: "search" };
-export type PanelError = SessionEvent & { message: string; close_only?: boolean };
+export type PanelError = SessionEvent & { message: string; manualHint?: boolean; close_only?: boolean };
 export type PasteMode = "paste" | "copy" | "text";
 export type QueueState = SessionEvent & {
   remaining: number;
@@ -183,7 +184,7 @@ export type BackupImported = { mode: "merge" | "overwrite"; added_items: number;
 
 // ---------- 命令 ----------
 export const getHistory = () => invoke<HistorySnapshot>("get_history");
-export const searchHistory = (query: string, requestId: number) => invoke<SearchReply>("search_history", { query, requestId });
+export const searchHistory = (query: string, requestId: number, filter?: SearchFilter) => invoke<SearchReply>("search_history", { query, requestId, filter });
 export const getFavorites = () => invoke<HistoryItem[]>("get_favorites");
 export const setFavorite = (id: number, favorite: boolean) => invoke<HistoryItem | null>("set_favorite", { id, favorite });
 // M2-6 整理：ids 是收藏区（不含回收站里的）想要的完整顺序；返回新的收藏列表。

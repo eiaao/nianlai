@@ -263,12 +263,12 @@
       <button type="button" disabled={openingDirectory || dataDir.startsWith("正在") || dataDir.startsWith("目录没读到")} onclick={openDirectory}>{openingDirectory ? "正在打开…" : "打开文件夹"}</button>
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>再看一次首次启动</strong><small>{inFirstRun ? "首次启动结束后可以再看一次或再发新手牌。" : "从复制一句话开始，重新走一遍首次启动。新手牌的丢弃记录会保留。"}</small></span>
+      <span class="setting-copy"><strong>再看一次首次启动</strong><small>{inFirstRun ? "首次启动结束后可以再看一次或恢复新手提示。" : "从复制一句话开始，重新走一遍首次启动。新手提示的显示设置会保留。"}</small></span>
       <button type="button" data-guide-action="replay" disabled={actionDisabled} onclick={() => { void guideAction("replay"); }}>{actionPending === "replay" ? "正在保存…" : "再看一次"}</button>
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>再发一遍新手牌</strong><small>{inFirstRun ? "首次启动结束后可以再看一次或再发新手牌。" : "保留当前首次启动状态，把四张新手牌重新放进最近。"}</small></span>
-      <button type="button" data-guide-action="deal" disabled={actionDisabled} onclick={() => { void guideAction("deal"); }}>{actionPending === "deal" ? "正在保存…" : "再发一遍"}</button>
+      <span class="setting-copy"><strong>重新显示新手提示</strong><small>{inFirstRun ? "首次启动结束后可以再看一次或恢复新手提示。" : "下次呼出时，在最近列表下方显示快捷键和开机启动选项。"}</small></span>
+      <button type="button" data-guide-action="deal" disabled={actionDisabled} onclick={() => { void guideAction("deal"); }}>{actionPending === "deal" ? "正在保存…" : "重新显示"}</button>
     </div>
     {#if openRecovery}
       <div class="setting" data-guide-open-recovery>
