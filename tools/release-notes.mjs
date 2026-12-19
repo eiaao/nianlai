@@ -2,15 +2,16 @@
 //
 //   node tools/release-notes.mjs check --version 0.1.2
 //       核对 release-notes/0.1.2.md 存在且有内容；发布工作流在“核对标签”阶段调用。
-//   node tools/release-notes.mjs feed --platform windows|macos --version 0.1.2 --file <安装包> --out <latest-xxx.json> [--date YYYY-MM-DD]
+//   node tools/release-notes.mjs feed --platform windows|macos --version 0.1.2 --file <安装包> --signature <安装包.sig> --out <latest-xxx.json> [--date YYYY-MM-DD]
 //       生成客户端读取的版本文件（latest-windows.json / latest-macos.json）。
+//       签名由 `tauri signer sign --app-version <版本>` 生成；客户端用编进程序的公钥验签，没有签名的版本不会自动安装。
 //   node tools/release-notes.mjs --self-test
 //       自检（同 tools/test-release-notes.mjs 里的主要用例）。
 //
 // release-notes/<版本>.md 的结构：`## 通用`、`## Windows`、`## macOS` 三节，每节是 `- ` 列表，任何一节都可以省略。
 // 某平台的更新说明 = 通用 + 该平台那一节。
 
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,14 +115,64 @@ export function buildNotes(dir, version, platform) {
     .filter((note) => note.items.length);
 }
 
-export function buildFeed({ dir, platform, version, packageFile, date, sha256 }) {
+/**
+ * 读出 `tauri signer sign` 生成的 .sig（整份 minisign 签名的 base64），返回签名全文。
+ * 受信注释必须写着这个安装包的文件名和版本号，客户端也按这两项核对（见 src-tauri/src/update/signature.rs）。
+ */
+export function readSignature(sigFile, packageFile, version) {
+  const text = Buffer.from(readFileSync(sigFile, "utf8").trim(), "base64").toString("utf8");
+  const lines = text.split("\n");
+  const trusted = lines[2] ?? "";
+  if (!lines[0]?.startsWith("untrusted comment:") || !trusted.startsWith("trusted comment:") || !lines[3]) {
+    throw new Error(`${basename(sigFile)} 不是 minisign 签名`);
+  }
+  const fields = trusted.slice("trusted comment:".length).trim().split("\t");
+  if (!fields.includes(`file:${basename(packageFile)}`) || !fields.includes(`version:${version}`)) {
+    throw new Error(`${basename(sigFile)} 的受信注释不是 ${basename(packageFile)} ${version}（签名时要带 --app-version）`);
+  }
+  return text;
+}
+
+/** 客户端编进程序的公钥（src-tauri/src/update/signature.rs 的 PUBLIC_KEYS），只认这一处来源。 */
+export function clientPublicKeys(file = join(root, "src-tauri", "src", "update", "signature.rs")) {
+  const block = readFileSync(file, "utf8").match(/const PUBLIC_KEYS: &\[&str\] = &\[([^\]]*)\]/);
+  const keys = [...(block?.[1] ?? "").matchAll(/"([A-Za-z0-9+/=]+)"/g)].map((match) => match[1]);
+  if (!keys.length) throw new Error("没在 signature.rs 里找到 PUBLIC_KEYS");
+  return keys;
+}
+
+/**
+ * 按 minisign 格式完整验签（Ed25519；ED 为先做 BLAKE2b-512 的预哈希版本），再验受信注释的全局签名。
+ * 发布时先用客户端的公钥验一遍：私钥和公钥对不上时，发出去的版本所有客户端都会拒装。
+ */
+export function verifySignature(text, data, publicKeys) {
+  const lines = text.split("\n");
+  const sig = Buffer.from(lines[1] ?? "", "base64");
+  const comment = (lines[2] ?? "").slice("trusted comment: ".length);
+  const global = Buffer.from(lines[3] ?? "", "base64");
+  if (sig.length !== 74 || global.length !== 64) return false;
+  const algorithm = sig.subarray(0, 2).toString("latin1");
+  const message = algorithm === "ED" ? createHash("blake2b512").update(data).digest() : algorithm === "Ed" ? data : null;
+  if (!message) return false;
+  return publicKeys.some((base64) => {
+    const raw = Buffer.from(base64, "base64");
+    if (raw.length !== 42 || !raw.subarray(2, 10).equals(sig.subarray(2, 10))) return false;
+    const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), raw.subarray(10)]), format: "der", type: "spki" });
+    const signature = sig.subarray(10);
+    return verify(null, message, key, signature) && verify(null, Buffer.concat([signature, Buffer.from(comment, "utf8")]), key, global);
+  });
+}
+
+export function buildFeed({ dir, platform, version, packageFile, date, sha256, signature }) {
   if (!PLATFORMS.includes(platform)) throw new Error(`平台必须是 ${PLATFORMS.join(" 或 ")}`);
+  if (!signature) throw new Error("缺少安装包签名");
   const name = basename(packageFile);
   return {
     version,
     date,
     url: `${DOWNLOAD_PREFIX}v${version}/${name}`,
     sha256: sha256 ?? sha256File(packageFile),
+    signature,
     notes: buildNotes(dir, version, platform),
   };
 }
@@ -153,14 +204,18 @@ function main(args) {
     checkVersion(dir, version);
     console.log(`release-notes/${version}.md 核对通过`);
   } else if (command === "feed") {
-    const platform = arg(args, "platform"), file = arg(args, "file"), out = arg(args, "out");
-    if (!version || !platform || !file || !out) throw new Error("需要 --platform --version --file --out");
+    const platform = arg(args, "platform"), file = arg(args, "file"), sig = arg(args, "signature"), out = arg(args, "out");
+    if (!version || !platform || !file || !sig || !out) throw new Error("需要 --platform --version --file --signature --out");
     const date = arg(args, "date") ?? new Date().toISOString().slice(0, 10);
-    const feed = buildFeed({ dir, platform, version, packageFile: file, date });
+    const signature = readSignature(sig, file, version);
+    if (!verifySignature(signature, readFileSync(file), clientPublicKeys())) {
+      throw new Error(`${basename(sig)} 用客户端内置的公钥验不过：检查 UPDATE_SIGN_KEY 是否与 signature.rs 里的公钥成对`);
+    }
+    const feed = buildFeed({ dir, platform, version, packageFile: file, date, signature });
     writeFileSync(out, `${JSON.stringify(feed, null, 2)}\n`, "utf8");
     console.log(`已生成 ${out}（${platform} ${version}，${feed.notes.length} 个版本的说明）`);
   } else {
-    throw new Error("用法：check --version X | feed --platform P --version X --file F --out O | --self-test");
+    throw new Error("用法：check --version X | feed --platform P --version X --file F --signature S --out O | --self-test");
   }
 }
 

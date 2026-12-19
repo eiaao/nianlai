@@ -149,6 +149,7 @@ mod tests {
             date: String::new(),
             url: format!("{}v{version}/a.zip", feed::DOWNLOAD_PREFIX),
             sha256: "0".repeat(64),
+            signature: String::new(),
             notes: Vec::new(),
         }
     }
