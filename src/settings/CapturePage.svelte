@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import * as ipc from "../lib/ipc";
   import { isMac } from "../lib/platform";
-  import type { AppSettings, CaptureSettings, CaptureState, SettingsUpdate } from "../lib/ipc";
+  import type { AppSettings, CaptureSettings, CaptureState, SensitiveRule, SettingsUpdate } from "../lib/ipc";
   import { message } from "./format";
 
   let { capture, disabled, onsave }: {
@@ -89,10 +89,16 @@
     if (excluded.some((app) => same(app, value))) { draftError = `${value} 已在名单里`; return; }
     if (await saveApps([...excluded, value], `已排除 ${value}`)) draft = "";
   }
-  function toggleRule(id: string, enabled: boolean) {
-    const current = capture?.sensitive_off ?? [];
-    const next = enabled ? current.filter((rule) => rule !== id) : [...current, id];
-    return onsave({ capture: { sensitive_off: next } }, enabled ? "已开启这条规则" : "已关闭这条规则");
+  // 默认开的规则关掉时记进 sensitive_off，默认关的规则（身份证号、银行卡号）打开时记进 sensitive_on。
+  function ruleEnabled(rule: SensitiveRule) {
+    return rule.default_on ? !(capture?.sensitive_off ?? []).includes(rule.id) : (capture?.sensitive_on ?? []).includes(rule.id);
+  }
+  function toggleRule(rule: SensitiveRule, enabled: boolean) {
+    const key = rule.default_on ? "sensitive_off" : "sensitive_on";
+    const current = capture?.[key] ?? [];
+    const listed = rule.default_on ? !enabled : enabled;
+    const next = listed ? [...current.filter((id) => id !== rule.id), rule.id] : current.filter((id) => id !== rule.id);
+    return onsave({ capture: { [key]: next } }, enabled ? "已开启这条规则" : "已关闭这条规则");
   }
   function setType(key: "text" | "rich_text" | "images" | "files", value: boolean, label: string) {
     return onsave({ capture: { [key]: value } }, `${value ? "记" : "不记"}${label}`);
@@ -146,7 +152,7 @@
       {#each status?.rules ?? [] as rule (rule.id)}
         <label class="setting compact">
           <span class="setting-copy"><strong>{rule.label}</strong><small class="masked">{rule.example}</small></span>
-          <input class="switch" type="checkbox" role="switch" checked={!(capture?.sensitive_off ?? []).includes(rule.id)} disabled={off} onchange={(event) => toggleRule(rule.id, event.currentTarget.checked)}>
+          <input class="switch" type="checkbox" role="switch" checked={ruleEnabled(rule)} disabled={off} onchange={(event) => toggleRule(rule, event.currentTarget.checked)}>
         </label>
       {/each}
     </div>

@@ -1751,9 +1751,10 @@ test("Task8 修复 四种类型与敏感规则逐项调用真实设置保存", a
   await changeRow("文件", false);
   await changeRow("文字", false);
   await changeRow("登录凭证（JWT）", false);
-  await waitFor(async () => (await calls()).length === 5 && (await calls()).every((call) => call.settled), "类型和规则保存");
+  await changeRow("银行卡号", true);
+  await waitFor(async () => (await calls()).length === 6 && (await calls()).every((call) => call.settled), "类型和规则保存");
   assert.deepEqual((await calls()).map((call) => call.update.capture), [
-    { rich_text: false }, { images: false }, { files: false }, { text: false }, { sensitive_off: ["jwt"] },
+    { rich_text: false }, { images: false }, { files: false }, { text: false }, { sensitive_off: ["jwt"] }, { sensitive_on: ["bank_card"] },
   ]);
 });
 

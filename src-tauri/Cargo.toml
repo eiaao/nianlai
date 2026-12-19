@@ -21,6 +21,8 @@ tauri-build = { version = "2.7.4", features = [] }
 nianlai-store = { path = "../crates/nianlai-store" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
+# 敏感内容识别里的结构类规则（连接串、请求头、带标签的赋值等）；已是 Tauri 的间接依赖。
+regex = "1"
 log = "0.4"
 # 新版本检测与原地更新：版本比较、sha256、便携版 zip 校验解压（均为纯 Rust，不引入 TLS 或 OpenSSL）。
 semver = "1"

@@ -76,14 +76,14 @@ export type AppSettings = {
   [key: string]: unknown;
 };
 export type CaptureSettings = {
-  excluded_apps: string[]; sensitive_off: string[];
+  excluded_apps: string[]; sensitive_off: string[]; sensitive_on: string[];
   text: boolean; rich_text: boolean; images: boolean; files: boolean;
   max_text_kb: number; transient: boolean; transient_ms: number;
 };
 export type Placement = "caret" | "mouse" | "center";
 export type ClickAction = "paste" | "copy" | "text" | "none";
 export type InteractionSettings = { placement: Placement; click: ClickAction; middle_click: ClickAction };
-export type SensitiveRule = { id: string; label: string; example: string };
+export type SensitiveRule = { id: string; label: string; example: string; default_on: boolean };
 export type CaptureState = { paused: boolean; ignore_next: boolean; rules: SensitiveRule[]; default_excluded_apps: string[] };
 export type SnapshotReason = "daily" | "upgrade" | "manual" | "before_restore";
 export type SnapshotInfo = { name: string; bytes: number; created_ms: number; reason: SnapshotReason | null; version: number | null };

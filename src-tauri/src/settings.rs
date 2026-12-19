@@ -110,23 +110,45 @@ impl UpdateSettings {
 }
 
 /// 默认排除的密码管理器（A07）。按进程名比较，不区分大小写。
+/// 前 `FIRST_DEFAULT_APPS` 个是最早的默认名单，后面是 `APP_DEFAULTS` 第 2 版新加的；
+/// 老用户的设置文件按旧名单建，读取时一次性补进新加的（见 `validate`）。
 #[cfg(windows)]
-pub const DEFAULT_EXCLUDED_APPS: [&str; 6] = [
+pub const DEFAULT_EXCLUDED_APPS: [&str; 13] = [
     "KeePass.exe",
     "KeePassXC.exe",
     "Bitwarden.exe",
     "1Password.exe",
     "Enpass.exe",
     "RoboForm.exe",
+    "iCloudPasswords.exe",
+    "NordPass.exe",
+    "ProtonPass.exe",
+    "keeperpasswordmanager.exe",
+    "KeeWeb.exe",
+    "pwsafe.exe",
+    "stpass.exe",
 ];
+#[cfg(windows)]
+const FIRST_DEFAULT_APPS: usize = 6;
 #[cfg(target_os = "macos")]
-pub const DEFAULT_EXCLUDED_APPS: [&str; 5] = [
+pub const DEFAULT_EXCLUDED_APPS: [&str; 12] = [
     "1Password",
     "Bitwarden",
     "KeePassXC",
     "com.apple.keychainaccess",
     "com.apple.Passwords",
+    "Enpass",
+    "NordPass",
+    "Proton Pass",
+    "Keeper Password Manager",
+    "Strongbox",
+    "MacPass",
+    "KeeWeb",
 ];
+#[cfg(target_os = "macos")]
+const FIRST_DEFAULT_APPS: usize = 5;
+/// 默认排除名单的版本。老设置文件没有这个字段，按第 1 版处理。
+const APP_DEFAULTS: u64 = 2;
 pub const MAX_TEXT_KB: u64 = 2048;
 const MAX_EXCLUDED_APPS: usize = 200;
 
@@ -134,7 +156,12 @@ const MAX_EXCLUDED_APPS: usize = 200;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Capture {
     pub excluded_apps: Vec<String>,
+    /// 默认开的敏感规则里，用户关掉的。
     pub sensitive_off: Vec<String>,
+    /// 默认关的敏感规则（身份证号、银行卡号）里，用户打开的。
+    pub sensitive_on: Vec<String>,
+    /// 排除名单已经合并到第几版默认值（`APP_DEFAULTS`）。
+    pub app_defaults: u64,
     pub text: bool,
     pub rich_text: bool,
     pub images: bool,
@@ -151,6 +178,8 @@ impl Default for Capture {
         Self {
             excluded_apps: DEFAULT_EXCLUDED_APPS.map(String::from).to_vec(),
             sensitive_off: Vec::new(),
+            sensitive_on: Vec::new(),
+            app_defaults: APP_DEFAULTS,
             text: true,
             rich_text: true,
             images: true,
@@ -446,17 +475,41 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
     );
     field(
         capture,
-        "sensitive_off",
-        "capture.sensitive_off",
-        json!([]),
-        |v| {
-            string_list(v, 64, |id| {
-                id.as_str()
-                    .is_some_and(|id| !id.is_empty() && id.len() <= 64)
-            })
-        },
+        "app_defaults",
+        "capture.app_defaults",
+        json!(1),
+        |v| v.as_u64().is_some_and(|n| n >= 1),
         &mut issues,
     );
+    if capture["app_defaults"].as_u64() < Some(APP_DEFAULTS) {
+        // 一次性补进后来新加的默认项；用户删掉的旧默认项不动，名单满了就不再加。
+        let apps = capture["excluded_apps"].as_array_mut().unwrap();
+        for app in &DEFAULT_EXCLUDED_APPS[FIRST_DEFAULT_APPS..] {
+            let listed = apps.iter().any(|name| {
+                name.as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(app))
+            });
+            if !listed && apps.len() < MAX_EXCLUDED_APPS {
+                apps.push(json!(app));
+            }
+        }
+        capture.insert("app_defaults".into(), json!(APP_DEFAULTS));
+    }
+    for name in ["sensitive_off", "sensitive_on"] {
+        field(
+            capture,
+            name,
+            &format!("capture.{name}"),
+            json!([]),
+            |v| {
+                string_list(v, 64, |id| {
+                    id.as_str()
+                        .is_some_and(|id| !id.is_empty() && id.len() <= 64)
+                })
+            },
+            &mut issues,
+        );
+    }
     for name in ["text", "rich_text", "images", "files", "transient"] {
         field(
             capture,
@@ -1368,12 +1421,14 @@ pub(crate) mod tests {
                 .any(|app| app == "KeePass.exe")
         );
         let (settings, issues) = validate(json!({"capture":{
-            "excluded_apps":["Code.exe"], "sensitive_off":["jwt"], "rich_text":false,
+            "excluded_apps":["Code.exe"], "app_defaults":2,
+            "sensitive_off":["jwt"], "sensitive_on":["bank_card"], "rich_text":false,
             "max_text_kb":64, "transient":false, "transient_ms":1500
         }}));
         assert!(issues.is_empty());
         assert_eq!(settings.capture.excluded_apps, ["Code.exe"]);
         assert_eq!(settings.capture.sensitive_off, ["jwt"]);
+        assert_eq!(settings.capture.sensitive_on, ["bank_card"]);
         assert!(!settings.capture.rich_text && settings.capture.text);
         assert_eq!(
             (settings.capture.max_text_kb, settings.capture.transient_ms),
@@ -1397,6 +1452,30 @@ pub(crate) mod tests {
             validate(json!({"capture":{"max_text_kb":0,"transient_ms":100,"images":"no"}}));
         assert_eq!(issues.len(), 3);
         assert_eq!(settings.capture, Capture::default());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn old_exclusion_lists_get_new_defaults_once() {
+        // 老文件没有 app_defaults：补进新加的默认项，但用户删掉的旧默认项（Bitwarden）不放回来。
+        let (settings, issues) = validate(json!({"capture":{
+            "excluded_apps":["KeePass.exe", "nordpass.exe", "Code.exe"]
+        }}));
+        assert!(issues.is_empty());
+        let apps = &settings.capture.excluded_apps;
+        assert_eq!(&apps[..3], ["KeePass.exe", "nordpass.exe", "Code.exe"]);
+        assert!(apps.iter().any(|app| app == "iCloudPasswords.exe"));
+        assert!(
+            !apps.iter().any(|app| app == "NordPass.exe"),
+            "大小写不同也算已在名单里"
+        );
+        assert!(!apps.iter().any(|app| app == "Bitwarden.exe"));
+        assert_eq!(settings.capture.app_defaults, APP_DEFAULTS);
+        // 合并过一次以后，用户再删掉新默认项也不会被加回来。
+        let (settings, _) = validate(json!({"capture":{
+            "excluded_apps":["Code.exe"], "app_defaults":2
+        }}));
+        assert_eq!(settings.capture.excluded_apps, ["Code.exe"]);
     }
 
     #[test]

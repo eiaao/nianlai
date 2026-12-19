@@ -13,7 +13,7 @@ let settings = {
   hotkey: "Ctrl+`", theme: "light",
   feedback: { motion: "none", follow_system: false },
   interaction: { placement: "caret", click: "paste", middle_click: "text" },
-  capture: { excluded_apps: [], sensitive_off: [], text: true, rich_text: true, images: true, files: true, max_text_kb: 2048, transient: false, transient_ms: 1000 },
+  capture: { excluded_apps: [], sensitive_off: [], sensitive_on: [], text: true, rich_text: true, images: true, files: true, max_text_kb: 2048, transient: false, transient_ms: 1000 },
   snapshots: { max_mb: 1024 }, history: { reuse_to_top: true },
   guide: {
     version: 1, phase,
