@@ -15,6 +15,14 @@ export const STACK_LIMIT = 32;
 const NOTICE_MS = 2600;
 // 页脚撤销提示停留的时长。删除的条目在回收站里保留 7 天，提示消失后 Ctrl+Z 照样能撤销。
 const UNDO_MS = 5000;
+// 选中项离列表末尾不到这么多条时，接着取下一页（最近列表和搜索结果都一样）。
+const LOAD_AHEAD = 40;
+/** 先放 first，再接上 rest 里还没出现过的条目。 */
+function mergeById(first: HistoryItem[], rest: HistoryItem[]) {
+  if (!rest.length) return first;
+  const seen = new Set(first.map((item) => item.id));
+  return [...first, ...rest.filter((item) => !seen.has(item.id))];
+}
 // 删除常用要在这段时间内再按一次 Delete 确认（B13）。
 const HOLD_MS = 600;
 const HINT_MS = 1600;
@@ -119,6 +127,16 @@ export class PanelState {
   searchPending = $state(false);
   searchFailed = $state(false);
   hasMore = $state(false);
+  // 最近列表滚到底后接着取的更早记录。第一次取时把当时的最近一页也抄进来：
+  // 之后新复制会把最近一页往后挤，抄下来的这些不会因此从列表里消失。
+  older = $state<HistoryItem[]>([]);
+  private olderMore = $state(false);
+  recentMore = $derived(this.older.length ? this.olderMore : this.history.total > this.history.items.length);
+  private recentPool = $derived(mergeById(this.history.items, this.older));
+  moreLoading = $state(false);
+  // 本次呼出里加载下一页失败过：不再自动重试，免得每移一格就再请求一次。
+  private moreFailed = false;
+  private moreRequest = 0;
   manualPaste = $state(false);
   manualHint = $state(false);
   pasteLabel = $derived(this.manualPaste && this.mode === "search" ? "复制后手动粘贴" : "粘贴");
@@ -165,7 +183,7 @@ export class PanelState {
   searchedQuery = $state("");
   searchRevision = $state(0);
   private resultItems = $derived(this.warming && !this.visible ? this.history.items
-    : !this.interactive ? [] : this.searching ? this.searchItems : this.history.items);
+    : !this.interactive ? [] : this.searching ? this.searchItems : this.recentPool);
   // 最近页在 panel:shown 时冻结 ID 顺序。新复制和复用置顶只更新条目内容，
   // 不把新条目插进本次手牌；删除或文件失效会通过当前 items 映射自然移除，其余牌不挪位置。
   private recentIds = $state<number[] | null>(null);
@@ -324,6 +342,14 @@ export class PanelState {
       const index = this.selected;
       const count = this.visibleItems.length;
       if (count && index >= count) this.selected = count - 1;
+    });
+
+    // 选中项快到列表末尾时接着取下一页；滚轮、方向键、翻页键都只推动选中项，所以看这一处就够。
+    $effect(() => {
+      const near = this.selected >= this.handSource.length - LOAD_AHEAD;
+      const more = this.searching ? this.hasMore && !this.searchPending && !this.searchFailed
+        : this.handList === "recent" && this.recentMore;
+      if (this.visible && this.interactive && near && more && !this.moreLoading) untrack(() => void this.loadMore());
     });
 
     // 搜索词删空（Backspace 删到底）= 回到“最近”列表，和 Esc 一致。
@@ -511,9 +537,9 @@ export class PanelState {
     const selectedId = this.currentItem?.id;
     const session = this.session;
     if (this.pinnedIds === null || this.recentIds === null) {
-      this.pinnedIds = this.livePins(this.history.items);
+      this.pinnedIds = this.livePins(this.recentPool);
       const pinned = new Set(this.pinnedIds);
-      this.recentIds = this.history.items.filter((entry) => !pinned.has(entry.id)).map((entry) => entry.id);
+      this.recentIds = this.recentPool.filter((entry) => !pinned.has(entry.id)).map((entry) => entry.id);
     }
     this.favoritePending = id;
     try {
@@ -526,6 +552,7 @@ export class PanelState {
       this.favoritesLoading = false;
       const patch = (entry: HistoryItem) => entry.id === id ? updated : entry;
       this.history = { ...this.history, items: this.history.items.map(patch) };
+      this.older = this.older.map(patch);
       this.searchItems = this.searchItems.map(patch);
       if (updated.favorite) {
         const at = this.favorites.findIndex((entry) => entry.id === id);
@@ -533,7 +560,7 @@ export class PanelState {
         else this.favorites = [...this.favorites, updated];
       } else {
         this.favorites = this.favorites.filter((entry) => entry.id !== id);
-        if (!this.recentIds.includes(id) && this.history.items.some((entry) => entry.id === id)) {
+        if (!this.recentIds.includes(id) && this.recentPool.some((entry) => entry.id === id)) {
           this.pinnedIds = this.pinnedIds.filter((pinned) => pinned !== id);
           this.recentIds = [...this.recentIds, id];
         }
@@ -614,6 +641,7 @@ export class PanelState {
       this.message = "";
       this.previewOpen = false;
       this.history = { ...this.history, items: this.history.items.filter((entry) => entry.id !== item.id), total: Math.max(0, this.history.total - 1) };
+      this.older = this.older.filter((entry) => entry.id !== item.id);
       this.searchItems = this.searchItems.filter((entry) => entry.id !== item.id);
       this.favorites = this.favorites.filter((entry) => entry.id !== item.id);
       if (this.favoritesLoading) void this.refreshFavorites();
@@ -717,6 +745,9 @@ export class PanelState {
     const requestId = ++this.searchRequest;
     const currentSession = this.session;
     const key = JSON.stringify([value, filter]);
+    this.moreRequest += 1;
+    this.moreLoading = false;
+    this.moreFailed = false;
     this.searchFailed = false;
     this.searchPending = true;
     this.hasMore = false;
@@ -741,6 +772,45 @@ export class PanelState {
       }
     } finally {
       if (requestId === this.searchRequest) this.searchPending = false;
+    }
+  };
+
+  /** 取下一页：搜索时接在搜索结果后面，否则接在最近列表后面。翻页位置是已显示的最后一条。 */
+  loadMore = async () => {
+    if (this.moreFailed || this.moreLoading || !this.visible || !this.interactive) return;
+    const searching = this.searching;
+    if (searching ? !this.hasMore || this.searchPending || this.searchFailed : this.handList !== "recent" || !this.recentMore) return;
+    const base = searching ? this.searchItems : this.older.length ? this.older : this.history.items;
+    const last = base.at(-1);
+    if (!last || last.sort_order === undefined) return;
+    const request = ++this.moreRequest;
+    const session = this.session;
+    const searchRequest = this.searchRequest;
+    const query = searching ? this.searchedQuery : "";
+    const filter: ipc.SearchFilter = { ...(searching ? this.filter : {}), after: [last.copied_ms, last.sort_order] };
+    this.moreLoading = true;
+    try {
+      const reply = await ipc.searchHistory(query, searchRequest, filter);
+      if (request !== this.moreRequest || session !== this.session || !this.visible || searchRequest !== this.searchRequest
+        || searching !== this.searching) return;
+      if (searching) {
+        this.searchItems = mergeById(this.searchItems, reply.items);
+        this.hasMore = !!reply.has_more;
+      } else {
+        const known = new Set(this.recentPool.map((item) => item.id));
+        const added = reply.items.filter((item) => !known.has(item.id));
+        this.older = mergeById(this.older.length ? this.older : this.history.items, reply.items);
+        this.olderMore = !!reply.has_more;
+        // 本次呼出的手牌顺序是冻结的：新取到的更早记录接在末尾（收藏仍只在收藏页）。
+        if (this.recentIds) this.recentIds = [...this.recentIds, ...added.filter((item) => !item.favorite).map((item) => item.id)];
+      }
+    } catch {
+      if (request === this.moreRequest && session === this.session && this.visible) {
+        this.moreFailed = true;
+        this.message = "更早的没读到，收起再呼出试试";
+      }
+    } finally {
+      if (request === this.moreRequest) this.moreLoading = false;
     }
   };
 
@@ -1685,6 +1755,9 @@ export class PanelState {
         this.filterOpen = false;
         this.menu = null;
         this.searchPending = this.searchFailed = this.hasMore = false;
+        this.older = [];
+        this.olderMore = this.moreLoading = this.moreFailed = false;
+        this.moreRequest += 1;
         this.query = "";
         this.handList = "recent";
         this.spreadScroll = 0;
@@ -1802,6 +1875,7 @@ export class PanelState {
         this.filterOpen = false;
         // 清掉手牌画面：下次呼出在 panel:shown 带来新历史之前不渲染任何旧牌（避免首帧闪出旧画面）。
         this.history = { ...this.history, items: [] };
+        this.older = [];
         this.searchItems = [];
         this.searchedQuery = this.previousQuery = "";
         this.filter = {};

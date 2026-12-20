@@ -51,7 +51,7 @@ export const previewKeys = [];
 export async function setPreviewKeys(open) { previewKeys.push(open); }
 export async function copySelection(id, text) { calls.push({ command: "copySelection", id, text }); if (rejectMutation) { rejectMutation = false; throw new Error("模拟复制失败"); } }
 export function reset() { calls.length = 0; previewKeys.length = 0; rejectNext = false; rejectSearch = false; rejectQueue = false; rejectMutation = false; rejectHistorySearch = false; rejectHistoryRead = false; rejectSubscription = false; pendingPaste = null; handlers.clear();
-  store.history = null; store.favorites = []; store.deletable = true; store.undoable = null; store.favoriteMissing = false; }
+  store.history = null; store.favorites = []; store.deletable = true; store.undoable = null; store.favoriteMissing = false; store.pages = []; }
 export function rejectNextPaste() { rejectNext = true; }
 export function rejectNextQueue(reason = true) { rejectQueue = reason; }
 export function rejectNextSearch() { rejectSearch = true; }
@@ -85,7 +85,7 @@ export async function startSearch(session) {
   if (rejectSearch) { rejectSearch = false; throw new Error("模拟搜索切换失败"); }
 }
 // 交互优化（收藏、删除、撤销）用的可控替身；默认 getHistory 返回 null，启动预热直接跳过，不影响旧用例。
-export const store = { history: null, favorites: [], deletable: true, undoable: null, favoriteMissing: false };
+export const store = { history: null, favorites: [], deletable: true, undoable: null, favoriteMissing: false, pages: [] };
 export async function getHistory() { if (rejectHistoryRead) { rejectHistoryRead = false; throw new Error("模拟读取失败"); } return store.history; }
 export async function getFavorites() { return store.favorites; }
 export async function setFavorite(id, favorite) {
@@ -101,9 +101,11 @@ export async function undoDelete() {
   if (rejectMutation) { rejectMutation = false; throw new Error("模拟撤销失败"); }
   return store.undoable ? { ...(store.history?.items.find((item) => item.id === store.undoable) ?? {}), id: store.undoable, favorite: false } : null;
 }
-export async function searchHistory(query, requestId) {
-  calls.push({ command: "searchHistory", query, requestId });
+export async function searchHistory(query, requestId, filter) {
+  calls.push({ command: "searchHistory", query, requestId, ...(filter?.after ? { after: filter.after } : {}) });
   if (rejectHistorySearch) { rejectHistorySearch = false; throw new Error("模拟搜索失败"); }
+  // 翻页请求按顺序取预先放好的下一页。
+  if (filter?.after && store.pages.length) return { request_id: requestId, ...store.pages.shift() };
   return { request_id: requestId, items: [] };
 }
 // 面板里的其余 IPC 调用不再用 ?. 兜底，替身补全为无副作用的空实现。
@@ -1849,6 +1851,38 @@ test("v10 手牌：分页、拈一叠、逐张放和数字搜索", async (suite)
     assert.equal(panel.currentItem.id, 104);
   });
 
+  await suite.test("最近列表和搜索结果滚到底都接着取下一页", async (context) => {
+    const dated = (id, copied_ms) => ({ ...items()[0], id, copied_ms, sort_order: 0 });
+    const { panel } = await createPanel(context, PanelState, ipc,
+      { history: { items: [dated(101, 30), dated(102, 29), dated(103, 28)], total: 5, recording: true, last_recorded_ms: null, store_status: null } });
+    await flush();
+    assert.equal(panel.recentMore, true);
+    ipc.store.pages = [{ items: [dated(103, 28), dated(201, 10), dated(202, 9)], has_more: false }];
+    ipc.calls.length = 0;
+    panel.query = "";
+    panel.mode = "quick";
+    // 状态层测试不挂载组件、不跑 watch() 里的副作用：直接调用滚到底时触发的那一步。
+    await panel.loadMore();
+    assert.deepEqual(ipc.calls.filter((call) => call.after).map(({ query, after }) => ({ query, after })), [{ query: "", after: [28, 0] }]);
+    assert.deepEqual(panel.visibleItems.map((item) => item.id), [101, 102, 103, 201, 202], "接在冻结的手牌后面，不重复");
+    assert.equal(panel.recentMore, false);
+    await panel.loadMore();
+    assert.equal(ipc.calls.filter((call) => call.after).length, 1, "取完就不再请求");
+
+    panel.mode = "search";
+    panel.query = "合成";
+    await flush();
+    ipc.store.pages = [{ items: [dated(301, 5)], has_more: false }];
+    ipc.calls.length = 0;
+    panel.searchItems = [dated(110, 20), dated(111, 19)];
+    panel.searchedQuery = "合成";
+    panel.hasMore = true;
+    await panel.loadMore();
+    assert.deepEqual(ipc.calls.filter((call) => call.after).map(({ query, after }) => ({ query, after })), [{ query: "合成", after: [19, 0] }]);
+    assert.deepEqual(panel.visibleItems.map((item) => item.id), [110, 111, 301]);
+    assert.equal(panel.hasMore, false);
+  });
+
   await suite.test("最近为空而常用有内容时落到常用", async (context) => {
     const list = items().slice(0, 3).map((item, index) => ({ ...item, favorite: true, favorite_position: index + 1 }));
     const { panel } = await createPanel(context, PanelState, ipc, { history: { items: list, total: 3, recording: true, last_recorded_ms: null, store_status: null } });
@@ -2578,8 +2612,8 @@ const v11CopySources = {
   "src/lib/cards.ts": ['item.source || "来源不明"'],
   "src/lib/panel/SearchBox.svelte": ['输入关键词或数字', '>拼完再搜</span>'],
   "src/lib/panel/HandPanel.svelte": [
-    '正在搜索…', '<b>{panel.filtered.length}</b> 条结果', '"打开设置"', '快捷操作',
-    '第 <b>{panel.selected + 1}</b> 条，共 {panel.handSource.length} 条', '{head.count} 条', '最近显示',
+    '正在搜索…', '正在加载更早的…', '<b>{panel.filtered.length}</b>{panel.hasMore ? "+" : ""} 条结果', '"打开设置"', '快捷操作',
+    '第 <b>{panel.selected + 1}</b> 条，{panel.recentMore ? "已显示" : "共"} {panel.handSource.length} 条', '{head.count} 条', '往下翻会接着加载更早的',
     '没有匹配的内容', '清空搜索', '取用对应条目', '"选择"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
   ],
   "src/lib/panel/Footer.svelte": [

@@ -17,7 +17,6 @@
   const SEARCH_W = 248;
 
   const view = { top: ORIGIN_Y + SPREAD_TOP, bottom: ORIGIN_Y + SPREAD_TOP + SPREAD_VIEW };
-  const capped = $derived(panel.history.total > panel.history.items.length);
 
   type Entry = { index: number; box: Box; keycap: string; z: number; order: number; clip: string };
   const entries = $derived.by((): Entry[] => {
@@ -83,13 +82,14 @@
     <button type="button" class="settings-link" data-hit tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={panel.openSettings}>设置</button>
     {#if !panel.imeActive && !panel.searchFailed}
       <div class="position" data-hit style={`right:${WINDOW_W - ORIGIN_X - SPREAD_W + 58}px;top:${ORIGIN_Y + 12}px`}
-        title={panel.searching && panel.hasMore ? "还有更多结果，请缩小筛选范围" : !panel.searching && capped && panel.handList === "recent" ? `已显示最近 ${panel.handSource.length} 条，输入关键词查找更早内容` : undefined}>
+        title={(panel.searching ? panel.hasMore : panel.handList === "recent" && panel.recentMore) ? "往下翻会接着加载更早的" : undefined}>
         {#if panel.searchPending}正在搜索…
+        {:else if panel.moreLoading}正在加载更早的…
         {:else if panel.searchActions.length}快捷操作
-        {:else if panel.searching}{panel.hasMore ? "仅显示前 " : ""}<b>{panel.filtered.length}</b> 条结果{#if panel.filtered.length} · 第 {panel.selected + 1} 条{/if}
+        {:else if panel.searching}<b>{panel.filtered.length}</b>{panel.hasMore ? "+" : ""} 条结果{#if panel.filtered.length} · 第 {panel.selected + 1} 条{/if}
         {:else if panel.handList === "favorites"}收藏 {panel.handSource.length} 条
         {:else if panel.handSource.length}
-          {#if capped}最近显示 {panel.handSource.length} 条{:else}第 <b>{panel.selected + 1}</b> 条，共 {panel.handSource.length} 条{/if}{#if panel.arrivals} · 新来 {panel.arrivals} 条{/if}
+          第 <b>{panel.selected + 1}</b> 条，{panel.recentMore ? "已显示" : "共"} {panel.handSource.length} 条{#if panel.arrivals} · 新来 {panel.arrivals} 条{/if}
         {/if}
       </div>
     {/if}

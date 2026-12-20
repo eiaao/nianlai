@@ -64,6 +64,8 @@ pub struct Preview {
     file_names: Vec<String>,
     source: String,
     copied_ms: u64,
+    // 同一毫秒内的先后；和 copied_ms 一起作为翻页位置（面板滚到底时带回来取更早的一页）。
+    sort_order: i64,
     copy_count: usize,
     partial: bool,
     // E01：收藏状态；favorite_position 是收藏顺序（收藏列表的排序键），永不因复制、搜索、粘贴变化。
@@ -523,6 +525,7 @@ impl History {
                 item.source
             },
             copied_ms: item.copied_ms,
+            sort_order: item.sort_order,
             copy_count: item.copy_count,
             partial: item.partial,
             favorite: item.favorite,

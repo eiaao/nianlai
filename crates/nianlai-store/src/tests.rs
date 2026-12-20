@@ -176,6 +176,24 @@ fn filtered_search_and_favorites_cover_the_whole_library() {
     let page = reader.search("内容").unwrap();
     assert!(page.has_more);
     assert_eq!(page.items.len(), CACHE_LIMIT);
+    // 带上一页最后一条的位置接着取：两页拼起来正好是全部，不重不漏；最近列表（空查询）同理。
+    for query in ["内容", ""] {
+        let first = reader.search(query).unwrap();
+        let last = first.items.last().unwrap();
+        let after = SearchFilter {
+            after: Some((last.copied_ms as i64, last.sort_order)),
+            ..SearchFilter::default()
+        };
+        let next = reader.search_filtered(query, after).unwrap();
+        assert!(!next.has_more);
+        let ids: Vec<_> = first
+            .items
+            .iter()
+            .chain(&next.items)
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, (1..=301).rev().collect::<Vec<_>>());
+    }
     let favorites = reader.favorites().unwrap();
     assert_eq!(favorites.len(), 301);
     assert_eq!(favorites[0].id, 1);
@@ -184,6 +202,7 @@ fn filtered_search_and_favorites_cover_the_whole_library() {
         kind: Some("文本".into()),
         since_ms: Some(1),
         before_ms: Some(3),
+        after: None,
     };
     for query in ["", "内容 记录-00"] {
         let found = reader.search_filtered(query, filter.clone()).unwrap();
@@ -1661,4 +1680,30 @@ fn pooled_readers_work_across_threads() {
         h.join().unwrap();
     }
     assert!(store.pool().idle() <= POOL_MAX);
+}
+
+#[test]
+fn next_page_seeks_in_the_order_index() {
+    let temp = Temp::new();
+    let _store = temp.store();
+    let c = writable(&temp.0.join("history.db")).unwrap();
+    let mut statement = c
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT c.id FROM contents c INDEXED BY content_order \
+             WHERE (c.sort_ms,c.sort_order) < (CAST(?1 AS INTEGER),CAST(?2 AS INTEGER)) \
+             ORDER BY c.sort_ms DESC,c.sort_order DESC LIMIT 301",
+        )
+        .unwrap();
+    let details: Vec<String> = statement
+        .query_map(["1", "0"], |r| r.get(3))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    // 翻到很后面也要直接定位到上一页末尾，不能从头扫过前面所有页。
+    assert!(
+        details
+            .iter()
+            .any(|detail| detail.starts_with("SEARCH") && detail.contains("content_order")),
+        "下一页必须在排序索引里直接定位：{details:?}"
+    );
 }
