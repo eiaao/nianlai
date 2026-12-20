@@ -486,9 +486,12 @@ pub(super) mod tests {
             formats.keys().map(String::as_str).collect::<Vec<_>>(),
             [FILES, HTML, TEXT]
         );
-        assert_eq!(
-            formats[FILES],
-            Data::Files(vec!["/Users/me/a.txt".to_owned(), "/Users/me/b.txt".to_owned()].into())
+        // Data 没有 Debug，用 == 比。
+        assert!(
+            formats[FILES]
+                == Data::Files(
+                    vec!["/Users/me/a.txt".to_owned(), "/Users/me/b.txt".to_owned()].into()
+                )
         );
         let Data::Bytes(html) = &formats[HTML] else {
             panic!()
@@ -539,10 +542,7 @@ pub(super) mod tests {
             ]),
             ..Fake::default()
         };
-        assert_eq!(
-            read(&both, &logger().0).unwrap()[PNG],
-            Data::Bytes(png(4, 2).into())
-        );
+        assert!(read(&both, &logger().0).unwrap()[PNG] == Data::Bytes(png(4, 2).into()));
         let tiff_only = Fake {
             types: Some(vec!["public.tiff".into()]),
             data: BTreeMap::from([("public.tiff".into(), tiff(3, 5))]),
