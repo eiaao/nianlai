@@ -1,9 +1,56 @@
 //! 完整预览（M2-7 / F04）：全文、图片。
 //!
 //! 列表里的预览只存前 300 个字；完整预览按需从库里取全文，先给前一段，滚到底再取其余。
-//! 图片现场从库里的数据解码、按需缩小成 PNG，不落盘。
-use super::{History, storage::base64};
+//! 图片现场从原图解码、按需缩小成 PNG。列表和预览用的小图（长边不超过 `DISK_THUMB_MAX`）
+//! 另外落盘缓存，下次直接读，不用再解码原图。
+use super::{History, storage::base64, user_message};
 use serde::Serialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// 小图落盘缓存：`<数据目录>\thumbs\<内容指纹>-<长边>.bin`，文件头 `NLT1` + 原图宽、高（u32 小端），
+/// 后面是 PNG。内容指纹变了就是另一张图；内容不在了由每日清理收走（见 nianlai_store::collect_garbage）。
+const THUMB_MAGIC: &[u8; 4] = b"NLT1";
+const DISK_THUMB_MAX: u32 = 480;
+
+fn read_thumb(path: &Path, bytes: usize) -> Option<ImageView> {
+    let file = fs::read(path).ok()?;
+    if file.get(..4)? != THUMB_MAGIC {
+        return None;
+    }
+    let width = u32::from_le_bytes(file.get(4..8)?.try_into().ok()?);
+    let height = u32::from_le_bytes(file.get(8..12)?.try_into().ok()?);
+    let png = file.get(12..).filter(|png| png.starts_with(b"\x89PNG"))?;
+    Some(ImageView {
+        url: format!("data:image/png;base64,{}", base64(png)),
+        width,
+        height,
+        bytes,
+    })
+}
+
+/// 尽力而为：写不进去下次再现场解码，不影响这次显示。
+fn write_thumb(path: &Path, png: &[u8], width: u32, height: u32) {
+    let Some(folder) = path.parent() else {
+        return;
+    };
+    let mut file = Vec::with_capacity(12 + png.len());
+    file.extend_from_slice(THUMB_MAGIC);
+    file.extend_from_slice(&width.to_le_bytes());
+    file.extend_from_slice(&height.to_le_bytes());
+    file.extend_from_slice(png);
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(format!(".tmp-{}", std::process::id()));
+    let temporary = PathBuf::from(temporary);
+    let written = fs::create_dir_all(folder)
+        .and_then(|()| fs::write(&temporary, &file))
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+}
 
 #[derive(Serialize)]
 pub struct TextChunk {
@@ -84,18 +131,44 @@ impl History {
         {
             return Ok(Some(view));
         }
-        let Some(content) = self.get(id)? else {
+        let Some(item) = self
+            .db()
+            .reader()
+            .and_then(|reader| reader.metadata(id))
+            .map_err(|error| user_message(&error))?
+        else {
             return Ok(None);
         };
-        if content.kind != "图片" {
+        if item.kind != "图片" {
             return Ok(None);
         }
-        let rendered = crate::platform::image::render(&content, max.unwrap_or(u32::MAX))?;
-        let view = ImageView {
-            url: format!("data:image/png;base64,{}", base64(&rendered.png)),
-            width: rendered.width,
-            height: rendered.height,
-            bytes: content.bytes,
+        let disk = max.filter(|max| *max <= DISK_THUMB_MAX).and_then(|max| {
+            let directory = self.store_directory()?;
+            Some(directory.join(nianlai_store::THUMBS).join(format!(
+                "{}-{max}.bin",
+                nianlai_store::hash::hex(&item.fingerprint)
+            )))
+        });
+        let cached = disk
+            .as_deref()
+            .and_then(|path| read_thumb(path, item.bytes));
+        let view = match cached {
+            Some(view) => view,
+            None => {
+                let Some(content) = self.get(id)? else {
+                    return Ok(None);
+                };
+                let rendered = crate::platform::image::render(&content, max.unwrap_or(u32::MAX))?;
+                if let Some(path) = &disk {
+                    write_thumb(path, &rendered.png, rendered.width, rendered.height);
+                }
+                ImageView {
+                    url: format!("data:image/png;base64,{}", base64(&rendered.png)),
+                    width: rendered.width,
+                    height: rendered.height,
+                    bytes: content.bytes,
+                }
+            }
         };
         if let Some(max) = max {
             self.images.lock().unwrap().put((id, max), &view);

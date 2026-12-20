@@ -40,6 +40,7 @@ pub const STEPS: &[Step] = &[
     Step { apply: v2 },
     Step { apply: v3 },
     Step { apply: v4 },
+    Step { apply: v5 },
 ];
 pub const VERSION: u32 = STEPS.len() as u32;
 
@@ -286,4 +287,14 @@ fn v4(tx: &Transaction<'_>) -> Result<()> {
             other => other,
         }
     })
+}
+
+// v5：图片移出数据库。external=1 的格式正文存在 `<数据目录>\images\` 里，按格式指纹命名（见 blobs.rs），
+// 库里 data 留空串。只加一列；已有的图片在打开后由后台分批挪出去（`Store::externalize`），
+// 挪的过程中两种存法并存，任何时刻的库都是完整可读的。
+fn v5(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE formats ADD COLUMN external INTEGER NOT NULL DEFAULT 0 CHECK(external IN (0,1));",
+    )?;
+    Ok(())
 }

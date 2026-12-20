@@ -69,7 +69,7 @@
     { tone: "snap", bytes: overview.snapshots.bytes },
     { tone: "temp", bytes: overview.exports.bytes + overview.leftovers.bytes },
   ] : []);
-  const total = $derived(overview ? overview.database_bytes + overview.snapshots.bytes + overview.exports.bytes + overview.leftovers.bytes : 0);
+  const total = $derived(overview ? overview.database_bytes + overview.image_files.bytes + overview.snapshots.bytes + overview.exports.bytes + overview.leftovers.bytes : 0);
   const partsTotal = $derived(parts.reduce((sum, part) => sum + part.bytes, 0) || 1);
   const imageChoice = $derived(overview ? (imageRange === "30" ? overview.images.older_30 : imageRange === "90" ? overview.images.older_90 : overview.images.all) : null);
   const latestSnapshot = $derived(snapshots?.items[0] ?? null);
@@ -143,7 +143,7 @@
       {#if !overview}
         <p class="note">正在统计…</p>
       {:else}
-        <div class="usage-top"><strong>{size(total)}</strong><span>存东西的文件 {size(overview.database_bytes)} · 存档 {size(overview.snapshots.bytes)}{overview.exports.bytes + overview.leftovers.bytes ? ` · 临时文件 ${size(overview.exports.bytes + overview.leftovers.bytes)}` : ""}</span></div>
+        <div class="usage-top"><strong>{size(total)}</strong><span>存东西的文件 {size(overview.database_bytes)}{overview.image_files.bytes ? ` · 图片 ${size(overview.image_files.bytes)}` : ""} · 存档 {size(overview.snapshots.bytes)}{overview.exports.bytes + overview.leftovers.bytes ? ` · 临时文件 ${size(overview.exports.bytes + overview.leftovers.bytes)}` : ""}</span></div>
         <div class="meter" aria-hidden="true">{#each parts as part}{#if part.bytes}<i class={part.tone} style={`width:${(part.bytes / partsTotal) * 100}%`}></i>{/if}{/each}</div>
         <div class="legend">
           {#each kinds as kind}

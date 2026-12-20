@@ -154,6 +154,7 @@ function takeDeferred(queue, id) {
 const EMPTY_FILES = { count: 0, bytes: 0 };
 const storage = {
   database_bytes: 0,
+  image_files: { ...EMPTY_FILES },
   kinds: [],
   trashed: { ...EMPTY_FILES },
   reclaimable_bytes: 0,
@@ -456,7 +457,7 @@ export async function invoke(command, args = {}) {
     case "choose_backup_save":
       return initialQuery.get("backupReady") === "1" ? "D:\\test-data\\test.nianlai-backup" : null;
     case "export_backup":
-      return { path: args.path, bytes: 1234, items: 2, favorites: 1, icons: 1 };
+      return { path: args.path, bytes: 1234, items: 2, favorites: 1, icons: 1, missing_images: 0 };
     case "choose_backup_open":
       return initialQuery.get("backupReady") === "1" || initialQuery.get("backupFail") === "1" ? "test.nianlai-backup" : null;
     case "inspect_backup": {

@@ -1066,7 +1066,13 @@ fn storage_usage_file_lists_images_bulk_trash_and_compact() {
     assert_eq!(usage.trashed_count, 2);
     assert!(usage.trashed_bytes >= 300_000);
 
+    // 图片正文在文件里，不占库的页（v5）。
+    assert_eq!(blobs::usage(&temp.0).0, 2);
     // 彻底删除后空出来的页可以压缩回收。
+    let big = ingest(&store, text(&"大".repeat(200_000)), 6, at)
+        .record_id
+        .unwrap();
+    assert_eq!(store.trash_many(vec![big]).unwrap(), [big]);
     store.purge(None, u64::MAX).unwrap();
     assert!(store.reader().unwrap().usage().unwrap().reclaimable_bytes > 0);
     store.compact().unwrap();
@@ -1706,4 +1712,215 @@ fn next_page_seeks_in_the_order_index() {
             .any(|detail| detail.starts_with("SEARCH") && detail.contains("content_order")),
         "下一页必须在排序索引里直接定位：{details:?}"
     );
+}
+
+// v5：图片正文存成文件。
+fn picture(fill: u8, size: usize) -> Arc<Content> {
+    Content::new(
+        BTreeMap::from([
+            ("PNG".into(), Data::Bytes(vec![fill; size].into())),
+            (
+                "CF_DIBV5".into(),
+                Data::Bytes(vec![fill ^ 0xff; size].into()),
+            ),
+        ]),
+        sha256,
+    )
+    .unwrap()
+}
+fn format_rows(store: &Store, id: usize) -> Vec<(String, bool, usize)> {
+    let reader = store.reader().unwrap();
+    reader
+        .connection()
+        .prepare("SELECT name,external,length(data) FROM formats WHERE content_id=?1 ORDER BY name")
+        .unwrap()
+        .query_map([id as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as usize))
+        })
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap()
+}
+fn age(path: &Path) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(2 * 60 * 60))
+        .unwrap();
+}
+
+#[test]
+fn image_formats_live_in_files_and_read_back_intact() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let content = picture(7, 50_000);
+    let id = ingest(&store, content.clone(), 1, at).record_id.unwrap();
+    ingest(&store, text("文字照旧在库里"), 2, at);
+    assert_eq!(
+        format_rows(&store, id),
+        [("CF_DIBV5".into(), true, 0), ("PNG".into(), true, 0)]
+    );
+    for format in content.formats.values() {
+        assert!(blobs::path(&blobs::images(&temp.0), &format.fingerprint).is_file());
+    }
+    let read = store.reader().unwrap().content(id).unwrap().unwrap();
+    assert_eq!(read.fingerprint, content.fingerprint);
+    assert_eq!(read.raw("PNG"), content.raw("PNG"));
+    // 同一张图再复制一次：还是一份文件。
+    ingest(&store, picture(7, 50_000), 3, at);
+    assert_eq!(blobs::usage(&temp.0), (2, 100_000));
+
+    // 文件被改坏或删掉：读这条明确报错，不给半截数据。
+    let png = blobs::path(&blobs::images(&temp.0), &content.formats["PNG"].fingerprint);
+    fs::write(&png, b"broken").unwrap();
+    assert_eq!(
+        store.reader().unwrap().content(id).err(),
+        Some(Error::Invalid("image_damaged"))
+    );
+    fs::remove_file(&png).unwrap();
+    assert_eq!(
+        store.reader().unwrap().content(id).err(),
+        Some(Error::Invalid("image_missing"))
+    );
+    // 再复制同一张图会把丢的文件补回来。
+    ingest(&store, picture(7, 50_000), 4, at);
+    assert!(store.reader().unwrap().content(id).unwrap().is_some());
+}
+
+#[test]
+fn memory_store_keeps_images_inline() {
+    let store = Store::open_memory(sha256, MemoryOptions::fallback()).unwrap();
+    let at = Instant::now();
+    let id = ingest(&store, picture(3, 1000), 1, at).record_id.unwrap();
+    let read = store.reader().unwrap().content(id).unwrap().unwrap();
+    assert_eq!(read.raw("PNG"), Some(&[3u8; 1000][..]));
+}
+
+#[test]
+fn images_still_in_the_database_move_out_in_batches() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let mut ids = Vec::new();
+    for fill in 1..=3u8 {
+        let content = picture(fill, 2000);
+        let id = ingest(&store, content.clone(), fill as u32, at)
+            .record_id
+            .unwrap();
+        ids.push(id);
+    }
+    // 模拟 v5 之前存下的图：正文放回库里，文件删掉；第二张的正文和指纹对不上。
+    {
+        let c = writable(&temp.0.join("history.db")).unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            let fill = index as u8 + 1;
+            for (name, data) in [
+                ("PNG", vec![fill; 2000]),
+                ("CF_DIBV5", vec![fill ^ 0xff; 2000]),
+            ] {
+                let data = if index == 1 && name == "PNG" {
+                    vec![0; 2000]
+                } else {
+                    data
+                };
+                c.execute(
+                    "UPDATE formats SET external=0,data=?3 WHERE content_id=?1 AND name=?2",
+                    rusqlite::params![*id as i64, name, data],
+                )
+                .unwrap();
+            }
+        }
+    }
+    fs::remove_dir_all(blobs::images(&temp.0)).unwrap();
+    let mut after = 0;
+    let mut moved = 0;
+    let mut batches = 0;
+    while let (count, Some(last)) = store.externalize(after, 2).unwrap() {
+        moved += count;
+        after = last;
+        batches += 1;
+    }
+    assert_eq!(
+        (moved, batches),
+        (5, 2),
+        "对不上的那个格式留在库里，不会卡住"
+    );
+    assert_eq!(
+        format_rows(&store, ids[1]),
+        [("CF_DIBV5".into(), true, 0), ("PNG".into(), false, 2000)]
+    );
+    for id in [ids[0], ids[2]] {
+        assert!(store.reader().unwrap().content(id).unwrap().is_some());
+    }
+    assert_eq!(store.externalize(0, 10).unwrap(), (0, Some(ids[1])));
+    snapshot::relational_check(&schema::readonly(&temp.0.join("history.db")).unwrap()).unwrap();
+}
+
+#[test]
+fn garbage_collection_keeps_files_any_restorable_database_needs() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let kept = ingest(&store, picture(1, 3000), 1, at).record_id.unwrap();
+    let in_snapshot = ingest(&store, picture(2, 3000), 2, at).record_id.unwrap();
+    let gone = ingest(&store, picture(3, 3000), 3, at).record_id.unwrap();
+    // 第二张只有存档快照还引用；第三张谁也不引用了。
+    snapshot::snapshot(&temp.0).unwrap();
+    for id in [in_snapshot, gone] {
+        assert!(store.delete(id).unwrap());
+    }
+    store.purge(None, u64::MAX).unwrap();
+    // 快照之后才删掉的第三张：把快照里的引用也去掉，模拟它从来没进过快照。
+    let snapshot_file = fs::read_dir(temp.0.join("snapshots"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|e| e == "db"))
+        .unwrap();
+    let gone_format = picture(3, 3000);
+    {
+        let c = writable(&snapshot_file).unwrap();
+        c.execute(
+            "DELETE FROM contents WHERE fingerprint=?1",
+            [gone_format.fingerprint.as_slice()],
+        )
+        .unwrap();
+    }
+    let thumbs = temp.0.join(THUMBS);
+    fs::create_dir_all(&thumbs).unwrap();
+    let live_thumb = thumbs.join(format!(
+        "{}-320.bin",
+        hash::hex(&picture(1, 3000).fingerprint)
+    ));
+    let dead_thumb = thumbs.join(format!("{}-320.bin", hash::hex(&gone_format.fingerprint)));
+    fs::write(&live_thumb, b"t").unwrap();
+    fs::write(&dead_thumb, b"t").unwrap();
+
+    // 刚写的图片文件在宽限期内，一个都不删；缩略图只看内容还在不在。
+    let first = collect_garbage(&temp.0).unwrap();
+    assert_eq!((first.images, first.thumbnails), (0, 1));
+    for folder in fs::read_dir(blobs::images(&temp.0)).unwrap().flatten() {
+        for file in fs::read_dir(folder.path()).unwrap().flatten() {
+            age(&file.path());
+        }
+    }
+    let garbage = collect_garbage(&temp.0).unwrap();
+    assert_eq!((garbage.images, garbage.thumbnails), (2, 0));
+    assert!(live_thumb.is_file() && !dead_thumb.exists());
+    for format in gone_format.formats.values() {
+        assert!(!blobs::path(&blobs::images(&temp.0), &format.fingerprint).exists());
+    }
+    assert!(store.reader().unwrap().content(kept).unwrap().is_some());
+    for format in picture(2, 3000).formats.values() {
+        assert!(blobs::path(&blobs::images(&temp.0), &format.fingerprint).is_file());
+    }
+    // 有一个库读不出来就什么都不删。
+    fs::write(
+        temp.0.join("snapshots").join("broken.db"),
+        b"not a database",
+    )
+    .unwrap();
+    assert!(collect_garbage(&temp.0).is_err());
 }
