@@ -810,8 +810,8 @@ fn rebuild_fixture(version: u32) {
     c.execute_batch("PRAGMA journal_mode=DELETE;").unwrap();
     drop(c);
     assert!(
-        fs::metadata(&target).unwrap().len() < 128 * 1024,
-        "夹具要保持在 128 KB 以内"
+        fs::metadata(&target).unwrap().len() < 160 * 1024,
+        "夹具要保持在 160 KB 以内"
     );
     fs::write(
         fixtures().join(format!("v{version}.json")),
@@ -839,6 +839,12 @@ fn rebuild_v2_fixture() {
 #[ignore = "重建夹具才跑，见 rebuild_fixture 的说明"]
 fn rebuild_v3_fixture() {
     rebuild_fixture(3);
+}
+
+#[test]
+#[ignore = "重建夹具才跑，见 rebuild_fixture 的说明"]
+fn rebuild_v4_fixture() {
+    rebuild_fixture(4);
 }
 
 // v1 夹具里出现过的来源进程名（populate 的 sources）；回填的 source_apps 应当恰好是这些。

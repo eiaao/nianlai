@@ -43,6 +43,8 @@ pub struct ImageCounts {
 pub struct Overview {
     /// history.db 连同 -wal / -shm 的大小。
     pub database_bytes: u64,
+    /// 存成文件的图片和缩略图（v5）。
+    pub image_files: Files,
     pub kinds: Vec<KindUsage>,
     pub trashed: Files,
     pub reclaimable_bytes: u64,
@@ -136,8 +138,10 @@ impl History {
         };
         let database_bytes = database_bytes(&directory);
         let (missing, partial, unknown) = self.files.counts();
+        let (count, bytes) = nianlai_store::image_files(&directory);
         Ok(Overview {
             database_bytes,
+            image_files: Files { count, bytes },
             kinds: usage.kinds,
             trashed: Files {
                 count: usage.trashed_count,

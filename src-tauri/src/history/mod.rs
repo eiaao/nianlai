@@ -150,6 +150,9 @@ pub(crate) fn user_message(error: &nianlai_store::Error) -> String {
         Error::NewerSchema { .. } => "这些东西是新版拈来存的，请先更新拈来".into(),
         Error::Sqlite(code) => format!("没做成，稍后再试（代码 {code}）"),
         Error::Io(kind) => format!("没做成，稍后再试（代码 Io {kind:?}）"),
+        Error::Invalid("image_missing" | "image_damaged") => {
+            "这张图片的文件丢了或坏了，没法再用".into()
+        }
         Error::Invalid(reason) => format!("没做成，稍后再试（代码 Invalid {reason}）"),
         Error::Closed => "没做成，稍后再试（代码 Closed）".into(),
     }
@@ -367,11 +370,13 @@ impl History {
                 history.fall_back_to_memory("存东西的文件出了问题");
                 changed();return;
             }
+            history.externalize_images();
             // 启动时先检查一次，之后每小时检查是否到了每日快照的时间（程序常常连开好几天）。
             loop {
                 let Some(directory)=history.store_directory() else {return};
                 snapshots::automatic(&directory, &logger);
                 history.purge_expired();
+                history.collect_image_garbage();
                 if history.check_files_daily() {
                     history.notify_changed();
                 }
@@ -871,6 +876,56 @@ impl History {
     /// 物理删除：`ids` 为 None 时清空整个回收站。
     pub fn purge(&self, ids: Option<Vec<usize>>) -> Result<usize, String> {
         self.purge_before(ids, u64::MAX, "manual")
+    }
+    /// 把还存在库里的图片挪成文件（v5 之前存下的、导入备份带进来的），挪完压缩一次把空间还给磁盘。
+    /// 分小批进行，每批之间让出写入线程，采集不会被长时间挡住。
+    pub fn externalize_images(&self) {
+        let Some(store) = self.store() else {
+            return;
+        };
+        let started = Instant::now();
+        let (mut moved, mut after) = (0, 0);
+        let result = loop {
+            match store.externalize(after, 16) {
+                Ok((count, Some(last))) => {
+                    moved += count;
+                    after = last;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok((count, None)) => break Ok(moved + count),
+                Err(error) => break Err(error),
+            }
+        };
+        if result == Ok(0) {
+            return;
+        }
+        let compacted = result.is_ok().then(|| store.compact());
+        self.logger.event(
+            "images_externalized",
+            json!({"formats":moved,"elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+                "error_code":result.err().map(|e| e.to_string()),
+                "compact_error":compacted.and_then(|r| r.err()).map(|e| e.to_string())}),
+        );
+    }
+    /// 后台定时调用：清掉没人引用的图片文件和缩略图（见 nianlai_store::collect_garbage）。
+    pub fn collect_image_garbage(&self) {
+        let Some(directory) = self.store_directory() else {
+            return;
+        };
+        let result = nianlai_store::collect_garbage(&directory);
+        if result
+            .as_ref()
+            .is_ok_and(|garbage| garbage.images + garbage.thumbnails == 0)
+        {
+            return;
+        }
+        self.logger.event(
+            "images_collected",
+            json!({"images":result.as_ref().ok().map(|g| g.images),
+                "image_bytes":result.as_ref().ok().map(|g| g.image_bytes),
+                "thumbnails":result.as_ref().ok().map(|g| g.thumbnails),
+                "error_code":result.as_ref().err().map(ToString::to_string)}),
+        );
     }
     /// 后台定时调用：清掉删除满 TRASH_DAYS 天的。
     pub fn purge_expired(&self) {

@@ -1,5 +1,5 @@
 use crate::{
-    content::{Content, Data, Hash},
+    content::{Content, Data, Fingerprint, Hash},
     *,
 };
 use rusqlite::{OptionalExtension, Row, params};
@@ -44,7 +44,9 @@ pub fn initialize(c: &mut Connection, directory: &Path) -> Result<Option<u32>> {
 
 pub fn structure(c: &Connection) -> Result<()> {
     c.prepare("SELECT id,fingerprint,kind,preview,file_names,bytes,partial,sort_ms,source,copy_count,sort_order,source_app_id FROM contents LIMIT 0")?;
-    c.prepare("SELECT content_id,name,fingerprint,bytes,encoding,data FROM formats LIMIT 0")?;
+    c.prepare(
+        "SELECT content_id,name,fingerprint,bytes,encoding,data,external FROM formats LIMIT 0",
+    )?;
     c.prepare("SELECT id,content_id,event_key,event_origin,time_ms,source_process,owner_process,owner_pid,sequence,source_app_id FROM copy_events LIMIT 0")?;
     c.prepare("SELECT id,process_name,exe_path,display_name,icon_file,icon_key,updated_ms FROM source_apps LIMIT 0")?;
     c.prepare(
@@ -301,7 +303,12 @@ pub fn counts(c: &Connection) -> Result<Counts> {
         trashed: c.query_row("SELECT count(*) FROM trash", [], |r| number(r, 0))?,
     })
 }
-pub fn content(c: &Connection, id: usize, hash: Hash) -> Result<Option<Arc<Content>>> {
+pub fn content(
+    c: &Connection,
+    id: usize,
+    hash: Hash,
+    images: Option<&Path>,
+) -> Result<Option<Arc<Content>>> {
     let fingerprint: Option<Vec<u8>> = c
         .query_row(
             "SELECT fingerprint FROM contents WHERE id=?1",
@@ -313,18 +320,30 @@ pub fn content(c: &Connection, id: usize, hash: Hash) -> Result<Option<Arc<Conte
         return Ok(None);
     };
     let mut statement = c.prepare_cached(
-        "SELECT name,encoding,data FROM formats WHERE content_id=?1 ORDER BY name",
+        "SELECT name,encoding,data,external,fingerprint FROM formats WHERE content_id=?1 ORDER BY name",
     )?;
     let rows = statement.query_map([id as i64], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, u8>(1)?,
             r.get::<_, Vec<u8>>(2)?,
+            r.get::<_, bool>(3)?,
+            r.get::<_, Vec<u8>>(4)?,
         ))
     })?;
     let mut formats = BTreeMap::new();
     for row in rows {
-        let (name, encoding, bytes) = row?;
+        let (name, encoding, bytes, external, format) = row?;
+        let bytes = if external {
+            // 正文在图片文件里（v5）；内存库不会有这种行。
+            let images = images.ok_or(Error::Invalid("image_missing"))?;
+            let format: Fingerprint = format
+                .try_into()
+                .map_err(|_| Error::Invalid("format_fingerprint"))?;
+            blobs::read(images, &format, hash)?
+        } else {
+            bytes
+        };
         let data = if encoding == 0 {
             Data::Bytes(bytes.into())
         } else {

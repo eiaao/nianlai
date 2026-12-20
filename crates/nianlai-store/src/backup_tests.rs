@@ -197,6 +197,7 @@ fn v3_backup_from_current(store: &Store, out: &Temp, name: &str) -> PathBuf {
          DROP TABLE copy_events;
          ALTER TABLE copy_events_v3 RENAME TO copy_events;
          CREATE INDEX event_content ON copy_events(content_id,time_ms,id);
+         ALTER TABLE formats DROP COLUMN external;
          PRAGMA user_version=3;
          COMMIT;
          PRAGMA foreign_keys=ON;
@@ -1225,4 +1226,96 @@ fn overwrite_replaces_database_and_icons_through_the_restore_path() {
     // 旧版的覆盖备份也能通过 prepare（临时区里已是最新版本）。
     clean_stale_imports(&target.0);
     assert!(!target.0.join("imports").exists());
+}
+
+// v5：备份自成一体。存成文件的图片在备份里放回库中；导入的图片随后照常挪成文件。
+#[test]
+fn backups_carry_images_inside_and_skip_ones_whose_files_are_gone() {
+    let picture = |fill: u8| {
+        Content::new(
+            BTreeMap::from([("PNG".into(), Data::Bytes(vec![fill; 4000].into()))]),
+            sha256,
+        )
+        .unwrap()
+    };
+    let source = Temp::new();
+    let store = source.store();
+    let kept = picture(1);
+    let lost = picture(2);
+    for (sequence, content) in [(1, kept.clone()), (2, lost.clone())] {
+        store
+            .ingest(content, event(sequence, "shot.exe"), false, Instant::now())
+            .unwrap();
+    }
+    let summary = backup_summary(store.directory()).unwrap();
+    assert!(summary.bytes >= 8000, "估计大小算上了图片文件");
+    fs::remove_file(blobs::path(
+        &blobs::images(&source.0),
+        &lost.formats["PNG"].fingerprint,
+    ))
+    .unwrap();
+    let out = Temp::new();
+    let file = out.0.join("图片.nianlai-backup");
+    let report = export_backup(store.directory(), &file, "9.9.9").unwrap();
+    assert_eq!((report.items, report.missing_images), (1, 1));
+
+    let target = Temp::new();
+    let local = target.store();
+    let inspection = inspect_backup(&target.0, &file);
+    assert!(inspection.ok, "{:?}", inspection.steps);
+    {
+        let staged = backup::staging(&target.0, &inspection.token).unwrap();
+        let c = schema::readonly(&staged.join("history.db")).unwrap();
+        let (external, bytes): (i64, i64) = c
+            .query_row(
+                "SELECT sum(external),sum(length(data)) FROM formats",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((external, bytes), (0, 4000));
+    }
+    local.import_merge(&inspection.token).unwrap();
+    let id = local.cache().items[0].id;
+    assert_eq!(local.cache().items[0].fingerprint, kept.fingerprint);
+    assert_eq!(local.externalize(0, 10).unwrap(), (1, Some(id)));
+    let read = local.reader().unwrap().content(id).unwrap().unwrap();
+    assert_eq!(read.raw("PNG"), kept.raw("PNG"));
+}
+
+#[test]
+fn backups_that_point_at_outside_image_files_are_rejected() {
+    let source = Temp::new();
+    let store = source.store();
+    add(&store, "文字", 1, "a.exe");
+    let (out, file) = exported(&store);
+    // 手工改出一份引用外部图片文件的备份。
+    let mut list = entries(&file);
+    let database = out.0.join("改过的.db");
+    fs::write(
+        &database,
+        &list
+            .iter()
+            .find(|(name, _)| name == "history.db")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    writable(&database)
+        .unwrap()
+        .execute("UPDATE formats SET external=1,data=x''", [])
+        .unwrap();
+    // 文字格式 encoding=0 时 external=1 是合法结构，只是备份不允许。
+    for entry in &mut list {
+        if entry.0 == "history.db" {
+            entry.1 = fs::read(&database).unwrap();
+        }
+    }
+    rewrite_manifest(&mut list);
+    write_zip(&file, &list);
+    let target = Temp::new();
+    let _local = target.store();
+    let inspection = inspect_backup(&target.0, &file);
+    assert!(!inspection.ok);
+    assert_eq!(inspection.steps.last().unwrap().id, "database");
 }

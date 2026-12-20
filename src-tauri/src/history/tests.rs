@@ -924,3 +924,39 @@ fn thumbnail_cache_keeps_the_eight_most_recent() {
     assert!(cache.get((1, 480)).is_none());
     assert!(cache.get((0, 480)).is_some());
 }
+
+// v5：列表和预览用的小图落盘；之后即使原图文件不见了，小图照样能给（原图才会报错）。
+#[test]
+#[cfg(windows)]
+fn small_previews_are_cached_on_disk_and_full_size_reads_the_original() {
+    use content::DIB;
+    let mut dib = Vec::new();
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&300i32.to_le_bytes());
+    dib.extend_from_slice(&100i32.to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&24u16.to_le_bytes());
+    dib.resize(40, 0);
+    dib.extend(std::iter::repeat_n(90u8, 900 * 100));
+    let directory = Directory::new();
+    let directories = directories(&directory);
+    let logger = Logger::with_settings(&directories, 20).unwrap();
+    let history = History::new(sha256, logger);
+    history.initialize();
+    let record = id(&save(&history, content(&[(DIB, &dib)]), 1, Instant::now()));
+    let first = history.image(record, Some(320)).unwrap().unwrap();
+    let thumbs = directories.data.join(nianlai_store::THUMBS);
+    assert_eq!(fs::read_dir(&thumbs).unwrap().count(), 1);
+
+    fs::remove_dir_all(directories.data.join("images")).unwrap();
+    history.images.lock().unwrap().clear();
+    let again = history.image(record, Some(320)).unwrap().unwrap();
+    assert_eq!(
+        (again.url.as_str(), again.width, again.height, again.bytes),
+        (first.url.as_str(), 300, 100, first.bytes)
+    );
+    assert_eq!(
+        history.image(record, None).err().as_deref(),
+        Some("这张图片的文件丢了或坏了，没法再用")
+    );
+}

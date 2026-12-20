@@ -29,6 +29,7 @@ export type PathCheck = { path: string; state: "present" | "missing" | "unknown"
 export type StorageFiles = { count: number; bytes: number };
 export type StorageOverview = {
   database_bytes: number;
+  image_files: StorageFiles;
   kinds: { kind: string; count: number; bytes: number }[];
   trashed: StorageFiles;
   reclaimable_bytes: number;
@@ -174,7 +175,7 @@ export type PasteResult = SessionEvent & {
 
 // M2-4 备份（B07）。
 export type BackupSummary = { items: number; favorites: number; icons: number; bytes: number; default_name: string };
-export type BackupExported = { path: string; bytes: number; items: number; favorites: number; icons: number };
+export type BackupExported = { path: string; bytes: number; items: number; favorites: number; icons: number; missing_images: number };
 export type BackupStep = { id: "manifest" | "hashes" | "database"; ok: boolean; detail: string };
 export type BackupInspection = {
   token: string; file_name: string; exported_ms: number; app_version: string; schema_version: number;

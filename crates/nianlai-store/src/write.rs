@@ -43,6 +43,8 @@ pub(crate) struct Writer {
     sort_order: i64,
     // 内存库的容量约束；文件库没有。
     limits: Option<MemoryOptions>,
+    // 图片文件目录（v5）；内存库没有，图片照旧存在库里。
+    images: Option<PathBuf>,
     _lock: Option<File>,
 }
 
@@ -148,6 +150,7 @@ impl Store {
                             (connection, None, PathBuf::new(), Some(*options))
                         }
                     };
+                    let memory_target = limits.is_some();
                     let migrated_from = schema::initialize(&mut connection, &path)?;
                     if let Some(options) = &limits
                         && options.id_floor > 0
@@ -196,6 +199,7 @@ impl Store {
                             fail_after_formats: false,
                             sort_order,
                             limits,
+                            images: (!memory_target).then(|| blobs::images(&path)),
                             _lock: lock,
                         },
                         report,
@@ -548,6 +552,55 @@ impl Store {
         self.0.pool.clear();
         result
     }
+    /// 把还存在库里的图片挪成文件（v5 之前存下的、导入备份带进来的）：每次处理 id 大于 `after` 的
+    /// 至多 `limit` 条内容，一个事务；返回挪了几个格式和这批最后一条的 id，没有更多时为 None。
+    /// 正文和指纹对不上的格式原样留在库里（它本来就读不出来），不会被反复挑中。
+    pub fn externalize(&self, after: usize, limit: usize) -> Result<(usize, Option<usize>)> {
+        self.call(move |w| {
+            let Some(images) = w.images.clone() else {
+                return Ok((0, None));
+            };
+            let hash = w.hash;
+            let tx = w.connection.transaction()?;
+            let ids: Vec<i64> = tx
+                .prepare(
+                    "SELECT DISTINCT f.content_id FROM formats f JOIN contents c ON c.id=f.content_id \
+                     WHERE f.external=0 AND f.encoding=0 AND length(f.data)>0 AND c.kind=?1 AND f.content_id>?2 \
+                     ORDER BY f.content_id LIMIT ?3",
+                )?
+                .query_map(
+                    params![schema::IMAGE_KIND, after as i64, limit as i64],
+                    |r| r.get(0),
+                )?
+                .collect::<std::result::Result<_, _>>()?;
+            let mut moved = 0;
+            for id in &ids {
+                let rows: Vec<(String, Vec<u8>, Vec<u8>)> = tx
+                    .prepare(
+                        "SELECT name,fingerprint,data FROM formats \
+                         WHERE content_id=?1 AND external=0 AND encoding=0 AND length(data)>0",
+                    )?
+                    .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<std::result::Result<_, _>>()?;
+                for (name, fingerprint, data) in rows {
+                    let Ok(fingerprint) = Fingerprint::try_from(fingerprint) else {
+                        continue;
+                    };
+                    if hash(&data).ok() != Some(fingerprint) {
+                        continue;
+                    }
+                    blobs::write(&images, &fingerprint, &data, hash)?;
+                    tx.execute(
+                        "UPDATE formats SET external=1,data=x'' WHERE content_id=?1 AND name=?2",
+                        params![id, name],
+                    )?;
+                    moved += 1;
+                }
+            }
+            tx.commit()?;
+            Ok((moved, ids.last().map(|id| *id as usize)))
+        })
+    }
     /// 关掉读连接池里的空闲连接（释放它们的页缓存）；借出的连接照常归还，下次读再按需新开。
     pub fn release_idle_readers(&self) {
         self.0.pool.release_idle();
@@ -810,9 +863,16 @@ impl Writer {
                 && event.owner_process == previous.owner_process
                 && event.observed >= previous.observed
                 && event.observed.duration_since(previous.observed) <= Duration::from_secs(1);
-            if (same || candidate)
-                && let Some(old) = schema::content(&tx, *id, self.hash)?
-            {
+            // 上一条的图片文件丢了或坏了：它读不出来，就不当作合并对象，这次照常新记一条。
+            let old = if same || candidate {
+                match schema::content(&tx, *id, self.hash, self.images.as_deref()) {
+                    Err(Error::Invalid("image_missing" | "image_damaged")) => None,
+                    other => other?,
+                }
+            } else {
+                None
+            };
+            if let Some(old) = old {
                 let late = !same && content.expanded_from(&old);
                 if same || late {
                     partial |= content.formats.iter().any(|(name, new)| {
@@ -888,11 +948,25 @@ impl Writer {
             tx.execute("UPDATE contents SET fingerprint=?2,kind=?3,preview=?4,file_names=?5,bytes=?6,partial=?7,sort_ms=?8,search_text=?9 WHERE id=?1",
                 params![keep as i64,merged.fingerprint.as_slice(),merged.kind,merged.preview,serde_json::to_string(&merged.file_names).unwrap(),merged.bytes as i64,partial,event.time_ms as i64,text])?;
             tx.execute("DELETE FROM formats WHERE content_id=?1", [keep as i64])?;
-            insert_formats(&tx, keep, &merged)?;
+            insert_formats(&tx, keep, &merged, self.images.as_deref(), self.hash)?;
             id = keep;
         } else if let Some(existing) = duplicate {
             id = existing;
             outcome = "duplicate";
+            // 同一张图又复制了一次：图片文件丢了或坏了就借这次补回来（完好的只刷新修改时间）。
+            if let Some(images) = self
+                .images
+                .as_deref()
+                .filter(|_| merged.kind == schema::IMAGE_KIND)
+            {
+                for format in merged.formats.values() {
+                    if let Data::Bytes(bytes) = &format.data
+                        && !bytes.is_empty()
+                    {
+                        blobs::write(images, &format.fingerprint, bytes, self.hash)?;
+                    }
+                }
+            }
             // 回收站里的内容又被复制：它又是活的，回到列表。
             if tx.execute("DELETE FROM trash WHERE content_id=?1", [id as i64])? > 0 {
                 delta += 1;
@@ -907,7 +981,7 @@ impl Writer {
             tx.execute("INSERT INTO contents(fingerprint,kind,preview,file_names,bytes,partial,sort_ms,source,copy_count,search_text) VALUES(?1,?2,?3,?4,?5,?6,?7,'',0,?8)",
                 params![merged.fingerprint.as_slice(),merged.kind,merged.preview,serde_json::to_string(&merged.file_names).unwrap(),merged.bytes as i64,partial,event.time_ms as i64,search_text(&merged)?])?;
             id = tx.last_insert_rowid() as usize;
-            insert_formats(&tx, id, &merged)?;
+            insert_formats(&tx, id, &merged, self.images.as_deref(), self.hash)?;
         }
         tx.execute(
             "UPDATE contents SET sort_order=?2 WHERE id=?1",
@@ -1078,8 +1152,17 @@ fn upsert_source_app(tx: &Connection, event: &CopyEvent) -> Result<i64> {
     Ok(tx.last_insert_rowid())
 }
 
-fn insert_formats(tx: &Connection, id: usize, content: &Content) -> Result<()> {
-    let mut statement=tx.prepare_cached("INSERT INTO formats(content_id,name,fingerprint,bytes,encoding,data) VALUES(?1,?2,?3,?4,?5,?6)")?;
+/// 写入一条内容的全部格式。文件库里的图片正文先写成文件（见 blobs.rs），库里只留引用；
+/// 文件都写好之后这个事务才会提交。
+fn insert_formats(
+    tx: &Connection,
+    id: usize,
+    content: &Content,
+    images: Option<&Path>,
+    hash: Hash,
+) -> Result<()> {
+    let mut statement=tx.prepare_cached("INSERT INTO formats(content_id,name,fingerprint,bytes,encoding,data,external) VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
+    let images = images.filter(|_| content.kind == schema::IMAGE_KIND);
     for (name, format) in &content.formats {
         let encoded;
         let (encoding, bytes) = match &format.data {
@@ -1089,13 +1172,18 @@ fn insert_formats(tx: &Connection, id: usize, content: &Content) -> Result<()> {
                 (1, encoded.as_slice())
             }
         };
+        let external = encoding == 0 && !bytes.is_empty() && images.is_some();
+        if let Some(images) = images.filter(|_| external) {
+            blobs::write(images, &format.fingerprint, bytes, hash)?;
+        }
         statement.execute(params![
             id as i64,
             name,
             format.fingerprint.as_slice(),
             format.data.size() as i64,
             encoding,
-            bytes
+            if external { &[][..] } else { bytes },
+            external
         ])?;
     }
     Ok(())
