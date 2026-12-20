@@ -738,7 +738,7 @@ export class PanelState {
     if (!isMac) return;
     const feedback = this.feedback;
     try { await ipc.macOpenAccessibilitySettings(); }
-    catch { if (feedback && this.feedback === feedback) feedback.detail = `${feedback.kind === "copied" ? "按 Ctrl+V 贴上。" : ""}系统设置没打开，请手动打开辅助功能设置`; }
+    catch { if (feedback && this.feedback === feedback) feedback.detail = `${feedback.kind === "copied" ? `按 ${keyLabel("Ctrl+V")} 贴上。` : ""}系统设置没打开，请手动打开辅助功能设置`; }
   };
 
   search = async (value: string, filter = this.filter) => {

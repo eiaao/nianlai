@@ -63,37 +63,103 @@ fn html_body(bytes: &[u8]) -> Result<&[u8]> {
         .ok_or_else(|| "invalid_html_range".into())
 }
 
-pub(super) fn read(board: &NSPasteboard, logger: &Logger) -> Result<BTreeMap<String, Data>> {
+/// 采集只需要的剪贴板读取：真实实现包一层 NSPasteboard，测试换成假的。
+pub(super) trait Board {
+    fn change_count(&self) -> isize;
+    /// 剪贴板上的类型；拿不到（没有权限）时为 None。
+    fn types(&self) -> Option<Vec<String>>;
+    fn string(&self, uti: &str) -> Option<String>;
+    fn data(&self, uti: &str) -> Option<Vec<u8>>;
+    /// 每个条目上的文件：解析成真实路径；解析不了的为 None。
+    fn files(&self) -> Vec<Option<String>>;
+}
+
+pub(super) struct General(Retained<NSPasteboard>);
+impl General {
+    pub(super) fn new() -> Self {
+        Self(NSPasteboard::generalPasteboard())
+    }
+}
+impl Board for General {
+    fn change_count(&self) -> isize {
+        self.0.changeCount()
+    }
+    fn types(&self) -> Option<Vec<String>> {
+        self.0
+            .types()
+            .map(|types| types.iter().map(|value| value.to_string()).collect())
+    }
+    fn string(&self, uti: &str) -> Option<String> {
+        self.0
+            .stringForType(&NSString::from_str(uti))
+            .map(|value| value.to_string())
+    }
+    fn data(&self, uti: &str) -> Option<Vec<u8>> {
+        self.0
+            .dataForType(&NSString::from_str(uti))
+            .map(|value| value.to_vec())
+    }
+    fn files(&self) -> Vec<Option<String>> {
+        let Some(items) = self.0.pasteboardItems() else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|item| item.stringForType(&NSString::from_str("public.file-url")))
+            .map(|url| {
+                let url = NSURL::URLWithString(&url)?;
+                // Finder 复制的是文件引用（file:///.file/id=…），要换成真实路径才能贴出去、查失效。
+                let url = if url.isFileReferenceURL() {
+                    url.filePathURL()?
+                } else {
+                    url
+                };
+                url.path().map(|path| path.to_string())
+            })
+            .collect()
+    }
+}
+
+/// 单个格式最多读多少；超了只跳过这个格式（同一次复制的其他格式照常记）。
+fn limit(uti: &str) -> usize {
+    const MIB: usize = 1024 * 1024;
+    match uti {
+        "public.png" => 20 * MIB,
+        "public.tiff" => 64 * MIB,
+        _ => 2 * MIB,
+    }
+}
+
+pub(super) fn read(board: &impl Board, logger: &Logger) -> Result<BTreeMap<String, Data>> {
     let mut formats = BTreeMap::new();
     let mut failed = None;
     let types = board.types().ok_or("clipboard_read_denied")?;
     // 固定先尝试 PNG；只有成功读取后才跳过备用 TIFF。
     for (uti, name) in TYPES {
-        if !types.containsObject(&NSString::from_str(uti)) {
+        if !types.iter().any(|value| value == uti) {
             continue;
         }
         if name == FILES || formats.contains_key(name) {
             continue;
         }
         let result = (|| -> Result<Vec<u8>> {
-            Ok(if name == TEXT {
+            let data = if name == TEXT {
                 board
-                    .stringForType(&NSString::from_str(uti))
+                    .string(uti)
                     .ok_or("clipboard_read_failed")?
-                    .to_string()
                     .encode_utf16()
                     .flat_map(u16::to_le_bytes)
                     .collect()
             } else {
-                let data = board
-                    .dataForType(&NSString::from_str(uti))
-                    .ok_or("clipboard_read_failed")?
-                    .to_vec();
-                match uti {
-                    "public.html" => html_header(&data),
-                    "public.tiff" => super::image::png(&data, 0)?.png,
-                    _ => data,
-                }
+                board.data(uti).ok_or("clipboard_read_failed")?
+            };
+            if data.len() > limit(uti) {
+                return Err("format_too_large".into());
+            }
+            Ok(match uti {
+                "public.html" => html_header(&data),
+                "public.tiff" => super::image::png(&data, 0)?.png,
+                _ => data,
             })
         })();
         match result {
@@ -109,24 +175,21 @@ pub(super) fn read(board: &NSPasteboard, logger: &Logger) -> Result<BTreeMap<Str
             }
         }
     }
-    if let Some(items) = board.pasteboardItems() {
-        let mut paths = Vec::new();
-        for item in items {
-            if let Some(url) = item.stringForType(&NSString::from_str("public.file-url")) {
-                if let Some(path) = NSURL::URLWithString(&url).and_then(|url| url.path()) {
-                    paths.push(path.to_string());
-                } else {
-                    logger.event(
-                        "capture_format_failed",
-                        serde_json::json!({"format":"public.file-url","error":"invalid_file_url"}),
-                    );
-                    failed = Some("invalid_file_url".into());
-                }
+    let mut paths = Vec::new();
+    for path in board.files() {
+        match path {
+            Some(path) => paths.push(path),
+            None => {
+                logger.event(
+                    "capture_format_failed",
+                    serde_json::json!({"format":"public.file-url","error":"invalid_file_url"}),
+                );
+                failed = Some("invalid_file_url".into());
             }
         }
-        if !paths.is_empty() {
-            formats.insert(FILES.to_owned(), Data::Files(paths.into()));
-        }
+    }
+    if !paths.is_empty() {
+        formats.insert(FILES.to_owned(), Data::Files(paths.into()));
     }
     if formats.is_empty()
         && let Some(error) = failed
@@ -326,7 +389,7 @@ impl Service {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     #[test]
     fn uti_uses_existing_storage_names() {
@@ -351,6 +414,147 @@ mod tests {
         let html = "<b>会议</b>".as_bytes();
         assert_eq!(html_body(&html_header(html)), Ok(html));
     }
+    #[derive(Default)]
+    pub(in crate::platform::macos) struct Fake {
+        pub count: isize,
+        pub types: Option<Vec<String>>,
+        pub strings: BTreeMap<String, String>,
+        pub data: BTreeMap<String, Vec<u8>>,
+        pub files: Vec<Option<String>>,
+    }
+    impl Board for Fake {
+        fn change_count(&self) -> isize {
+            self.count
+        }
+        fn types(&self) -> Option<Vec<String>> {
+            self.types.clone()
+        }
+        fn string(&self, uti: &str) -> Option<String> {
+            self.strings.get(uti).cloned()
+        }
+        fn data(&self, uti: &str) -> Option<Vec<u8>> {
+            self.data.get(uti).cloned()
+        }
+        fn files(&self) -> Vec<Option<String>> {
+            self.files.clone()
+        }
+    }
+    pub(in crate::platform::macos) fn logger() -> (Logger, crate::settings::tests::Directory) {
+        let directory = crate::settings::tests::Directory::new();
+        let directories = crate::settings::Directories {
+            settings_file: directory.0.join("settings.json"),
+            data: directory.0.join("data"),
+            logs: directory.0.join("logs"),
+            data_source: "测试",
+            test_data_dir: false,
+        };
+        (Logger::with_settings(&directories, 20).unwrap(), directory)
+    }
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut output = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(width, height)
+            .write_to(&mut output, image::ImageFormat::Png)
+            .unwrap();
+        output.into_inner()
+    }
+    fn tiff(width: u32, height: u32) -> Vec<u8> {
+        let mut output = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(width, height)
+            .write_to(&mut output, image::ImageFormat::Tiff)
+            .unwrap();
+        output.into_inner()
+    }
+
+    #[test]
+    fn reads_text_html_and_resolved_files() {
+        let board = Fake {
+            types: Some(vec![
+                "public.utf8-plain-text".into(),
+                "public.html".into(),
+                "public.file-url".into(),
+            ]),
+            strings: BTreeMap::from([("public.utf8-plain-text".into(), "会议".into())]),
+            data: BTreeMap::from([("public.html".into(), b"<b>x</b>".to_vec())]),
+            files: vec![
+                Some("/Users/me/a.txt".into()),
+                Some("/Users/me/b.txt".into()),
+            ],
+            ..Fake::default()
+        };
+        let formats = read(&board, &logger().0).unwrap();
+        assert_eq!(
+            formats.keys().map(String::as_str).collect::<Vec<_>>(),
+            [FILES, HTML, TEXT]
+        );
+        assert_eq!(
+            formats[FILES],
+            Data::Files(vec!["/Users/me/a.txt".to_owned(), "/Users/me/b.txt".to_owned()].into())
+        );
+        let Data::Bytes(html) = &formats[HTML] else {
+            panic!()
+        };
+        assert_eq!(html_body(html), Ok(b"<b>x</b>".as_slice()));
+    }
+
+    #[test]
+    fn one_bad_format_does_not_drop_the_rest() {
+        let board = Fake {
+            types: Some(vec![
+                "public.utf8-plain-text".into(),
+                "public.png".into(),
+                "public.file-url".into(),
+            ]),
+            strings: BTreeMap::from([("public.utf8-plain-text".into(), "文字".into())]),
+            data: BTreeMap::from([("public.png".into(), vec![0; 20 * 1024 * 1024 + 1])]),
+            files: vec![None],
+            ..Fake::default()
+        };
+        let formats = read(&board, &logger().0).unwrap();
+        assert_eq!(
+            formats.keys().map(String::as_str).collect::<Vec<_>>(),
+            [TEXT]
+        );
+        // 全都读不出来才报错。
+        let board = Fake {
+            types: Some(vec!["public.png".into()]),
+            ..Fake::default()
+        };
+        assert_eq!(
+            read(&board, &logger().0).err().as_deref(),
+            Some("clipboard_read_failed")
+        );
+        assert_eq!(
+            read(&Fake::default(), &logger().0).err().as_deref(),
+            Some("clipboard_read_denied")
+        );
+    }
+
+    #[test]
+    fn png_wins_and_tiff_is_only_a_fallback_with_a_size_check() {
+        let both = Fake {
+            types: Some(vec!["public.png".into(), "public.tiff".into()]),
+            data: BTreeMap::from([
+                ("public.png".into(), png(4, 2)),
+                ("public.tiff".into(), vec![1, 2, 3]),
+            ]),
+            ..Fake::default()
+        };
+        assert_eq!(
+            read(&both, &logger().0).unwrap()[PNG],
+            Data::Bytes(png(4, 2).into())
+        );
+        let tiff_only = Fake {
+            types: Some(vec!["public.tiff".into()]),
+            data: BTreeMap::from([("public.tiff".into(), tiff(3, 5))]),
+            ..Fake::default()
+        };
+        let Data::Bytes(converted) = &read(&tiff_only, &logger().0).unwrap()[PNG] else {
+            panic!()
+        };
+        let decoded = image::load_from_memory(converted).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (3, 5));
+    }
+
     #[test]
     fn raw_html_stays_unchanged() {
         assert_eq!(html_body(b"<p>hello</p>"), Ok(b"<p>hello</p>".as_slice()));
