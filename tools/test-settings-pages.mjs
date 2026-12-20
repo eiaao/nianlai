@@ -914,6 +914,21 @@ test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置�
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"] [role="radio"]').length`), 3);
 });
 
+test("Win+V 接管默认关，打开后提示需要重启资源管理器，确认两次才重启", async () => {
+  await openSettings("general");
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="win-v"]')`), "Win+V 开关");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="win-v"]').checked`), false);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-action="restart-explorer"]').length`), 0);
+  await change('[data-setting="win-v"]', true);
+  await waitFor(async () => (await calls()).some((call) => call.update.win_v === true && call.settled), "保存 win_v");
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-win-v-status]').dataset.winVStatus === "needs_restart"`), "需要重启");
+  await click('[data-action="restart-explorer"]');
+  assert.match(await cdp.evaluate(`document.querySelector('[data-action="restart-explorer"]').textContent`), /确认重启/);
+  await click('[data-action="restart-explorer"]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-win-v-status]').dataset.winVStatus === "active"`), "重启后已接管");
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-action="restart-explorer"]').length`), 0);
+});
+
 test("自动清理默认关，打开后才出现三项条件，保存的是 history.cleanup 的局部更新", async () => {
   await openSettings("data");
   await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="cleanup-enabled"]')`), "自动清理开关");

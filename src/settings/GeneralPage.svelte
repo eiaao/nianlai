@@ -7,10 +7,12 @@
   } from "../lib/ipc";
   import type { MotionPreference, Preferences, ThemePreference } from "../lib/preferences";
   import HotkeyEditor from "./HotkeyEditor.svelte";
+  import WinVRow from "./WinVRow.svelte";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
 
-  let { hotkey, interaction, preferences, systemReduced, disabled, onsave, saveState, recordHotkey = false, hotkeyRequest, onRecordHotkeyConsumed = () => {} }: {
+  let { hotkey, winV, interaction, preferences, systemReduced, disabled, onsave, saveState, recordHotkey = false, hotkeyRequest, onRecordHotkeyConsumed = () => {} }: {
     hotkey: string;
+    winV: boolean;
     interaction: InteractionSettings | null;
     preferences: Preferences;
     systemReduced: boolean;
@@ -173,6 +175,9 @@
     <div data-setting="hotkey" data-save-row="general.hotkey">
       <HotkeyEditor bind:this={hotkeyEditor} {hotkey} {disabled} onsave={saveHotkey} saveState={saveState("general.hotkey")} />
     </div>
+    {#if !isMac}
+      <WinVRow enabled={winV} {disabled} onsave={(update, message) => onsave("general.win-v", update, message)} saveState={saveState("general.win-v")} />
+    {/if}
     <div class="card setting placement-row" data-save-row="general.placement">
       <span class="setting-copy"><strong>出现在哪</strong><small>找不到光标时，出现在鼠标旁。</small></span>
       <SaveMark state={saveState("general.placement")} />

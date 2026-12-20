@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   snapshots: { max_mb: 1024 },
   interaction: { placement: "caret", click: "paste", middle_click: "text" },
   history: { reuse_to_top: true },
+  win_v: false,
 };
 
 const SETTINGS_KEY = `nianlai-settings-pages-${new URLSearchParams(location.search).get("test") ?? "default"}`;
@@ -292,6 +293,8 @@ export async function invoke(command, args = {}) {
       };
     }
     case "pause_hotkey": return;
+    case "get_win_v_status": return { status: settings.win_v ? "needs_restart" : "off", error: null };
+    case "restart_explorer": return { status: settings.win_v ? "active" : "off", error: null };
     case "get_autostart": {
       if (deferAutostartGet) {
         const call = deferred();

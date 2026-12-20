@@ -32,6 +32,8 @@ type Unknown = BTreeMap<String, Value>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub hotkey: String,
+    /// 可选接管 Win+V（默认关，只在 Windows 上），见 win_v.rs。
+    pub win_v: bool,
     pub theme: String,
     pub data_dir: Option<PathBuf>,
     pub memory: Memory,
@@ -50,6 +52,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             hotkey: DEFAULT_HOTKEY.into(),
+            win_v: false,
             theme: "system".into(),
             data_dir: None,
             memory: Memory::default(),
@@ -598,6 +601,14 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
         "interaction.middle_click",
         json!("text"),
         valid_click,
+        &mut issues,
+    );
+    field(
+        object,
+        "win_v",
+        "win_v",
+        json!(false),
+        Value::is_boolean,
         &mut issues,
     );
     let history = section(object, "history", &mut issues);
@@ -1460,6 +1471,15 @@ pub(crate) mod tests {
             assert_eq!(issues.len(), 1);
             assert!(settings.history.reuse_to_top);
         }
+    }
+
+    #[test]
+    fn win_v_is_off_by_default_and_must_be_boolean() {
+        assert!(!validate(json!({})).0.win_v);
+        assert!(validate(json!({"win_v":true})).0.win_v);
+        let (settings, issues) = validate(json!({"win_v":"on"}));
+        assert!(!settings.win_v);
+        assert_eq!(issues.len(), 1);
     }
 
     #[test]
