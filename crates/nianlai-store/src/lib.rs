@@ -66,7 +66,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        Self::Sqlite(error.sqlite_error().map_or(-1, |e| e.extended_code))
+        Self::Sqlite(error.sqlite_error().map_or(-1, |e| e.extended_code.get()))
     }
 }
 impl From<std::io::Error> for Error {
