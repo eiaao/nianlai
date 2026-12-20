@@ -51,6 +51,8 @@ pub struct Exported {
     pub items: usize,
     pub favorites: usize,
     pub icons: usize,
+    /// 图片文件丢了或坏了、没能带进备份的条数。
+    pub missing_images: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +162,7 @@ impl History {
             items: report.items,
             favorites: report.favorites,
             icons: report.icons,
+            missing_images: report.missing_images,
         })
     }
 

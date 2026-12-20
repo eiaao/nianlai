@@ -10,7 +10,7 @@
   import AboutPage from "./AboutPage.svelte";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
   import { navigate, type SettingsPageId, type StorageView } from "../lib/settingsNavigation";
-  import type { AppSettings, CaptureSettings, GuideSettings, InteractionSettings, SettingsUpdate } from "../lib/ipc";
+  import type { AppSettings, CaptureSettings, CleanupSettings, GuideSettings, InteractionSettings, SettingsUpdate } from "../lib/ipc";
   import { defaultGuideSettings } from "../lib/guideCards";
   import {
     applyPreferences, DEFAULT_PREFERENCES, normalizePreferences,
@@ -66,6 +66,7 @@
 
   let preferences = $state<Preferences>({ ...DEFAULT_PREFERENCES });
   let hotkey = $state("Ctrl+`");
+  let winV = $state(false);
   let capture = $state<CaptureSettings | null>(null);
   let snapshotMaxMb = $state(1024);
   let interaction = $state<InteractionSettings | null>(null);
@@ -104,6 +105,7 @@
     }
   }
   let reuseToTop = $state(true);
+  let cleanup = $state<CleanupSettings>({ enabled: false, days: 90, max_items: 0, max_mb: 0 });
   let loading = $state(true);
   let loadError = $state("");
   let systemReduced = $state(false);
@@ -119,11 +121,13 @@
 
   function apply(settingsValue: AppSettings) {
     hotkey = settingsValue.hotkey ?? "Ctrl+`";
+    winV = settingsValue.win_v === true;
     capture = (settingsValue.capture as CaptureSettings | undefined) ?? null;
     snapshotMaxMb = settingsValue.snapshots?.max_mb ?? 1024;
     interaction = (settingsValue.interaction as InteractionSettings | undefined) ?? null;
     if (settingsValue.guide) guide = settingsValue.guide;
     reuseToTop = settingsValue.history?.reuse_to_top !== false;
+    cleanup = { enabled: false, days: 90, max_items: 0, max_mb: 0, ...settingsValue.history?.cleanup };
     preferences = normalizePreferences(settingsValue);
     applyPreferences(preferences);
   }
@@ -290,11 +294,11 @@
     {#if loadError}<p class="load-error" role="alert">{loadError}</p>{/if}
     <div class="content" data-settings-scroll>
       {#if page === "general"}
-        <GeneralPage {hotkey} {interaction} {preferences} {systemReduced} {recordHotkey} {hotkeyRequest} onRecordHotkeyConsumed={() => { recordHotkey = false; hotkeyRequest = undefined; }} disabled={loading} onsave={save} saveState={row} />
+        <GeneralPage {hotkey} {winV} {interaction} {preferences} {systemReduced} {recordHotkey} {hotkeyRequest} onRecordHotkeyConsumed={() => { recordHotkey = false; hotkeyRequest = undefined; }} disabled={loading} onsave={save} saveState={row} />
       {:else if page === "privacy"}
         <CapturePage {capture} disabled={loading} onsave={saveCapture} />
       {:else if page === "data"}
-        <StoragePage maxMb={snapshotMaxMb} disabled={loading} onsave={saveStorage} bind:view={storageView} />
+        <StoragePage maxMb={snapshotMaxMb} {cleanup} disabled={loading} onsave={saveStorage} bind:view={storageView} />
       {:else if page === "fav"}
         <OrganizePage disabled={loading} />
       {:else if page === "habits"}

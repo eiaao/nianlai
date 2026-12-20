@@ -14,6 +14,7 @@ mod mac;
 mod package;
 pub mod policy;
 pub mod process;
+mod signature;
 #[cfg(windows)]
 mod toast;
 
@@ -593,6 +594,20 @@ fn install(app: &AppHandle, latest: &Latest) -> Result<(), String> {
     if updater.preview.is_some() {
         return Err("预览模式只演示界面，不会真正替换程序".into());
     }
+    // sha256 只防传输损坏；发布者签名确认安装包是拈来发布的，且就是这个版本。
+    let bytes = std::fs::read(&package).map_err(|_| "读不到下载的文件".to_owned())?;
+    if let Err(reason) = signature::verify(&bytes, &latest.signature, file_name, &latest.version) {
+        updater.event(
+            "update_install",
+            json!({"result":"signature_rejected","reason":reason,"version":latest.version}),
+        );
+        return Err(if reason == "missing" {
+            "这个版本没有发布者签名，没法自动更新，请到下载页手动更新".into()
+        } else {
+            "下载的文件没通过发布者签名校验，已丢弃，没有改动现有版本".into()
+        });
+    }
+    drop(bytes);
 
     set_phase(app, Phase::Installing);
     install_platform(&package, &work)?;

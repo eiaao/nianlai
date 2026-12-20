@@ -121,6 +121,18 @@ pub fn hex(fingerprint: &[u8]) -> String {
     fingerprint.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// `hex` 的反向：只认 64 位小写十六进制。
+pub fn parse_hex(text: &str) -> Option<Fingerprint> {
+    if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut fingerprint = [0u8; 32];
+    for (index, byte) in fingerprint.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(fingerprint)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +152,8 @@ mod tests {
             }
             assert_eq!(hasher.finish(), whole, "step {step}");
         }
+        assert_eq!(parse_hex(&hex(&whole)), Some(whole));
+        assert_eq!(parse_hex(&hex(&whole).to_uppercase()), None);
+        assert_eq!(parse_hex("ab"), None);
     }
 }

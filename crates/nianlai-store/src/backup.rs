@@ -2,6 +2,7 @@
 //!
 //! 备份文件 `.nianlai-backup` 是一个 zip，只含三类文件：
 //! - `history.db`：从现役库用 VACUUM INTO 取得的一致副本，副本里把回收站物理清掉（现役库不动）；
+//!   存成文件的图片（v5）在副本里放回库中，备份自成一体，导入时不依赖图片目录；
 //! - `icons/<文件名>`：副本里 `source_apps.icon_file` 仍在引用的图标；
 //! - `manifest.json`：格式版本、数量和每个文件的大小与 SHA-256。
 //!
@@ -117,6 +118,12 @@ pub fn summary(directory: &Path) -> Result<Summary> {
     let pages: i64 = tx.pragma_query_value(None, "page_count", |r| r.get(0))?;
     let free: i64 = tx.pragma_query_value(None, "freelist_count", |r| r.get(0))?;
     let page: i64 = tx.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    // 存成文件的图片不在库的页里，导出时会放回副本。
+    let image_bytes: i64 = tx.query_row(
+        &format!("SELECT coalesce(sum(f.bytes),0) FROM formats f JOIN contents c ON c.id=f.content_id WHERE f.external=1 AND {LIVE_CONTENT}"),
+        [],
+        |r| r.get(0),
+    )?;
     let icons_directory = directory.join("icons");
     let icons = exported_icons(&tx, &icons_directory)?;
     let icon_bytes: u64 = icons
@@ -129,7 +136,7 @@ pub fn summary(directory: &Path) -> Result<Summary> {
         items,
         favorites,
         icons: icons.len(),
-        bytes: database + icon_bytes,
+        bytes: database + image_bytes.max(0) as u64 + icon_bytes,
     })
 }
 
@@ -141,6 +148,8 @@ pub struct ExportReport {
     pub items: usize,
     pub favorites: usize,
     pub icons: usize,
+    /// 图片文件丢了或坏了、没能带进备份的条数。
+    pub missing_images: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -197,6 +206,50 @@ fn strip_trash(path: &Path) -> Result<(usize, usize)> {
     Ok((items, favorites))
 }
 
+/// 把副本里存成文件的图片放回库中；文件丢了或坏了的内容从副本里去掉（它在现役库里也读不出来）。
+/// 返回去掉了几条内容、副本里还剩多少条和收藏。
+fn inline_images(path: &Path, images: &Path) -> Result<(usize, usize, usize)> {
+    let c = writable(path)?;
+    let tx = c.unchecked_transaction()?;
+    let rows: Vec<(i64, String, Vec<u8>)> = tx
+        .prepare(
+            "SELECT content_id,name,fingerprint FROM formats WHERE external=1 ORDER BY content_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut broken = BTreeSet::new();
+    for (id, name, fingerprint) in rows {
+        let data = Fingerprint::try_from(fingerprint)
+            .map_err(|_| Error::Invalid("format_fingerprint"))
+            .and_then(|fingerprint| blobs::read(images, &fingerprint, hash::sha256));
+        match data {
+            Ok(data) => {
+                tx.execute(
+                    "UPDATE formats SET data=?3,external=0 WHERE content_id=?1 AND name=?2",
+                    params![id, name, data],
+                )?;
+            }
+            Err(Error::Invalid(_)) => {
+                broken.insert(id);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    for id in &broken {
+        tx.execute("DELETE FROM favorites WHERE content_id=?1", [id])?;
+        tx.execute("DELETE FROM contents WHERE id=?1", [id])?;
+    }
+    let items = tx.query_row("SELECT count(*) FROM contents", [], |r| {
+        schema::number(r, 0)
+    })?;
+    let favorites = tx.query_row("SELECT count(*) FROM favorites", [], |r| {
+        schema::number(r, 0)
+    })?;
+    tx.commit()?;
+    c.execute_batch("PRAGMA journal_mode=DELETE;")?;
+    Ok((broken.len(), items, favorites))
+}
+
 fn add_file(zip: &mut zip::ZipWriter<File>, name: &str, path: &Path) -> Result<ManifestFile> {
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
@@ -230,7 +283,8 @@ pub fn export(directory: &Path, destination: &Path, app_version: &str) -> Result
         let source = schema::readonly(&directory.join(DATABASE))?;
         snapshot::copy_database(&source, &database)?;
     }
-    let (items, favorites) = strip_trash(&database)?;
+    strip_trash(&database)?;
+    let (missing_images, items, favorites) = inline_images(&database, &blobs::images(directory))?;
     let schema_version = {
         let c = schema::readonly(&database)?;
         schema::version(&c)?
@@ -285,6 +339,7 @@ pub fn export(directory: &Path, destination: &Path, app_version: &str) -> Result
             items,
             favorites,
             icons: icons.len(),
+            missing_images,
         }),
         Err(error) => {
             let _ = fs::remove_file(&stage);
@@ -490,6 +545,15 @@ fn prepare_database(path: &Path) -> Result<Option<u32>> {
     schema::pragma_check(&c, "integrity_check")?;
     migrations::migrate(&mut c, migrations::STEPS, &mut |_, _| Ok(()))?;
     relational_check(&c)?;
+    // 备份必须自成一体：图片都在库里，不能引用备份之外的文件。
+    let external: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM formats WHERE external=1)",
+        [],
+        |r| r.get(0),
+    )?;
+    if external {
+        return Err(Error::Invalid("external_images"));
+    }
     c.execute(
         "INSERT INTO search_index(search_index,rank) VALUES('integrity-check',1)",
         [],

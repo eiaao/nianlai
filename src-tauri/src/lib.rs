@@ -18,6 +18,7 @@ mod settings_window;
 mod shortcut;
 mod tray;
 mod update;
+mod win_v;
 
 use app::Controller;
 use history::History;
@@ -119,6 +120,8 @@ fn save_settings(app: &AppHandle, update: serde_json::Value) -> Result<settings:
     let mut hotkey = runtime.lock(app);
     let controller = app.state::<Controller>();
     let update_hotkey = update.get("hotkey").is_some();
+    let update_history = update.get("history").is_some();
+    let update_win_v = update.get("win_v").is_some();
     let (saved, issues) = settings::save(
         &app.state::<settings::Store>(),
         update,
@@ -137,6 +140,13 @@ fn save_settings(app: &AppHandle, update: serde_json::Value) -> Result<settings:
     }
     // 采集规则即时生效：下一次复制就按新规则检查。
     apply_live_settings(&saved);
+    // 改了自动清理就马上按新规则清一次，设置页刷新后就能看到结果。
+    if update_history {
+        app.state::<History>().auto_cleanup();
+    }
+    if update_win_v {
+        win_v::apply(app, saved.win_v, &controller.logger);
+    }
     if update_hotkey {
         hotkey.record(&controller.logger);
     }
@@ -657,6 +667,7 @@ pub(crate) fn apply_live_settings(settings: &settings::Settings) {
     capture::rules::gate().apply(&settings.capture);
     history::snapshots::set_limit(settings.snapshots.max_mb);
     history::set_reuse_to_top(settings.history.reuse_to_top);
+    history::storage::set_cleanup(&settings.history.cleanup);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -689,6 +700,8 @@ pub fn run() {
             hotkey::validate_hotkey,
             hotkey::get_hotkey_status,
             hotkey::pause_hotkey,
+            win_v::get_win_v_status,
+            win_v::restart_explorer,
             get_snapshots,
             create_snapshot,
             restore_snapshot,
@@ -832,6 +845,8 @@ pub fn run() {
                 &resolved.settings.hotkey,
                 resolved.hotkey_overridden,
             );
+            app.manage(win_v::Runtime::default());
+            win_v::apply(app.handle(), resolved.settings.win_v && !automatic, &logger);
             if guide_window::should_open(resolved.settings.guide.phase) {
                 let guide_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {

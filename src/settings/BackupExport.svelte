@@ -75,7 +75,7 @@
   </div>
   {#if result}
     <div class="setting result" role="status">
-      <span class="setting-copy"><strong>已导出 {size(result.bytes)}</strong><small>{count(result.items)} 张复制内容 · {count(result.favorites)} 张收藏 · {count(result.icons)} 个图标</small></span>
+      <span class="setting-copy"><strong>已导出 {size(result.bytes)}</strong><small>{count(result.items)} 张复制内容 · {count(result.favorites)} 张收藏 · {count(result.icons)} 个图标{#if result.missing_images}<br />{count(result.missing_images)} 张图片的文件丢了或坏了，没有导出{/if}</small></span>
       <button type="button" class="link" onclick={() => result && ipc.revealInExplorer(result.path).catch((value) => { error = message(value); })}>{isMac ? "在访达中显示" : "在资源管理器里显示"}</button>
     </div>
   {/if}

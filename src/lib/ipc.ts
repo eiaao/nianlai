@@ -11,6 +11,8 @@ export type HistoryItem = {
   id: number; kind: string; preview: string; file_names: string[]; source: string; copied_ms: number;
   copy_count: number; partial: boolean; favorite: boolean; favorite_position: number | null;
   source_name: string | null; source_icon: string | null;
+  // 同一毫秒内的先后：和 copied_ms 一起作为翻页位置。
+  sort_order?: number;
   // M2-3：文件条目的失效检查结论；文件都在时没有这个字段。
   file_state?: FileMark;
   // M2-6：常用的标题和备注（E04）；没有时不带。
@@ -27,6 +29,7 @@ export type PathCheck = { path: string; state: "present" | "missing" | "unknown"
 export type StorageFiles = { count: number; bytes: number };
 export type StorageOverview = {
   database_bytes: number;
+  image_files: StorageFiles;
   kinds: { kind: string; count: number; bytes: number }[];
   trashed: StorageFiles;
   reclaimable_bytes: number;
@@ -63,27 +66,29 @@ export type GuidePasteResult = GuideSessionEvent & {
 };
 export type GuideCardsDealt = { cards_dealt: true };
 export type GuideHotkeySaved = { request: string };
+export type CleanupSettings = { enabled: boolean; days: number; max_items: number; max_mb: number };
 export type AppSettings = {
+  win_v?: boolean;
   hotkey?: string;
   theme?: "system" | "light" | "dark";
   feedback?: { motion?: "none" | "soft" | "spring"; follow_system?: boolean };
   capture?: Partial<CaptureSettings>;
   snapshots?: { max_mb?: number };
   interaction?: Partial<InteractionSettings>;
-  history?: { reuse_to_top?: boolean };
+  history?: { reuse_to_top?: boolean; cleanup?: Partial<CleanupSettings> };
   guide?: GuideSettings;
   update?: { auto_check?: boolean };
   [key: string]: unknown;
 };
 export type CaptureSettings = {
-  excluded_apps: string[]; sensitive_off: string[];
+  excluded_apps: string[]; sensitive_off: string[]; sensitive_on: string[];
   text: boolean; rich_text: boolean; images: boolean; files: boolean;
   max_text_kb: number; transient: boolean; transient_ms: number;
 };
 export type Placement = "caret" | "mouse" | "center";
 export type ClickAction = "paste" | "copy" | "text" | "none";
 export type InteractionSettings = { placement: Placement; click: ClickAction; middle_click: ClickAction };
-export type SensitiveRule = { id: string; label: string; example: string };
+export type SensitiveRule = { id: string; label: string; example: string; default_on: boolean };
 export type CaptureState = { paused: boolean; ignore_next: boolean; rules: SensitiveRule[]; default_excluded_apps: string[] };
 export type SnapshotReason = "daily" | "upgrade" | "manual" | "before_restore";
 export type SnapshotInfo = { name: string; bytes: number; created_ms: number; reason: SnapshotReason | null; version: number | null };
@@ -127,7 +132,7 @@ export type HotkeyStatus = {
   requested: string; active: string | null; error: string | null; detail: string | null;
   warning: string | null; overridden: boolean; disabled: boolean;
 };
-export type SearchFilter = { source?: string; kind?: string; since_ms?: number; before_ms?: number };
+export type SearchFilter = { source?: string; kind?: string; since_ms?: number; before_ms?: number; after?: [number, number] };
 export type SearchReply = { has_more: boolean; request_id: number; items: HistoryItem[] };
 export type SessionEvent = { session: number };
 export type Timing = SessionEvent & { hotkeyToShowMs: number; showToPaintMs?: number };
@@ -172,7 +177,7 @@ export type PasteResult = SessionEvent & {
 
 // M2-4 备份（B07）。
 export type BackupSummary = { items: number; favorites: number; icons: number; bytes: number; default_name: string };
-export type BackupExported = { path: string; bytes: number; items: number; favorites: number; icons: number };
+export type BackupExported = { path: string; bytes: number; items: number; favorites: number; icons: number; missing_images: number };
 export type BackupStep = { id: "manifest" | "hashes" | "database"; ok: boolean; detail: string };
 export type BackupInspection = {
   token: string; file_name: string; exported_ms: number; app_version: string; schema_version: number;
@@ -203,6 +208,9 @@ export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<boolean>("set_autostart", { enabled });
 export const validateHotkey = (value: string) => invoke<HotkeyValidation>("validate_hotkey", { value });
 export const getHotkeyStatus = () => invoke<HotkeyStatus>("get_hotkey_status");
+export type WinVStatus = { status: "off" | "active" | "needs_restart" | "restore_pending" | "failed" | "unsupported"; error: string | null };
+export const getWinVStatus = () => invoke<WinVStatus>("get_win_v_status");
+export const restartExplorer = () => invoke<WinVStatus>("restart_explorer");
 // 设置页录制新组合键期间暂时注销呼出键（后端 30 秒后自动恢复兜底）。
 export const pauseHotkey = (paused: boolean) => invoke<void>("pause_hotkey", { paused });
 export const openSettings = (page?: string) => invoke("open_settings", { page: page ?? null });

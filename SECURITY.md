@@ -29,8 +29,12 @@ Only the latest release receives security fixes. 只有最新版本会收到安�
 - Pastes by writing the chosen item back to the clipboard and sending a paste key to the
   target window (or inserting text directly into standard edit controls).
   粘贴时把选中的内容写回剪贴板，再向目标窗口发送粘贴键（标准编辑框会直接插入文本）。
-- Makes **no network requests**. There is no telemetry and no update check yet.
-  程序**不联网**，没有遥测，目前也没有更新检查。
+- Has no telemetry. The only network request is the update check, which downloads a small
+  version file from GitHub Releases (can be turned off in Settings › About). Updates are
+  downloaded only when you choose to install them, and are installed only if their minisign
+  signature verifies against the publisher key built into the app.
+  没有遥测。唯一的联网是检查更新：从 GitHub Releases 下载一个很小的版本文件（可在设置的“关于”页关闭）。
+  只有你点了更新才会下载新版本，并且要用程序内置的发布者公钥验过 minisign 签名才会安装。
 - Optional start at login uses the per-user `Run` registry key; settings live in
   `%APPDATA%\Nianlai\settings.json`, logs in `%LOCALAPPDATA%\Nianlai\logs`.
   开机自启（可选）使用当前用户的 `Run` 注册表项；设置在 `%APPDATA%\Nianlai\settings.json`，

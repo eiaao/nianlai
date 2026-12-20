@@ -914,6 +914,37 @@ test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置�
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"] [role="radio"]').length`), 3);
 });
 
+test("Win+V 接管默认关，打开后提示需要重启资源管理器，确认两次才重启", async () => {
+  await openSettings("general");
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="win-v"]')`), "Win+V 开关");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="win-v"]').checked`), false);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-action="restart-explorer"]').length`), 0);
+  await change('[data-setting="win-v"]', true);
+  await waitFor(async () => (await calls()).some((call) => call.update.win_v === true && call.settled), "保存 win_v");
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-win-v-status]').dataset.winVStatus === "needs_restart"`), "需要重启");
+  await click('[data-action="restart-explorer"]');
+  assert.match(await cdp.evaluate(`document.querySelector('[data-action="restart-explorer"]').textContent`), /确认重启/);
+  await click('[data-action="restart-explorer"]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-win-v-status]').dataset.winVStatus === "active"`), "重启后已接管");
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-action="restart-explorer"]').length`), 0);
+});
+
+test("自动清理默认关，打开后才出现三项条件，保存的是 history.cleanup 的局部更新", async () => {
+  await openSettings("data");
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="cleanup-enabled"]')`), "自动清理开关");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="cleanup-enabled"]').checked`), false);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="cleanup-days"]').length`), 0, "关着时不显示条件");
+  await change('[data-setting="cleanup-enabled"]', true);
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="cleanup-days"]')`), "打开后显示条件");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="cleanup-days"]').value`), "90");
+  await change('[data-setting="cleanup-items"]', "5000");
+  await waitFor(async () => (await calls()).length === 2 && (await calls()).every((call) => call.settled), "两次保存");
+  assert.deepEqual((await calls()).map((call) => call.update), [
+    { history: { cleanup: { enabled: true } } },
+    { history: { cleanup: { max_items: 5000 } } },
+  ]);
+});
+
 test("迷你预览读取真实设置，主内容按钮与设置变化自动演示且两类减少动画直接落位", async () => {
   await openSettings();
   const preview = (expression) => cdp.evaluate(`(() => { const node = document.querySelector("[data-mini-preview]"); return ${expression}; })()`);
@@ -1751,9 +1782,10 @@ test("Task8 修复 四种类型与敏感规则逐项调用真实设置保存", a
   await changeRow("文件", false);
   await changeRow("文字", false);
   await changeRow("登录凭证（JWT）", false);
-  await waitFor(async () => (await calls()).length === 5 && (await calls()).every((call) => call.settled), "类型和规则保存");
+  await changeRow("银行卡号", true);
+  await waitFor(async () => (await calls()).length === 6 && (await calls()).every((call) => call.settled), "类型和规则保存");
   assert.deepEqual((await calls()).map((call) => call.update.capture), [
-    { rich_text: false }, { images: false }, { files: false }, { text: false }, { sensitive_off: ["jwt"] },
+    { rich_text: false }, { images: false }, { files: false }, { text: false }, { sensitive_off: ["jwt"] }, { sensitive_on: ["bank_card"] },
   ]);
 });
 

@@ -33,12 +33,7 @@ use windows::{
             DataExchange::*, LibraryLoader::GetModuleHandleW, RemoteDesktop::*,
             Threading::GetCurrentThreadId,
         },
-        UI::{
-            Input::KeyboardAndMouse::{
-                MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
-            },
-            WindowsAndMessaging::*,
-        },
+        UI::{Input::KeyboardAndMouse::UnregisterHotKey, WindowsAndMessaging::*},
     },
     core::w,
 };
@@ -273,7 +268,16 @@ fn create_window(instance: HINSTANCE) -> Result<HWND> {
     }
 }
 
+/// 调试构建专用：Ctrl+Alt+Shift+L 摘掉监听，用来验证看门狗能把它挂回去。
+/// 正式版不注册，免得用户误按后采集中断。
+#[cfg(not(debug_assertions))]
+fn register_debug(_hwnd: HWND, _logger: &Logger) {}
+
+#[cfg(debug_assertions)]
 fn register_debug(hwnd: HWND, logger: &Logger) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+    };
     let success = unsafe {
         RegisterHotKey(
             Some(hwnd),

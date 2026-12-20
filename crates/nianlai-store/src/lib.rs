@@ -1,4 +1,5 @@
 mod backup;
+mod blobs;
 pub mod content;
 pub mod hash;
 mod migrations;
@@ -13,6 +14,7 @@ pub use backup::{
     clean_stale as clean_stale_imports, discard as discard_import, export as export_backup,
     inspect as inspect_backup, prepare_overwrite, summary as backup_summary,
 };
+pub use blobs::{Garbage, THUMBS, collect_garbage, usage as image_files};
 pub use migrations::VERSION;
 pub use search::{Search, SearchFilter, SearchMode};
 pub use snapshot::{
@@ -324,6 +326,8 @@ impl Drop for Lease {
 pub struct Reader {
     source: Source,
     hash: Hash,
+    // 图片文件目录；内存库没有（图片都在库里）。
+    images: Option<PathBuf>,
 }
 impl Reader {
     /// 单独打开一个读者（不属于任何 Store 的池，drop 时连接即关闭）。
@@ -334,12 +338,14 @@ impl Reader {
         Ok(Self {
             source: Source::File(Some(pool.take()?)),
             hash,
+            images: Some(blobs::images(&pool.directory)),
         })
     }
     pub(crate) fn memory(store: Store, hash: Hash) -> Self {
         Self {
             source: Source::Memory(store),
             hash,
+            images: None,
         }
     }
     #[cfg(test)]
@@ -429,6 +435,20 @@ impl Reader {
             Ok(usage)
         })
     }
+    /// 自动清理要移进回收站的内容（见 `schema::cleanup_candidates`）。
+    pub fn cleanup_candidates(
+        &self,
+        before_ms: Option<u64>,
+        keep_items: Option<usize>,
+        keep_bytes: Option<u64>,
+    ) -> Result<Vec<usize>> {
+        self.run(move |c| {
+            let tx = c.unchecked_transaction()?;
+            let ids = schema::cleanup_candidates(&tx, before_ms, keep_items, keep_bytes)?;
+            tx.commit()?;
+            Ok(ids)
+        })
+    }
     /// 存在库里的图片（没有源文件的截图等），`before_ms` 只取复制时间早于它的；按大小从大到小。
     pub fn images(&self, before_ms: Option<u64>) -> Result<Vec<Metadata>> {
         self.run(move |c| {
@@ -438,11 +458,30 @@ impl Reader {
             Ok(items)
         })
     }
-    pub fn content(&self, id: usize) -> Result<Option<std::sync::Arc<content::Content>>> {
-        let hash = self.hash;
+    /// 列表项的元数据（不读格式正文）；没有这条返回 None。
+    pub fn metadata(&self, id: usize) -> Result<Option<Metadata>> {
         self.run(move |c| {
             let tx = c.unchecked_transaction()?;
-            let content = schema::content(&tx, id, hash)?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM contents WHERE id=?1)",
+                [id as i64],
+                |r| r.get(0),
+            )?;
+            let item = if exists {
+                Some(schema::metadata(&tx, id)?)
+            } else {
+                None
+            };
+            tx.commit()?;
+            Ok(item)
+        })
+    }
+    pub fn content(&self, id: usize) -> Result<Option<std::sync::Arc<content::Content>>> {
+        let hash = self.hash;
+        let images = self.images.clone();
+        self.run(move |c| {
+            let tx = c.unchecked_transaction()?;
+            let content = schema::content(&tx, id, hash, images.as_deref())?;
             tx.commit()?;
             Ok(content)
         })

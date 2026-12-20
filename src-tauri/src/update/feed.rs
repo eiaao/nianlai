@@ -51,6 +51,9 @@ pub struct Latest {
     pub date: String,
     pub url: String,
     pub sha256: String,
+    /// 安装包的 minisign 签名全文（见 `update::signature`）。老版本文件没有这个字段，安装时会被拒绝。
+    #[serde(default)]
+    pub signature: String,
     #[serde(default)]
     pub notes: Vec<Note>,
 }
@@ -97,7 +100,10 @@ impl Latest {
     pub fn sanitize(mut self, expected_ext: &str) -> Option<Self> {
         let version = parse_version(&self.version)?;
         self.version = version.to_string();
-        if !valid_download_url(&self.url, expected_ext) || !valid_sha256(&self.sha256) {
+        if !valid_download_url(&self.url, expected_ext)
+            || !valid_sha256(&self.sha256)
+            || self.signature.len() > super::signature::MAX_CHARS
+        {
             return None;
         }
         self.date = self
@@ -247,6 +253,30 @@ mod tests {
         assert_eq!(latest.notes[0].items[0], "ok");
         assert_eq!(latest.notes[0].items.len(), 2);
         assert_eq!(latest.notes[0].items[1].chars().count(), MAX_NOTE_CHARS);
+    }
+
+    #[test]
+    fn signature_is_optional_in_the_feed_but_bounded() {
+        // 老版本文件没有签名也能解析（安装时才拒绝），新版本文件带着签名原样保留。
+        assert_eq!(
+            parse(feed("0.1.2", &good_url("0.1.2"), SHA).as_bytes(), ".zip")
+                .unwrap()
+                .signature,
+            ""
+        );
+        let with = |signature: &str| {
+            format!(
+                r#"{{"version":"0.1.2","url":"{}","sha256":"{SHA}","signature":{}}}"#,
+                good_url("0.1.2"),
+                serde_json::to_string(signature).unwrap()
+            )
+        };
+        let signature = "untrusted comment: x\nRUT\ntrusted comment: y\nZZ\n";
+        assert_eq!(
+            parse(with(signature).as_bytes(), ".zip").unwrap().signature,
+            signature
+        );
+        assert!(parse(with(&"x".repeat(2000)).as_bytes(), ".zip").is_err());
     }
 
     #[test]

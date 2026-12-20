@@ -1,5 +1,5 @@
 use crate::{
-    content::{Content, Data, Hash},
+    content::{Content, Data, Fingerprint, Hash},
     *,
 };
 use rusqlite::{OptionalExtension, Row, params};
@@ -44,7 +44,9 @@ pub fn initialize(c: &mut Connection, directory: &Path) -> Result<Option<u32>> {
 
 pub fn structure(c: &Connection) -> Result<()> {
     c.prepare("SELECT id,fingerprint,kind,preview,file_names,bytes,partial,sort_ms,source,copy_count,sort_order,source_app_id FROM contents LIMIT 0")?;
-    c.prepare("SELECT content_id,name,fingerprint,bytes,encoding,data FROM formats LIMIT 0")?;
+    c.prepare(
+        "SELECT content_id,name,fingerprint,bytes,encoding,data,external FROM formats LIMIT 0",
+    )?;
     c.prepare("SELECT id,content_id,event_key,event_origin,time_ms,source_process,owner_process,owner_pid,sequence,source_app_id FROM copy_events LIMIT 0")?;
     c.prepare("SELECT id,process_name,exe_path,display_name,icon_file,icon_key,updated_ms FROM source_apps LIMIT 0")?;
     c.prepare(
@@ -259,6 +261,40 @@ pub fn images(c: &Connection, before_ms: Option<u64>) -> Result<Vec<Metadata>> {
     .query_map(params![IMAGE_KIND, before], metadata_row)?
     .collect::<std::result::Result<Vec<_>, _>>()?)
 }
+/// 自动清理要移进回收站的内容：不在回收站、没收藏的，从新到旧数，
+/// 早于 `before_ms`、排在第 `keep_items` 条之后、或累计字节超过 `keep_bytes` 的都算。三项都是 None 时一条也不选。
+pub fn cleanup_candidates(
+    c: &Connection,
+    before_ms: Option<u64>,
+    keep_items: Option<usize>,
+    keep_bytes: Option<u64>,
+) -> Result<Vec<usize>> {
+    if before_ms.is_none() && keep_items.is_none() && keep_bytes.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut statement = c.prepare(&format!(
+        "SELECT c.id,c.sort_ms,c.bytes FROM contents c INDEXED BY content_order \
+         WHERE {LIVE} AND NOT EXISTS(SELECT 1 FROM favorites fv WHERE fv.content_id=c.id) \
+         ORDER BY c.sort_ms DESC,c.sort_order DESC"
+    ))?;
+    let rows = statement.query_map([], |r| {
+        Ok((number(r, 0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })?;
+    let (mut kept, mut bytes, mut chosen) = (0usize, 0u64, Vec::new());
+    for row in rows {
+        let (id, sort_ms, size) = row?;
+        bytes = bytes.saturating_add(size.max(0) as u64);
+        let expired = before_ms.is_some_and(|before| (sort_ms.max(0) as u64) < before);
+        let crowded = keep_items.is_some_and(|keep| kept >= keep);
+        let heavy = keep_bytes.is_some_and(|keep| bytes > keep);
+        if expired || crowded || heavy {
+            chosen.push(id);
+        } else {
+            kept += 1;
+        }
+    }
+    Ok(chosen)
+}
 /// 图片内容的 kind（见 content.rs 的分类）。
 pub const IMAGE_KIND: &str = "图片";
 pub fn trashed(c: &Connection, id: usize) -> Result<bool> {
@@ -301,7 +337,12 @@ pub fn counts(c: &Connection) -> Result<Counts> {
         trashed: c.query_row("SELECT count(*) FROM trash", [], |r| number(r, 0))?,
     })
 }
-pub fn content(c: &Connection, id: usize, hash: Hash) -> Result<Option<Arc<Content>>> {
+pub fn content(
+    c: &Connection,
+    id: usize,
+    hash: Hash,
+    images: Option<&Path>,
+) -> Result<Option<Arc<Content>>> {
     let fingerprint: Option<Vec<u8>> = c
         .query_row(
             "SELECT fingerprint FROM contents WHERE id=?1",
@@ -313,18 +354,30 @@ pub fn content(c: &Connection, id: usize, hash: Hash) -> Result<Option<Arc<Conte
         return Ok(None);
     };
     let mut statement = c.prepare_cached(
-        "SELECT name,encoding,data FROM formats WHERE content_id=?1 ORDER BY name",
+        "SELECT name,encoding,data,external,fingerprint FROM formats WHERE content_id=?1 ORDER BY name",
     )?;
     let rows = statement.query_map([id as i64], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, u8>(1)?,
             r.get::<_, Vec<u8>>(2)?,
+            r.get::<_, bool>(3)?,
+            r.get::<_, Vec<u8>>(4)?,
         ))
     })?;
     let mut formats = BTreeMap::new();
     for row in rows {
-        let (name, encoding, bytes) = row?;
+        let (name, encoding, bytes, external, format) = row?;
+        let bytes = if external {
+            // 正文在图片文件里（v5）；内存库不会有这种行。
+            let images = images.ok_or(Error::Invalid("image_missing"))?;
+            let format: Fingerprint = format
+                .try_into()
+                .map_err(|_| Error::Invalid("format_fingerprint"))?;
+            blobs::read(images, &format, hash)?
+        } else {
+            bytes
+        };
         let data = if encoding == 0 {
             Data::Bytes(bytes.into())
         } else {

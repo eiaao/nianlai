@@ -8,13 +8,14 @@ const DEFAULT_SETTINGS = {
   theme: "system",
   feedback: { motion: "spring", follow_system: false },
   capture: {
-    excluded_apps: ["Example.exe"], sensitive_off: [],
+    excluded_apps: ["Example.exe"], sensitive_off: [], sensitive_on: [],
     text: true, rich_text: true, images: true, files: true,
     max_text_kb: 2048, transient: true, transient_ms: 1000,
   },
   snapshots: { max_mb: 1024 },
   interaction: { placement: "caret", click: "paste", middle_click: "text" },
   history: { reuse_to_top: true },
+  win_v: false,
 };
 
 const SETTINGS_KEY = `nianlai-settings-pages-${new URLSearchParams(location.search).get("test") ?? "default"}`;
@@ -154,6 +155,7 @@ function takeDeferred(queue, id) {
 const EMPTY_FILES = { count: 0, bytes: 0 };
 const storage = {
   database_bytes: 0,
+  image_files: { ...EMPTY_FILES },
   kinds: [],
   trashed: { ...EMPTY_FILES },
   reclaimable_bytes: 0,
@@ -221,7 +223,10 @@ let capturePausedErrors = 0;
 let captureIgnoreErrors = 0;
 let captureState = {
   paused: false, ignore_next: false,
-  rules: [{ id: "jwt", label: "登录凭证（JWT）", example: "eyJ…" }],
+  rules: [
+    { id: "jwt", label: "登录凭证（JWT）", example: "eyJ…", default_on: true },
+    { id: "bank_card", label: "银行卡号", example: "16–19 位银行卡号", default_on: false },
+  ],
   default_excluded_apps: ["KeePass.exe"],
 };
 let recentApps = initialQuery.get("recent") === "1" ? ["Recent.exe"] : [];
@@ -288,6 +293,8 @@ export async function invoke(command, args = {}) {
       };
     }
     case "pause_hotkey": return;
+    case "get_win_v_status": return { status: settings.win_v ? "needs_restart" : "off", error: null };
+    case "restart_explorer": return { status: settings.win_v ? "active" : "off", error: null };
     case "get_autostart": {
       if (deferAutostartGet) {
         const call = deferred();
@@ -453,7 +460,7 @@ export async function invoke(command, args = {}) {
     case "choose_backup_save":
       return initialQuery.get("backupReady") === "1" ? "D:\\test-data\\test.nianlai-backup" : null;
     case "export_backup":
-      return { path: args.path, bytes: 1234, items: 2, favorites: 1, icons: 1 };
+      return { path: args.path, bytes: 1234, items: 2, favorites: 1, icons: 1, missing_images: 0 };
     case "choose_backup_open":
       return initialQuery.get("backupReady") === "1" || initialQuery.get("backupFail") === "1" ? "test.nianlai-backup" : null;
     case "inspect_backup": {
