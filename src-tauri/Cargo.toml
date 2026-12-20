@@ -27,6 +27,8 @@ log = "0.4"
 # 新版本检测与原地更新：版本比较、sha256、便携版 zip 校验解压（均为纯 Rust，不引入 TLS 或 OpenSSL）。
 semver = "1"
 sha2 = "0.11.1"
+# 更新包的发布者签名校验（minisign，纯 Rust、无依赖）。
+minisign-verify = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri = { version = "2.13.0", features = [
   "image-png", "tray-icon", "protocol-asset"] }

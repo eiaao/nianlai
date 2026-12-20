@@ -45,6 +45,16 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: node tools/release-notes.mjs check --version "$VERSION"
+      # 自动更新只装带发布者签名的包；缺签名密钥时在构建前就失败，不会发出半个 Release。
+      - name: 核对更新签名密钥
+        env:
+          UPDATE_SIGN_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
+          UPDATE_SIGN_PASSWORD: ${{ secrets.UPDATE_SIGN_PASSWORD }}
+        run: |
+          if [ -z "$UPDATE_SIGN_KEY" ] || [ -z "$UPDATE_SIGN_PASSWORD" ]; then
+            echo "::error::正式发布需要仓库 secrets UPDATE_SIGN_KEY 与 UPDATE_SIGN_PASSWORD（tauri signer generate 生成的私钥和密码）"
+            exit 1
+          fi
 
   ci:
     name: 检查与构建
@@ -105,6 +115,17 @@ jobs:
               raise SystemExit("产物核对失败：" + "；".join(problems))
           print("产物核对通过：", info["version"], info["exe_sha256"])
           EOF
+      # 先签名、生成版本文件（会用客户端内置的公钥验签），再创建 Release：任何一步失败都还没发出东西。
+      - name: 给 Windows 安装包签名并生成 latest-windows.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_SIGN_PASSWORD }}
+          VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          zip="dist-release/nianlai-${VERSION}-windows-x64-portable.zip"
+          npx --yes @tauri-apps/cli@2.13.0 signer sign --app-version "$VERSION" "$zip"
+          node tools/release-notes.mjs feed --platform windows --version "$VERSION" \
+            --file "$zip" --signature "$zip.sig" --out latest-windows.json
       - name: 创建 Release
         shell: bash
         working-directory: dist-release
@@ -148,15 +169,12 @@ jobs:
               --verify-tag --title "拈来 ${VERSION}" --notes-file notes.md --generate-notes "${flags[@]}"
           fi
       # 版本文件最后上传：客户端读到它时，Windows 安装包一定已经在 Release 里。
-      - name: 生成并上传 latest-windows.json
+      - name: 上传 latest-windows.json
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.verify-tag.outputs.version }}
         run: |
-          node tools/release-notes.mjs feed --platform windows --version "$VERSION" \
-            --file "dist-release/nianlai-${VERSION}-windows-x64-portable.zip" --out latest-windows.json
-          # 版本文件内容由安装包和更新说明决定，重跑时直接覆盖。
+          # 版本文件内容由安装包、签名和更新说明决定，重跑时直接覆盖。
           gh release upload "$GITHUB_REF_NAME" latest-windows.json --clobber
 
   publish-macos:
@@ -177,6 +195,16 @@ jobs:
         with:
           name: nianlai-macos
           path: dist-macos
+      - name: 给 macOS 安装包签名并生成 latest-macos.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_SIGN_PASSWORD }}
+          VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          dmg="dist-macos/nianlai-${VERSION}-macos-universal.dmg"
+          npx --yes @tauri-apps/cli@2.13.0 signer sign --app-version "$VERSION" "$dmg"
+          node tools/release-notes.mjs feed --platform macos --version "$VERSION" \
+            --file "$dmg" --signature "$dmg.sig" --out latest-macos.json
       - name: 核对并追加 Mac 产物和说明
         shell: bash
         working-directory: dist-macos
@@ -219,12 +247,8 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
           fi
       # DMG 上传完成后最后上传版本文件，客户端读到它时安装包一定已经就位。
-      - name: 生成并上传 latest-macos.json
+      - name: 上传 latest-macos.json
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.verify-tag.outputs.version }}
-        run: |
-          node tools/release-notes.mjs feed --platform macos --version "$VERSION" \
-            --file "dist-macos/nianlai-${VERSION}-macos-universal.dmg" --out latest-macos.json
-          gh release upload "$GITHUB_REF_NAME" latest-macos.json --clobber
+        run: gh release upload "$GITHUB_REF_NAME" latest-macos.json --clobber

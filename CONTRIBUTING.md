@@ -50,3 +50,5 @@ CI（`.github/workflows/ci.yml`）在 PR、推送到 `main` 和手动触发时�
 3. 打标签并推送：`git tag v0.1.0 && git push origin v0.1.0`。
 
 推送 `v*` 标签后，`.github/workflows/release.yml` 会核对标签与版本一致 → 完整检查和构建 → 核对校验值和来源提交 → 创建 GitHub Release 并上传便携版。带 alpha、beta、rc 的版本标为预发布。
+
+发布前仓库里要有更新签名的 secrets：`UPDATE_SIGN_KEY`（`pnpm tauri signer generate` 生成的私钥文件内容）和 `UPDATE_SIGN_PASSWORD`。发布流程用它给安装包签名，并先用 `src-tauri/src/update/signature.rs` 里的公钥验一遍，对不上就不发布。换密钥时先把新公钥加进 `PUBLIC_KEYS` 发一版，再换 secrets。

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  DOWNLOAD_PREFIX, buildFeed, buildNotes, checkVersion, compareVersions, itemsFor, noteVersions, parseNotes,
+  DOWNLOAD_PREFIX, buildFeed, buildNotes, checkVersion, compareVersions, itemsFor, noteVersions, parseNotes, readSignature, verifySignature, clientPublicKeys,
 } from "./release-notes.mjs";
 
 function notesDir(files) {
@@ -77,12 +77,43 @@ test("版本文件字段符合客户端约定", () => {
   const dir = notesDir({ "0.1.2": note(["新"]) });
   const packageFile = join(dir, "nianlai-0.1.2-windows-x64-portable.zip");
   writeFileSync(packageFile, "abc");
-  const feed = buildFeed({ dir, platform: "windows", version: "0.1.2", packageFile, date: "2026-11-25" });
-  assert.deepEqual(Object.keys(feed), ["version", "date", "url", "sha256", "notes"]);
+  const feed = buildFeed({ dir, platform: "windows", version: "0.1.2", packageFile, date: "2026-11-25", signature: "sig" });
+  assert.deepEqual(Object.keys(feed), ["version", "date", "url", "sha256", "signature", "notes"]);
+  assert.equal(feed.signature, "sig");
+  assert.throws(() => buildFeed({ dir, platform: "windows", version: "0.1.2", packageFile, date: "x" }), /签名/);
   assert.equal(feed.url, `${DOWNLOAD_PREFIX}v0.1.2/nianlai-0.1.2-windows-x64-portable.zip`);
   assert.equal(feed.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   assert.deepEqual(feed.notes, [{ version: "0.1.2", items: ["新"] }]);
-  assert.throws(() => buildFeed({ dir, platform: "linux", version: "0.1.2", packageFile, date: "x" }), /平台/);
+  assert.throws(() => buildFeed({ dir, platform: "linux", version: "0.1.2", packageFile, date: "x", signature: "sig" }), /平台/);
+  rmSync(dir, { recursive: true });
+});
+
+test("签名文件必须是这个安装包和版本的 minisign 签名", () => {
+  const dir = notesDir({});
+  const packageFile = join(dir, "nianlai-9.9.9-windows-x64-portable.zip");
+  const sigFile = `${packageFile}.sig`;
+  // tauri signer sign --app-version 9.9.9 的实际输出（一次性测试密钥）。
+  const text = [
+    "untrusted comment: signature from tauri secret key",
+    "RUTNb8g7fabSbeXzg3wo4N0q//B1VHki9zebx2aVpCuatDShCkwdNvz3Gnepxy+y5FpAE2zz1gZWUr5PKKBzjzS6qy2S3AiwvAE=",
+    "trusted comment: timestamp:1797699384\tfile:nianlai-9.9.9-windows-x64-portable.zip\tversion:9.9.9",
+    "2BHoXr9eNFlzYjyRzCSW60BIGnGBy9wGwjeffdg6SFCgQqBH4rdjWFgQBAKC2mH4O7tw/M3lVYqk85A1nYfWAg==",
+    "",
+  ].join("\n");
+  writeFileSync(sigFile, Buffer.from(text).toString("base64"));
+  assert.equal(readSignature(sigFile, packageFile, "9.9.9"), text);
+  assert.throws(() => readSignature(sigFile, packageFile, "9.9.8"), /--app-version/);
+  assert.throws(() => readSignature(sigFile, join(dir, "nianlai-9.9.9-macos-universal.dmg"), "9.9.9"), /受信注释/);
+  // 完整验签：数据、公钥、受信注释任何一项不对都验不过。
+  const testKey = "RWTNb8g7fabSbSIiQvE3AyKGxjghk0DRHFgmy+9W09Mhco29+HE5Xe3c";
+  const data = Buffer.from("hello nianlai\n");
+  assert.equal(verifySignature(text, data, [testKey]), true);
+  assert.equal(verifySignature(text, Buffer.from("hello nianlai!\n"), [testKey]), false);
+  assert.equal(verifySignature(text, data, clientPublicKeys()), false, "正式公钥验不过测试密钥的签名");
+  assert.equal(verifySignature(text.replace("version:9.9.9", "version:10.0.0"), data, [testKey]), false);
+  assert.equal(clientPublicKeys()[0], "RWT8yMSoHb/lPTGGOojAfkMySllTMN64su2L80mPysF7YscRCSqJiGzg");
+  writeFileSync(sigFile, Buffer.from("hello").toString("base64"));
+  assert.throws(() => readSignature(sigFile, packageFile, "9.9.9"), /不是 minisign/);
   rmSync(dir, { recursive: true });
 });
 
