@@ -68,6 +68,7 @@ export type GuideCardsDealt = { cards_dealt: true };
 export type GuideHotkeySaved = { request: string };
 export type CleanupSettings = { enabled: boolean; days: number; max_items: number; max_mb: number };
 export type AppSettings = {
+  win_v?: boolean;
   hotkey?: string;
   theme?: "system" | "light" | "dark";
   feedback?: { motion?: "none" | "soft" | "spring"; follow_system?: boolean };
@@ -207,6 +208,9 @@ export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<boolean>("set_autostart", { enabled });
 export const validateHotkey = (value: string) => invoke<HotkeyValidation>("validate_hotkey", { value });
 export const getHotkeyStatus = () => invoke<HotkeyStatus>("get_hotkey_status");
+export type WinVStatus = { status: "off" | "active" | "needs_restart" | "restore_pending" | "failed" | "unsupported"; error: string | null };
+export const getWinVStatus = () => invoke<WinVStatus>("get_win_v_status");
+export const restartExplorer = () => invoke<WinVStatus>("restart_explorer");
 // 设置页录制新组合键期间暂时注销呼出键（后端 30 秒后自动恢复兜底）。
 export const pauseHotkey = (paused: boolean) => invoke<void>("pause_hotkey", { paused });
 export const openSettings = (page?: string) => invoke("open_settings", { page: page ?? null });
