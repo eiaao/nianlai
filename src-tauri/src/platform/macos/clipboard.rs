@@ -484,7 +484,7 @@ pub(super) mod tests {
         let formats = read(&board, &logger().0).unwrap();
         assert_eq!(
             formats.keys().map(String::as_str).collect::<Vec<_>>(),
-            [FILES, HTML, TEXT]
+            [FILES, TEXT, HTML]
         );
         // Data 没有 Debug，用 == 比。
         assert!(
