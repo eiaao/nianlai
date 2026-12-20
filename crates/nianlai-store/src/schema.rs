@@ -261,6 +261,40 @@ pub fn images(c: &Connection, before_ms: Option<u64>) -> Result<Vec<Metadata>> {
     .query_map(params![IMAGE_KIND, before], metadata_row)?
     .collect::<std::result::Result<Vec<_>, _>>()?)
 }
+/// 自动清理要移进回收站的内容：不在回收站、没收藏的，从新到旧数，
+/// 早于 `before_ms`、排在第 `keep_items` 条之后、或累计字节超过 `keep_bytes` 的都算。三项都是 None 时一条也不选。
+pub fn cleanup_candidates(
+    c: &Connection,
+    before_ms: Option<u64>,
+    keep_items: Option<usize>,
+    keep_bytes: Option<u64>,
+) -> Result<Vec<usize>> {
+    if before_ms.is_none() && keep_items.is_none() && keep_bytes.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut statement = c.prepare(&format!(
+        "SELECT c.id,c.sort_ms,c.bytes FROM contents c INDEXED BY content_order \
+         WHERE {LIVE} AND NOT EXISTS(SELECT 1 FROM favorites fv WHERE fv.content_id=c.id) \
+         ORDER BY c.sort_ms DESC,c.sort_order DESC"
+    ))?;
+    let rows = statement.query_map([], |r| {
+        Ok((number(r, 0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })?;
+    let (mut kept, mut bytes, mut chosen) = (0usize, 0u64, Vec::new());
+    for row in rows {
+        let (id, sort_ms, size) = row?;
+        bytes = bytes.saturating_add(size.max(0) as u64);
+        let expired = before_ms.is_some_and(|before| (sort_ms.max(0) as u64) < before);
+        let crowded = keep_items.is_some_and(|keep| kept >= keep);
+        let heavy = keep_bytes.is_some_and(|keep| bytes > keep);
+        if expired || crowded || heavy {
+            chosen.push(id);
+        } else {
+            kept += 1;
+        }
+    }
+    Ok(chosen)
+}
 /// 图片内容的 kind（见 content.rs 的分类）。
 pub const IMAGE_KIND: &str = "图片";
 pub fn trashed(c: &Connection, id: usize) -> Result<bool> {

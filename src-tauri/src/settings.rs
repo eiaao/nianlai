@@ -216,6 +216,7 @@ impl Default for Snapshots {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct History {
     pub reuse_to_top: bool,
+    pub cleanup: Cleanup,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -224,6 +225,36 @@ impl Default for History {
     fn default() -> Self {
         Self {
             reuse_to_top: true,
+            cleanup: Cleanup::default(),
+            unknown: Unknown::new(),
+        }
+    }
+}
+
+/// 自动清理（默认关）：超过 `days` 天、排在 `max_items` 条之后、或累计超过 `max_mb` 的旧记录移进回收站。
+/// 三项各自 0 表示不限；收藏既不清，也不占条数和空间。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cleanup {
+    pub enabled: bool,
+    pub days: u64,
+    pub max_items: u64,
+    pub max_mb: u64,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+pub const CLEANUP_DAYS: u64 = 90;
+const CLEANUP_DAYS_MAX: u64 = 36_500;
+const CLEANUP_ITEMS_MAX: u64 = 10_000_000;
+const CLEANUP_MB_MAX: u64 = 10_485_760;
+
+impl Default for Cleanup {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            days: CLEANUP_DAYS,
+            max_items: 0,
+            max_mb: 0,
             unknown: Unknown::new(),
         }
     }
@@ -569,14 +600,38 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
         valid_click,
         &mut issues,
     );
+    let history = section(object, "history", &mut issues);
     field(
-        section(object, "history", &mut issues),
+        history,
         "reuse_to_top",
         "history.reuse_to_top",
         json!(true),
         Value::is_boolean,
         &mut issues,
     );
+    let cleanup = section(history, "cleanup", &mut issues);
+    field(
+        cleanup,
+        "enabled",
+        "history.cleanup.enabled",
+        json!(false),
+        Value::is_boolean,
+        &mut issues,
+    );
+    for (name, default, max) in [
+        ("days", CLEANUP_DAYS, CLEANUP_DAYS_MAX),
+        ("max_items", 0, CLEANUP_ITEMS_MAX),
+        ("max_mb", 0, CLEANUP_MB_MAX),
+    ] {
+        field(
+            cleanup,
+            name,
+            &format!("history.cleanup.{name}"),
+            json!(default),
+            |v| v.as_u64().is_some_and(|n| n <= max),
+            &mut issues,
+        );
+    }
     let update = section(object, "update", &mut issues);
     field(
         update,
@@ -1404,6 +1459,41 @@ pub(crate) mod tests {
             let (settings, issues) = validate(json!({"history":{"reuse_to_top":bad}}));
             assert_eq!(issues.len(), 1);
             assert!(settings.history.reuse_to_top);
+        }
+    }
+
+    #[test]
+    fn cleanup_is_off_by_default_and_rejects_bad_limits() {
+        let (settings, issues) = validate(json!({}));
+        assert!(issues.is_empty());
+        assert_eq!(settings.history.cleanup, Cleanup::default());
+        assert!(!settings.history.cleanup.enabled);
+        let (settings, issues) = validate(
+            json!({"history":{"cleanup":{"enabled":true,"days":0,"max_items":5000,"max_mb":1024}}}),
+        );
+        assert!(issues.is_empty());
+        let cleanup = &settings.history.cleanup;
+        assert_eq!(
+            (
+                cleanup.enabled,
+                cleanup.days,
+                cleanup.max_items,
+                cleanup.max_mb
+            ),
+            (true, 0, 5000, 1024)
+        );
+        for (field, bad) in [
+            ("enabled", json!("yes")),
+            ("days", json!(-1)),
+            ("days", json!(36_501)),
+            ("max_items", json!(1.5)),
+            ("max_mb", json!("1G")),
+        ] {
+            let (settings, issues) =
+                validate(json!({"history":{"cleanup":{"enabled":true, field: bad}}}));
+            assert_eq!(issues.len(), 1, "{field}");
+            assert_eq!(issues[0].field, format!("history.cleanup.{field}"));
+            assert_eq!(settings.history.cleanup.enabled, field != "enabled");
         }
     }
 

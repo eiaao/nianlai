@@ -6,18 +6,20 @@
   import TrashSection from "./TrashSection.svelte";
   import TrashFan from "./TrashFan.svelte";
   import SnapshotSection from "./SnapshotSection.svelte";
+  import CleanupSection from "./CleanupSection.svelte";
   import ImagePicker from "./ImagePicker.svelte";
   import BackupExport from "./BackupExport.svelte";
   import BackupImport from "./BackupImport.svelte";
   import ConfirmButton from "./ConfirmButton.svelte";
   import RollingNumber from "./RollingNumber.svelte";
-  import type { AppSettings, SettingsUpdate, SnapshotState, StorageOverview } from "../lib/ipc";
+  import type { AppSettings, CleanupSettings, SettingsUpdate, SnapshotState, StorageOverview } from "../lib/ipc";
   import { count, limitLabel, message, shortTime, size, time } from "./format";
 
   type StorageView = "main" | "trash" | "snapshots" | "images" | "export" | "import";
 
-  let { maxMb, disabled, onsave, view = $bindable("main") }: {
+  let { maxMb, cleanup, disabled, onsave, view = $bindable("main") }: {
     maxMb: number;
+    cleanup: CleanupSettings;
     disabled: boolean;
     onsave: (update: SettingsUpdate, message: string) => Promise<AppSettings | null>;
     view?: StorageView;
@@ -128,7 +130,7 @@
       <ImagePicker {disabled} onchange={() => { void load(); }} />
     {/if}
   {:else}
-    <div><h2>数据与备份</h2><p class="page-intro">东西都存在这台电脑上。这里不会自己删东西。文件只记在哪，不存文件本身；截图和浏览器里复制的图片存在拈来里。</p></div>
+    <div><h2>数据与备份</h2><p class="page-intro">东西都存在这台电脑上。除非打开下面的自动清理，这里不会自己删东西。文件只记在哪，不存文件本身；截图和浏览器里复制的图片存在拈来里。</p></div>
 
     {#if snapshots?.restored}
       {#if snapshots.restored.error}
@@ -202,6 +204,8 @@
         <button type="button" disabled={!!busy || disabled || !overview || compactBlocked} onclick={() => act("compact", async () => `已收拾好，省下 ${size(await ipc.compactHistory())}`)}>{busy === "compact" ? "正在收拾…" : "收拾"}</button>
       </div>
     </div></div>
+
+    <CleanupSection {cleanup} {disabled} onsave={async (update, note) => { const saved = await onsave(update, note); await load(); void trashFan?.reload(); return saved; }} />
 
     <div class="group"><span class="group-title split">回收站<em>恢复单条 · 保留 7 天</em></span><div class="card trash-card-wrap">
       <div class="setting trash-summary">

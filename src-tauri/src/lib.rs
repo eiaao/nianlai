@@ -119,6 +119,7 @@ fn save_settings(app: &AppHandle, update: serde_json::Value) -> Result<settings:
     let mut hotkey = runtime.lock(app);
     let controller = app.state::<Controller>();
     let update_hotkey = update.get("hotkey").is_some();
+    let update_history = update.get("history").is_some();
     let (saved, issues) = settings::save(
         &app.state::<settings::Store>(),
         update,
@@ -137,6 +138,10 @@ fn save_settings(app: &AppHandle, update: serde_json::Value) -> Result<settings:
     }
     // 采集规则即时生效：下一次复制就按新规则检查。
     apply_live_settings(&saved);
+    // 改了自动清理就马上按新规则清一次，设置页刷新后就能看到结果。
+    if update_history {
+        app.state::<History>().auto_cleanup();
+    }
     if update_hotkey {
         hotkey.record(&controller.logger);
     }
@@ -657,6 +662,7 @@ pub(crate) fn apply_live_settings(settings: &settings::Settings) {
     capture::rules::gate().apply(&settings.capture);
     history::snapshots::set_limit(settings.snapshots.max_mb);
     history::set_reuse_to_top(settings.history.reuse_to_top);
+    history::storage::set_cleanup(&settings.history.cleanup);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

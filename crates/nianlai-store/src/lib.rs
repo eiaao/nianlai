@@ -435,6 +435,20 @@ impl Reader {
             Ok(usage)
         })
     }
+    /// 自动清理要移进回收站的内容（见 `schema::cleanup_candidates`）。
+    pub fn cleanup_candidates(
+        &self,
+        before_ms: Option<u64>,
+        keep_items: Option<usize>,
+        keep_bytes: Option<u64>,
+    ) -> Result<Vec<usize>> {
+        self.run(move |c| {
+            let tx = c.unchecked_transaction()?;
+            let ids = schema::cleanup_candidates(&tx, before_ms, keep_items, keep_bytes)?;
+            tx.commit()?;
+            Ok(ids)
+        })
+    }
     /// 存在库里的图片（没有源文件的截图等），`before_ms` 只取复制时间早于它的；按大小从大到小。
     pub fn images(&self, before_ms: Option<u64>) -> Result<Vec<Metadata>> {
         self.run(move |c| {
