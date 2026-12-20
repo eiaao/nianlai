@@ -11,6 +11,8 @@ export type HistoryItem = {
   id: number; kind: string; preview: string; file_names: string[]; source: string; copied_ms: number;
   copy_count: number; partial: boolean; favorite: boolean; favorite_position: number | null;
   source_name: string | null; source_icon: string | null;
+  // 同一毫秒内的先后：和 copied_ms 一起作为翻页位置。
+  sort_order?: number;
   // M2-3：文件条目的失效检查结论；文件都在时没有这个字段。
   file_state?: FileMark;
   // M2-6：常用的标题和备注（E04）；没有时不带。
@@ -127,7 +129,7 @@ export type HotkeyStatus = {
   requested: string; active: string | null; error: string | null; detail: string | null;
   warning: string | null; overridden: boolean; disabled: boolean;
 };
-export type SearchFilter = { source?: string; kind?: string; since_ms?: number; before_ms?: number };
+export type SearchFilter = { source?: string; kind?: string; since_ms?: number; before_ms?: number; after?: [number, number] };
 export type SearchReply = { has_more: boolean; request_id: number; items: HistoryItem[] };
 export type SessionEvent = { session: number };
 export type Timing = SessionEvent & { hotkeyToShowMs: number; showToPaintMs?: number };

@@ -16,6 +16,9 @@ pub struct SearchFilter {
     pub kind: Option<String>,
     pub since_ms: Option<i64>,
     pub before_ms: Option<i64>,
+    /// 翻页：只取排在这一条（sort_ms, sort_order）之后、更早的内容；面板滚到底时带上已显示的最后一条。
+    #[serde(default)]
+    pub after: Option<(i64, i64)>,
 }
 
 #[derive(Serialize)]
@@ -38,7 +41,7 @@ pub fn search(c: &Connection, query: &str, filter: SearchFilter) -> Result<Searc
         (true, false) => SearchMode::Substring,
         (false, false) => SearchMode::Mixed,
     };
-    // 常见词可能命中半个库；沿排序索引取满 300 条即停止，避免先搬出全部预览再排序。
+    // 常见词可能命中半个库；沿排序索引取满一页（300 条）即停止，避免先搬出全部预览再排序。
     // favorites / source_apps 都是主键点查 JOIN，不影响排序索引驱动 contents。
     let mut sql = format!(
         "SELECT {} FROM contents c INDEXED BY content_order LEFT JOIN favorites fv ON fv.content_id=c.id LEFT JOIN source_apps sa ON sa.id=c.source_app_id",
@@ -61,6 +64,12 @@ pub fn search(c: &Connection, query: &str, filter: SearchFilter) -> Result<Searc
     if let Some(end) = filter.before_ms {
         predicates.push("c.sort_ms < CAST(? AS INTEGER)".to_owned());
         params.push(end.to_string());
+    }
+    if let Some((sort_ms, sort_order)) = filter.after {
+        predicates
+            .push("(c.sort_ms,c.sort_order) < (CAST(? AS INTEGER),CAST(? AS INTEGER))".to_owned());
+        params.push(sort_ms.to_string());
+        params.push(sort_order.to_string());
     }
     // 每个词各有一个谓词：命中正文，或命中收藏的标题 / 备注（C09）。
     // 标题 / 备注同样只折叠 ASCII 大小写；instr 不把 %、_ 和反斜杠当成通配符。
