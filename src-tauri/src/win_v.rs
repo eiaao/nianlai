@@ -56,6 +56,7 @@ fn shortcut() -> Shortcut {
 }
 
 /// `DisabledHotkeys` 里加上或去掉 `V`，其余字母原样保留（大小写不敏感）。
+#[cfg(any(windows, test))]
 pub fn with_v(current: &str, on: bool) -> String {
     let rest: String = current
         .chars()
