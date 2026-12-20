@@ -8,7 +8,7 @@ const DEFAULT_SETTINGS = {
   theme: "system",
   feedback: { motion: "spring", follow_system: false },
   capture: {
-    excluded_apps: ["Example.exe"], sensitive_off: [],
+    excluded_apps: ["Example.exe"], sensitive_off: [], sensitive_on: [],
     text: true, rich_text: true, images: true, files: true,
     max_text_kb: 2048, transient: true, transient_ms: 1000,
   },
@@ -221,7 +221,10 @@ let capturePausedErrors = 0;
 let captureIgnoreErrors = 0;
 let captureState = {
   paused: false, ignore_next: false,
-  rules: [{ id: "jwt", label: "登录凭证（JWT）", example: "eyJ…" }],
+  rules: [
+    { id: "jwt", label: "登录凭证（JWT）", example: "eyJ…", default_on: true },
+    { id: "bank_card", label: "银行卡号", example: "16–19 位银行卡号", default_on: false },
+  ],
   default_excluded_apps: ["KeePass.exe"],
 };
 let recentApps = initialQuery.get("recent") === "1" ? ["Recent.exe"] : [];

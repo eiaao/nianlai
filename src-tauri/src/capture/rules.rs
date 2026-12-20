@@ -130,7 +130,7 @@ impl Gate {
 fn check(policy: &Capture, data: &mut BTreeMap<String, Data>) -> Result<(), Skip> {
     if let Some(Data::Bytes(bytes)) = data.get(TEXT) {
         let text = utf16(bytes);
-        if let Some(rule) = sensitive::detect(&text, &policy.sensitive_off) {
+        if let Some(rule) = sensitive::detect(&text, &policy.sensitive_off, &policy.sensitive_on) {
             return Err(Skip {
                 reason: "sensitive",
                 rule: Some(rule),
