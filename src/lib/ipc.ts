@@ -66,6 +66,7 @@ export type GuidePasteResult = GuideSessionEvent & {
 };
 export type GuideCardsDealt = { cards_dealt: true };
 export type GuideHotkeySaved = { request: string };
+export type CleanupSettings = { enabled: boolean; days: number; max_items: number; max_mb: number };
 export type AppSettings = {
   hotkey?: string;
   theme?: "system" | "light" | "dark";
@@ -73,7 +74,7 @@ export type AppSettings = {
   capture?: Partial<CaptureSettings>;
   snapshots?: { max_mb?: number };
   interaction?: Partial<InteractionSettings>;
-  history?: { reuse_to_top?: boolean };
+  history?: { reuse_to_top?: boolean; cleanup?: Partial<CleanupSettings> };
   guide?: GuideSettings;
   update?: { auto_check?: boolean };
   [key: string]: unknown;

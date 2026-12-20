@@ -10,7 +10,7 @@
   import AboutPage from "./AboutPage.svelte";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
   import { navigate, type SettingsPageId, type StorageView } from "../lib/settingsNavigation";
-  import type { AppSettings, CaptureSettings, GuideSettings, InteractionSettings, SettingsUpdate } from "../lib/ipc";
+  import type { AppSettings, CaptureSettings, CleanupSettings, GuideSettings, InteractionSettings, SettingsUpdate } from "../lib/ipc";
   import { defaultGuideSettings } from "../lib/guideCards";
   import {
     applyPreferences, DEFAULT_PREFERENCES, normalizePreferences,
@@ -104,6 +104,7 @@
     }
   }
   let reuseToTop = $state(true);
+  let cleanup = $state<CleanupSettings>({ enabled: false, days: 90, max_items: 0, max_mb: 0 });
   let loading = $state(true);
   let loadError = $state("");
   let systemReduced = $state(false);
@@ -124,6 +125,7 @@
     interaction = (settingsValue.interaction as InteractionSettings | undefined) ?? null;
     if (settingsValue.guide) guide = settingsValue.guide;
     reuseToTop = settingsValue.history?.reuse_to_top !== false;
+    cleanup = { enabled: false, days: 90, max_items: 0, max_mb: 0, ...settingsValue.history?.cleanup };
     preferences = normalizePreferences(settingsValue);
     applyPreferences(preferences);
   }
@@ -294,7 +296,7 @@
       {:else if page === "privacy"}
         <CapturePage {capture} disabled={loading} onsave={saveCapture} />
       {:else if page === "data"}
-        <StoragePage maxMb={snapshotMaxMb} disabled={loading} onsave={saveStorage} bind:view={storageView} />
+        <StoragePage maxMb={snapshotMaxMb} {cleanup} disabled={loading} onsave={saveStorage} bind:view={storageView} />
       {:else if page === "fav"}
         <OrganizePage disabled={loading} />
       {:else if page === "habits"}

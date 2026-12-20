@@ -1,7 +1,7 @@
 //! 存储管理（M2-3 / B05）：占用、垃圾清理、压缩。
 //!
-//! 不做自动清理；这里的清理都由用户在设置“数据与备份”页手动发起。条目类的清理（失效条目、截图）
-//! 进回收站，收藏的不动；临时导出的 PNG 和恢复时留下的旧库副本是文件，直接删除。
+//! 这里的清理大多由用户在设置“数据与备份”页手动发起；自动清理默认关，打开后按设置定时执行。
+//! 条目类的清理（失效条目、截图、自动清理）进回收站，收藏的不动；临时导出的 PNG 和恢复时留下的旧库副本是文件，直接删除。
 use super::{DAY_MS, History, user_message};
 use nianlai_store::{KindUsage, now_ms};
 use serde::Serialize;
@@ -17,6 +17,12 @@ const EXPORT_GRACE: Duration = Duration::from_secs(10 * 60);
 /// 手动挑选截图的缩略图长边像素。
 const THUMBNAIL_SIZE: u32 = 240;
 const MEMORY_MODE: &str = "存东西的文件没打开，存储管理暂时用不了";
+
+// 自动清理的设置；启动和保存设置时更新。
+static CLEANUP: std::sync::Mutex<Option<crate::settings::Cleanup>> = std::sync::Mutex::new(None);
+pub fn set_cleanup(policy: &crate::settings::Cleanup) {
+    *CLEANUP.lock().unwrap() = Some(policy.clone());
+}
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub struct Files {
@@ -182,6 +188,40 @@ impl History {
         result
             .map(|moved| moved.len())
             .map_err(|e| user_message(&e))
+    }
+
+    /// 自动清理（默认关）：按设置把超期、超条数、超空间的旧记录移进回收站，收藏不动。
+    /// 后台每小时检查时和保存设置后各执行一次；没打开、内存模式或没有要清的返回 0。
+    pub fn auto_cleanup(&self) -> usize {
+        let policy = CLEANUP.lock().unwrap().clone();
+        policy.map_or(0, |policy| self.cleanup_with(&policy))
+    }
+
+    pub(super) fn cleanup_with(&self, policy: &crate::settings::Cleanup) -> usize {
+        if !policy.enabled {
+            return 0;
+        }
+        let Some(store) = self.store() else {
+            return 0;
+        };
+        let before = (policy.days > 0).then(|| now_ms().saturating_sub(policy.days * DAY_MS));
+        let items = (policy.max_items > 0).then_some(policy.max_items as usize);
+        let bytes = (policy.max_mb > 0).then(|| policy.max_mb.saturating_mul(1024 * 1024));
+        let ids = match store
+            .reader()
+            .and_then(|reader| reader.cleanup_candidates(before, items, bytes))
+        {
+            Ok(ids) if ids.is_empty() => return 0,
+            Ok(ids) => ids,
+            Err(error) => {
+                self.logger.event(
+                    "storage_cleaned",
+                    json!({"target":"auto","count":null,"error_code":error.to_string()}),
+                );
+                return 0;
+            }
+        };
+        self.trash_for_cleanup(ids, "auto").unwrap_or(0)
     }
 
     /// 清理失效条目：只清全部文件都不在的（部分失效的其余文件还能用，未确认的不动）。

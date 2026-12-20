@@ -1924,3 +1924,28 @@ fn garbage_collection_keeps_files_any_restorable_database_needs() {
     .unwrap();
     assert!(collect_garbage(&temp.0).is_err());
 }
+
+// 自动清理选哪些：收藏和回收站里的不选也不占名额；三个条件任一满足就选。
+#[test]
+fn cleanup_candidates_skip_favorites_and_count_from_newest() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let ids: Vec<usize> = (1..=6)
+        .map(|n| {
+            ingest(&store, text(&format!("{n}{}", "x".repeat(99))), n, at)
+                .record_id
+                .unwrap()
+        })
+        .collect();
+    store.set_favorite(ids[1], true).unwrap().unwrap();
+    assert!(store.delete(ids[2]).unwrap());
+    let reader = store.reader().unwrap();
+    let pick = |before, items, bytes| reader.cleanup_candidates(before, items, bytes).unwrap();
+    assert!(pick(None, None, None).is_empty());
+    assert_eq!(pick(Some(3), None, None), [ids[0]]);
+    assert_eq!(pick(None, Some(2), None), [ids[3], ids[0]]);
+    assert_eq!(pick(None, None, Some(450)), [ids[3], ids[0]]);
+    assert_eq!(pick(Some(6), Some(1), None), [ids[4], ids[3], ids[0]]);
+    assert!(pick(Some(0), Some(100), Some(u64::MAX)).is_empty());
+}

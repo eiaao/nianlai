@@ -914,6 +914,22 @@ test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置�
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"] [role="radio"]').length`), 3);
 });
 
+test("自动清理默认关，打开后才出现三项条件，保存的是 history.cleanup 的局部更新", async () => {
+  await openSettings("data");
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="cleanup-enabled"]')`), "自动清理开关");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="cleanup-enabled"]').checked`), false);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="cleanup-days"]').length`), 0, "关着时不显示条件");
+  await change('[data-setting="cleanup-enabled"]', true);
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="cleanup-days"]')`), "打开后显示条件");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="cleanup-days"]').value`), "90");
+  await change('[data-setting="cleanup-items"]', "5000");
+  await waitFor(async () => (await calls()).length === 2 && (await calls()).every((call) => call.settled), "两次保存");
+  assert.deepEqual((await calls()).map((call) => call.update), [
+    { history: { cleanup: { enabled: true } } },
+    { history: { cleanup: { max_items: 5000 } } },
+  ]);
+});
+
 test("迷你预览读取真实设置，主内容按钮与设置变化自动演示且两类减少动画直接落位", async () => {
   await openSettings();
   const preview = (expression) => cdp.evaluate(`(() => { const node = document.querySelector("[data-mini-preview]"); return ${expression}; })()`);

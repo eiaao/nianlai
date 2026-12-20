@@ -375,6 +375,7 @@ impl History {
             loop {
                 let Some(directory)=history.store_directory() else {return};
                 snapshots::automatic(&directory, &logger);
+                history.auto_cleanup();
                 history.purge_expired();
                 history.collect_image_garbage();
                 if history.check_files_daily() {
