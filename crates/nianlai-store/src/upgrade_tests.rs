@@ -805,6 +805,8 @@ fn rebuild_fixture(version: u32) {
     let c = schema::readonly(&temp.0.join("history.db")).unwrap();
     snapshot::copy_database(&c, &target).unwrap();
     drop(c);
+    // v5 起图片存在库外；夹具只有一个文件，把图片放回库里（库里存图片的写法各版本都能读）。
+    backup::inline_images(&target, &temp.0.join(blobs::IMAGES)).unwrap();
     // 夹具是独立文件，不带 -wal / -shm；打开时由 Store 再切回 WAL。
     let c = writable(&target).unwrap();
     c.execute_batch("PRAGMA journal_mode=DELETE;").unwrap();
@@ -845,6 +847,12 @@ fn rebuild_v3_fixture() {
 #[ignore = "重建夹具才跑，见 rebuild_fixture 的说明"]
 fn rebuild_v4_fixture() {
     rebuild_fixture(4);
+}
+
+#[test]
+#[ignore = "重建夹具才跑，见 rebuild_fixture 的说明"]
+fn rebuild_v5_fixture() {
+    rebuild_fixture(5);
 }
 
 // v1 夹具里出现过的来源进程名（populate 的 sources）；回填的 source_apps 应当恰好是这些。
@@ -1210,4 +1218,29 @@ fn broken_old_snapshot_is_still_rejected() {
         validate_snapshot(&file).err(),
         Some(Error::Invalid("relational_integrity"))
     );
+}
+
+// v6 回填的判重键和采集时算出的一致；迁移只补键，不合并。
+#[test]
+fn v6_backfills_dedupe_keys_like_capture_without_merging() {
+    let manifest = load_manifest(5);
+    let temp = fixture_copy(5);
+    drop(Store::open(&temp.0, sha256).unwrap());
+    assert_matches(&temp.0, &manifest);
+    let reader = Reader::open(&temp.0, sha256).unwrap();
+    let c = schema::readonly(&temp.0.join("history.db")).unwrap();
+    let mut keyed = 0;
+    for item in reader.recent().unwrap() {
+        let stored: Option<Vec<u8>> = c
+            .query_row(
+                "SELECT dedupe_key FROM contents WHERE id=?1",
+                [item.id as i64],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let expected = reader.content(item.id).unwrap().unwrap().dedupe_key();
+        assert_eq!(stored, expected.map(|key| key.to_vec()), "{}", item.preview);
+        keyed += usize::from(expected.is_some());
+    }
+    assert!(keyed > 0);
 }

@@ -41,6 +41,7 @@ pub const STEPS: &[Step] = &[
     Step { apply: v3 },
     Step { apply: v4 },
     Step { apply: v5 },
+    Step { apply: v6 },
 ];
 pub const VERSION: u32 = STEPS.len() as u32;
 
@@ -296,5 +297,26 @@ fn v5(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "ALTER TABLE formats ADD COLUMN external INTEGER NOT NULL DEFAULT 0 CHECK(external IN (0,1));",
     )?;
+    Ok(())
+}
+
+// v6：判重键（见 `content::dedupe_key`）。同一段文字从不同应用复制，附带的格式不同、完整指纹也不同；
+// 按判重键再并一次，历史里只留最新复制的那条。这里只给已有内容补上键，不合并：
+// 已有的重复留到下次复制到同样的内容时，由写入一起并掉。
+fn v6(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE contents ADD COLUMN dedupe_key BLOB CHECK(dedupe_key IS NULL OR length(dedupe_key)=32);
+         CREATE INDEX content_dedupe ON contents(dedupe_key) WHERE dedupe_key IS NOT NULL;",
+    )?;
+    let rows: Vec<(i64, String)> = tx
+        .prepare("SELECT id,kind FROM contents")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut update = tx.prepare("UPDATE contents SET dedupe_key=?2 WHERE id=?1")?;
+    for (id, kind) in rows {
+        if let Some(key) = schema::dedupe_key(tx, id, &kind)? {
+            update.execute(params![id, key.as_slice()])?;
+        }
+    }
     Ok(())
 }
