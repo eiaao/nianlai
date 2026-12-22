@@ -340,13 +340,12 @@ fn default_count_limit_and_frontend_preview_limit_are_enforced() {
     let mut first = None;
     let mut last = 0;
     for sequence in 1..=1001 {
-        let bytes = sequence.to_string();
-        last = id(&save(
-            &history,
-            content(&[(TEXT, bytes.as_bytes())]),
-            sequence,
-            at,
-        ));
+        let bytes: Vec<u8> = sequence
+            .to_string()
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        last = id(&save(&history, content(&[(TEXT, &bytes)]), sequence, at));
         first.get_or_insert(last);
     }
     assert!(history.get(first.unwrap()).unwrap().is_none());

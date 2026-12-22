@@ -208,7 +208,7 @@ fn strip_trash(path: &Path) -> Result<(usize, usize)> {
 
 /// 把副本里存成文件的图片放回库中；文件丢了或坏了的内容从副本里去掉（它在现役库里也读不出来）。
 /// 返回去掉了几条内容、副本里还剩多少条和收藏。
-fn inline_images(path: &Path, images: &Path) -> Result<(usize, usize, usize)> {
+pub(crate) fn inline_images(path: &Path, images: &Path) -> Result<(usize, usize, usize)> {
     let c = writable(path)?;
     let tx = c.unchecked_transaction()?;
     let rows: Vec<(i64, String, Vec<u8>)> = tx
@@ -938,6 +938,12 @@ pub(crate) fn merge_into(
                     row.get::<_, Vec<u8>>(4)?
                 ])?;
             }
+        }
+        if let Some(key) = schema::dedupe_key(&tx, id, &kind)? {
+            tx.execute(
+                "UPDATE contents SET dedupe_key=?2 WHERE id=?1",
+                params![id, key.as_slice()],
+            )?;
         }
         {
             let mut events = source.prepare(

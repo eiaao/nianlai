@@ -925,20 +925,7 @@ impl Writer {
                 };
                 let dropped = if keeper == existing { other } else { existing };
                 live_before += usize::from(!schema::trashed(&tx, other)?);
-                tx.execute(
-                    "UPDATE copy_events SET content_id=?1 WHERE content_id=?2",
-                    params![keeper as i64, dropped as i64],
-                )?;
-                // 两行都被收藏时二合一：position 撞车的收藏行（保留行先占了位置）直接并入。
-                tx.execute(
-                    "UPDATE OR IGNORE favorites SET content_id=?1 WHERE content_id=?2",
-                    params![keeper as i64, dropped as i64],
-                )?;
-                tx.execute(
-                    "DELETE FROM favorites WHERE content_id=?1",
-                    [dropped as i64],
-                )?;
-                tx.execute("DELETE FROM contents WHERE id=?1", [dropped as i64])?;
+                fold(&tx, keeper, dropped)?;
                 deleted.push(dropped);
                 keep = keeper;
             }
@@ -983,10 +970,29 @@ impl Writer {
             id = tx.last_insert_rowid() as usize;
             insert_formats(&tx, id, &merged, self.images.as_deref(), self.hash)?;
         }
+        let key = merged.dedupe_key();
         tx.execute(
-            "UPDATE contents SET sort_order=?2 WHERE id=?1",
-            params![id as i64, self.sort_order + 1],
+            "UPDATE contents SET sort_order=?2,dedupe_key=?3 WHERE id=?1",
+            params![
+                id as i64,
+                self.sort_order + 1,
+                key.as_ref().map(|key| key.as_slice())
+            ],
         )?;
+        // 判重键相同的旧条目（别的应用复制的同一段文字、同一批文件、同一张图）并进这一条，
+        // 历史里只留最新复制的这条；之前留下的多条重复也在这时一起并掉。
+        if let Some(key) = key {
+            let others: Vec<usize> = tx
+                .prepare_cached("SELECT id FROM contents WHERE dedupe_key=?1 AND id!=?2")?
+                .query_map(params![key.as_slice(), id as i64], |r| schema::number(r, 0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for other in others {
+                if fold(&tx, id, other)? {
+                    delta -= 1;
+                }
+                deleted.push(other);
+            }
+        }
         if std::mem::take(&mut self.fail_after_formats) {
             return Err(Error::Invalid("injected_after_formats"));
         }
@@ -1122,6 +1128,27 @@ fn fallback_display_name(process_name: &str, exe_path: &str) -> String {
         return stem;
     }
     process_name.to_owned()
+}
+
+/// 把 `dropped` 并进 `keep`：复制记录和收藏改挂到 `keep`，再删掉 `dropped`。
+/// 返回 `dropped` 原来是否在列表里（不在回收站）。
+fn fold(tx: &Connection, keep: usize, dropped: usize) -> Result<bool> {
+    let live = !schema::trashed(tx, dropped)?;
+    tx.execute(
+        "UPDATE copy_events SET content_id=?1 WHERE content_id=?2",
+        params![keep as i64, dropped as i64],
+    )?;
+    // 两行都被收藏时二合一：position 撞车的收藏行（保留行先占了位置）直接并入。
+    tx.execute(
+        "UPDATE OR IGNORE favorites SET content_id=?1 WHERE content_id=?2",
+        params![keep as i64, dropped as i64],
+    )?;
+    tx.execute(
+        "DELETE FROM favorites WHERE content_id=?1",
+        [dropped as i64],
+    )?;
+    tx.execute("DELETE FROM contents WHERE id=?1", [dropped as i64])?;
+    Ok(live)
 }
 
 // 事件落库时找到（或建出）来源应用行；进程名拿不到就不建（v1 以来 source_process 可为空）。

@@ -43,7 +43,7 @@ pub fn initialize(c: &mut Connection, directory: &Path) -> Result<Option<u32>> {
 }
 
 pub fn structure(c: &Connection) -> Result<()> {
-    c.prepare("SELECT id,fingerprint,kind,preview,file_names,bytes,partial,sort_ms,source,copy_count,sort_order,source_app_id FROM contents LIMIT 0")?;
+    c.prepare("SELECT id,fingerprint,kind,preview,file_names,bytes,partial,sort_ms,source,copy_count,sort_order,source_app_id,dedupe_key FROM contents LIMIT 0")?;
     c.prepare(
         "SELECT content_id,name,fingerprint,bytes,encoding,data,external FROM formats LIMIT 0",
     )?;
@@ -59,6 +59,7 @@ pub fn structure(c: &Connection) -> Result<()> {
     }
     c.prepare("SELECT id FROM contents INDEXED BY content_order LIMIT 0")?;
     c.prepare("SELECT time_ms FROM copy_events INDEXED BY event_time LIMIT 0")?;
+    c.prepare("SELECT id FROM contents INDEXED BY content_dedupe WHERE dedupe_key=x'' LIMIT 0")?;
     Ok(())
 }
 
@@ -413,4 +414,29 @@ pub fn number(row: &Row<'_>, index: usize) -> rusqlite::Result<usize> {
     row.get::<_, i64>(index)?
         .try_into()
         .map_err(|_| rusqlite::Error::InvalidQuery)
+}
+
+/// 按库里的格式行算判重键（迁移回填、导入备份时用），和采集时的 `Content::dedupe_key` 结果一致。
+pub fn dedupe_key(c: &Connection, id: i64, kind: &str) -> Result<Option<Fingerprint>> {
+    let mut formats = c.prepare_cached(
+        "SELECT name,fingerprint,CASE WHEN name=?2 THEN data END FROM formats WHERE content_id=?1",
+    )?;
+    let mut fingerprints = std::collections::HashMap::new();
+    let mut text = None;
+    let mut rows = formats.query(params![id, crate::content::TEXT])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let fingerprint: Vec<u8> = row.get(1)?;
+        if let Some(data) = row.get::<_, Option<Vec<u8>>>(2)? {
+            text = Some(data);
+        }
+        if let Ok(fingerprint) = Fingerprint::try_from(fingerprint.as_slice()) {
+            fingerprints.insert(name, fingerprint);
+        }
+    }
+    Ok(crate::content::dedupe_key(
+        kind,
+        |name| fingerprints.get(name).copied(),
+        text.as_deref(),
+    ))
 }

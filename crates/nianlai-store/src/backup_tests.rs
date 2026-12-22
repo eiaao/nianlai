@@ -198,6 +198,8 @@ fn v3_backup_from_current(store: &Store, out: &Temp, name: &str) -> PathBuf {
          ALTER TABLE copy_events_v3 RENAME TO copy_events;
          CREATE INDEX event_content ON copy_events(content_id,time_ms,id);
          ALTER TABLE formats DROP COLUMN external;
+         DROP INDEX content_dedupe;
+         ALTER TABLE contents DROP COLUMN dedupe_key;
          PRAGMA user_version=3;
          COMMIT;
          PRAGMA foreign_keys=ON;

@@ -110,6 +110,17 @@ impl Content {
         })
     }
 
+    /// 判重键：键相同的内容在历史里只留一条（新复制的那条，旧的并进来）。
+    /// 文字只看纯文本（统一换行、去掉首尾空白），附带的网页、RTF 等格式不参与；
+    /// 文件看路径列表；图片看图片数据本身。拿不出键（比如只有空白）时为 None，只按完整指纹去重。
+    pub fn dedupe_key(&self) -> Option<Fingerprint> {
+        dedupe_key(
+            self.kind,
+            |name| self.formats.get(name).map(|format| format.fingerprint),
+            self.raw(TEXT),
+        )
+    }
+
     pub fn raw(&self, name: &str) -> Option<&[u8]> {
         match &self.formats.get(name)?.data {
             Data::Bytes(bytes) => Some(bytes),
@@ -229,6 +240,45 @@ impl Content {
                         .collect()
                 })
                 .unwrap_or_else(|| "富文本（无纯文本预览）".into());
+        }
+    }
+}
+
+/// 图片取键的格式顺序：同一张图优先用 PNG 的数据。
+const IMAGE_KEY_FORMATS: [&str; 3] = [PNG, DIBV5, DIB];
+
+/// 判重键的计算，采集（`Content::dedupe_key`）和按库里格式行回填（`schema::dedupe_key`）共用。
+/// `fingerprint` 给出某个格式的指纹，`text` 是 CF_UNICODETEXT 的原始字节（UTF-16LE）。
+pub fn dedupe_key(
+    kind: &str,
+    fingerprint: impl Fn(&str) -> Option<Fingerprint>,
+    text: Option<&[u8]>,
+) -> Option<Fingerprint> {
+    let tagged = |tag: &[u8], body: &[u8]| {
+        let mut hash = crate::hash::Sha256::new();
+        hash.update(b"nianlai\0dedupe\0");
+        hash.update(tag);
+        hash.update(b"\0");
+        hash.update(body);
+        hash.finish()
+    };
+    match kind {
+        "文件" => fingerprint(FILES).map(|value| tagged(b"files", &value)),
+        "图片" => IMAGE_KEY_FORMATS
+            .iter()
+            .find_map(|name| fingerprint(name))
+            .map(|value| tagged(b"image", &value)),
+        _ => {
+            let units: Vec<u16> = text?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .take_while(|unit| *unit != 0)
+                .collect();
+            let text = String::from_utf16_lossy(&units).replace("\r\n", "\n");
+            let text = text.trim();
+            (!text.is_empty()).then(|| tagged(b"text", text.as_bytes()))
         }
     }
 }

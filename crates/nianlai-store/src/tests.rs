@@ -455,7 +455,7 @@ fn echo_expiry_stale_wrap_skips_and_reuse_preserve_events() {
     );
     assert_eq!(ingest(&store, text("旧"), u32::MAX, at).outcome, "stale");
     store.skipped_sequence(1).unwrap();
-    assert_eq!(ingest(&store, rich("测试"), 2, at).outcome, "saved");
+    assert_eq!(ingest(&store, rich("另一段"), 2, at).outcome, "saved");
     store.reuse(1, 100).unwrap();
     assert_eq!(store.cache().items[0].id, 1);
     assert_eq!(check(&temp.0).unwrap().events, 3);
@@ -1948,4 +1948,137 @@ fn cleanup_candidates_skip_favorites_and_count_from_newest() {
     assert_eq!(pick(None, None, Some(450)), [ids[3], ids[0]]);
     assert_eq!(pick(Some(6), Some(1), None), [ids[4], ids[3], ids[0]]);
     assert!(pick(Some(0), Some(100), Some(u64::MAX)).is_empty());
+}
+
+fn from_app(sequence: u32, at: Instant, pid: u32) -> CopyEvent {
+    CopyEvent {
+        owner_process: format!("app{pid}.exe"),
+        owner_pid: pid,
+        ..event(sequence, at)
+    }
+}
+
+// 判重键：同一段文字从别的应用复制（附带格式不同、首尾空白不同），历史里只留最新这条。
+#[test]
+fn same_text_from_another_app_replaces_the_older_copy() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    store
+        .ingest(text("  你好\r\n世界\r\n"), from_app(1, at, 1), false, at)
+        .unwrap();
+    store.set_favorite(1, true).unwrap();
+    for i in 2..=5 {
+        store
+            .ingest(text(&format!("第{i}条")), from_app(i, at, 1), false, at)
+            .unwrap();
+    }
+    let later = at + Duration::from_secs(5);
+    let result = store
+        .ingest(rich("你好\n世界"), from_app(6, later, 2), false, later)
+        .unwrap();
+    assert_eq!(result.outcome, "saved");
+    let id = result.record_id.unwrap();
+    assert_ne!(id, 1);
+    let cache = store.cache();
+    assert_eq!(cache.total, 5);
+    assert_eq!(cache.items[0].id, id);
+    assert_eq!(cache.items[0].kind, "富文本");
+    assert_eq!(cache.items[0].copy_count, 2);
+    assert!(cache.items[0].favorite, "收藏随合并挪到新的这条");
+    assert!(cache.items.iter().all(|item| item.id != 1));
+    let reader = store.reader().unwrap();
+    assert!(reader.content(1).unwrap().is_none());
+    assert_eq!(reader.favorites().unwrap().len(), 1);
+    assert_eq!(check(&temp.0).unwrap().events, 6);
+    // 只有空白的文字没有判重键，只按完整内容去重。
+    store
+        .ingest(text(" "), from_app(7, later, 1), false, later)
+        .unwrap();
+    store
+        .ingest(text("\n"), from_app(8, later, 2), false, later)
+        .unwrap();
+    assert_eq!(store.cache().total, 7);
+}
+
+#[test]
+fn same_files_or_image_with_other_formats_keep_one_copy() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let with = |base: (&str, Data), extra: &[u8]| {
+        Content::new(
+            BTreeMap::from([
+                (base.0.into(), base.1),
+                ("Shell IDList Array".into(), Data::Bytes(extra.into())),
+            ]),
+            sha256,
+        )
+        .unwrap()
+    };
+    let files = || (FILES, Data::Files(vec!["C:/资料/a.txt".into()].into()));
+    let image = || ("PNG", Data::Bytes(vec![9; 64].into()));
+    store
+        .ingest(with(files(), b"1"), from_app(1, at, 1), false, at)
+        .unwrap();
+    store
+        .ingest(with(image(), b"1"), from_app(2, at, 1), false, at)
+        .unwrap();
+    let later = at + Duration::from_secs(5);
+    store
+        .ingest(with(files(), b"2"), from_app(3, later, 2), false, later)
+        .unwrap();
+    store
+        .ingest(with(image(), b"2"), from_app(4, later, 2), false, later)
+        .unwrap();
+    let cache = store.cache();
+    assert_eq!(cache.total, 2);
+    assert_eq!(cache.items[0].kind, "图片");
+    assert_eq!(cache.items[1].kind, "文件");
+    assert!(cache.items.iter().all(|item| item.copy_count == 2));
+}
+
+// 升级前留下的重复（同键多条）不主动清理，下次复制到同样的内容时一起并掉。
+#[test]
+fn existing_duplicates_are_folded_on_the_next_copy() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let at = Instant::now();
+    let c = writable(&temp.0.join("history.db")).unwrap();
+    store
+        .ingest(text("甲"), from_app(1, at, 1), false, at)
+        .unwrap();
+    c.execute("UPDATE contents SET dedupe_key=NULL", [])
+        .unwrap();
+    store
+        .ingest(rich(" 甲 "), from_app(2, at, 2), false, at)
+        .unwrap();
+    // 模拟 v6 迁移的回填：两条都补上键，但还留着两条。
+    let rows: Vec<(i64, String)> = c
+        .prepare("SELECT id,kind FROM contents")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for (id, kind) in rows {
+        let key = schema::dedupe_key(&c, id, &kind).unwrap().unwrap();
+        c.execute(
+            "UPDATE contents SET dedupe_key=?2 WHERE id=?1",
+            rusqlite::params![id, key.as_slice()],
+        )
+        .unwrap();
+    }
+    assert_eq!(store.cache().total, 2);
+    let later = at + Duration::from_secs(5);
+    let result = store
+        .ingest(text("甲"), from_app(3, later, 3), false, later)
+        .unwrap();
+    assert_eq!(result.outcome, "duplicate");
+    let cache = store.cache();
+    assert_eq!(cache.total, 1);
+    assert_eq!(cache.items[0].id, 1);
+    assert_eq!(cache.items[0].copy_count, 3);
+    drop(store);
+    assert_eq!(temp.store().cache().total, 1);
 }
