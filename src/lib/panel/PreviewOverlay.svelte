@@ -27,6 +27,7 @@
           <button type="button" tabindex="-1" class:on={panel.previewZoom === "original"} onpointerdown={(event) => event.preventDefault()} onclick={() => { panel.previewZoom = "original"; }}>原图</button>
         </span>
       {/if}
+      {#if panel.canEdit(panel.currentItem)}<button class="edit" type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.startEdit}>编辑 <kbd>{keyLabel("Ctrl+E")}</kbd></button>{/if}
       <button class="close" type="button" tabindex="-1" aria-label="合上看全" title={`合上（${keyLabel("Tab")} / ${keyLabel("Esc")}）`} onpointerdown={(event) => event.preventDefault()} onclick={() => { panel.previewOpen = false; }}>×</button>
     </header>
     <div class="overlay-scroll"><Preview {panel} item={panel.currentItem} expanded /></div>
@@ -54,7 +55,10 @@
   .zoom button { height: 24px; padding: 0 8px; border: 0; background: transparent; color: var(--hand-ink-2); font-size: 12px; }
   .zoom button.on { background: var(--hand-card-back); color: var(--hand-ink); }
   .close { width: 28px; height: 28px; margin-left: auto; border: 0; background: transparent; color: var(--hand-ink-3); font-size: 20px; }
-  .zoom + .close { margin-left: 0; }
+  .zoom + .close, .edit + .close { margin-left: 0; }
+  .edit { height: 24px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; box-shadow: inset 0 0 0 1px var(--hand-line); color: var(--hand-ink-2); font-size: 12px; }
+  .edit kbd { margin-left: 2px; color: var(--hand-ink-3); font: inherit; font-size: 11px; }
+  .edit:hover { background: var(--hand-card-back); }
   .overlay-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; scrollbar-width: thin; scrollbar-color: var(--hand-line) transparent; }
   footer { min-height: 36px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 16px; border-top: 1px solid var(--hand-line); color: var(--hand-ink-2); font-size: 12px; }
   footer span { display: flex; align-items: center; gap: 4px; white-space: nowrap; }

@@ -545,7 +545,7 @@ fn trash_delete_restore_and_purge_work_on_the_memory_store() {
     assert_eq!(ids(&history), [b]);
     assert_eq!(history.snapshot().total, 1);
     assert_eq!(history.trash().unwrap()[0].item.id, a);
-    assert_eq!(history.undo_delete().unwrap().unwrap().id, a);
+    assert_eq!(history.undo().unwrap().unwrap().item.id, a);
     assert_eq!(history.snapshot().total, 2);
     assert!(history.delete(a).unwrap());
     assert_eq!(history.purge(None).unwrap(), 1);

@@ -87,7 +87,7 @@ export type CaptureSettings = {
 };
 export type Placement = "caret" | "mouse" | "center";
 export type ClickAction = "paste" | "copy" | "text" | "none";
-export type InteractionSettings = { placement: Placement; click: ClickAction; middle_click: ClickAction };
+export type InteractionSettings = { placement: Placement; click: ClickAction; middle_click: ClickAction; trim_paste?: boolean };
 export type SensitiveRule = { id: string; label: string; example: string; default_on: boolean };
 export type CaptureState = { paused: boolean; ignore_next: boolean; rules: SensitiveRule[]; default_excluded_apps: string[] };
 export type SnapshotReason = "daily" | "upgrade" | "manual" | "before_restore";
@@ -144,7 +144,10 @@ export type ForegroundRevision = SessionEvent & { revision: number };
 export type PanelKey = SessionEvent & { key: string };
 export type PanelMode = SessionEvent & { mode: "search" };
 export type PanelError = SessionEvent & { message: string; manualHint?: boolean; close_only?: boolean };
-export type PasteMode = "paste" | "copy" | "text";
+/** 编辑框里的处理按钮：去换行、去首尾空格、转大写、转小写。 */
+export type TextTransform = "flat" | "trim" | "upper" | "lower";
+/** flat 是去换行粘贴；type 是逐字键入：不发粘贴键，把文字一个个打进去。 */
+export type PasteMode = "paste" | "copy" | "text" | "flat" | "type";
 export type QueueState = SessionEvent & {
   remaining: number;
   total: number;
@@ -197,7 +200,14 @@ export const reorderFavorites = (ids: number[]) => invoke<HistoryItem[]>("reorde
 export const setFavoriteLabel = (id: number, title: string, note: string) => invoke<HistoryItem>("set_favorite_label", { id, title, note });
 // Delete 先挂起、撤销窗口（后端 UNDO_WINDOW，4 秒）后才真删；收藏的返回 false。
 export const deleteItem = (id: number) => invoke<boolean>("delete_item", { id });
-export const undoDelete = () => invoke<HistoryItem | null>("undo_delete");
+export const deleteItems = (ids: number[]) => invoke<number[]>("delete_items", { ids });
+export const setFavorites = (ids: number[], favorite: boolean) => invoke<HistoryItem[]>("set_favorites", { ids, favorite });
+export type EditedItem = { item: HistoryItem; removed: number[]; changed: boolean };
+export const editItem = (id: number, text: string) => invoke<EditedItem | null>("edit_item", { id, text });
+export const transformText = (text: string, transform: TextTransform) => invoke<string>("transform_text", { text, transform });
+/** 撤销最近一次删除（可能是几条）或编辑；item 是恢复的（第一）条。 */
+export type Undone = { item: HistoryItem; count: number; edited: boolean };
+export const undoDelete = () => invoke<Undone | null>("undo_delete");
 export const getTrash = () => invoke<TrashItem[]>("get_trash");
 export const restoreItem = (id: number) => invoke<HistoryItem | null>("restore_item", { id });
 export const purgeItems = (ids: number[] | null) => invoke<number>("purge_items", { ids });

@@ -7,7 +7,10 @@ use crate::{
         keys::Table,
         outcome::Outcome,
         queue::{Stamp, Stop},
-        request::{self, Callbacks, MODIFIER_GRACE, Mode, Request, RestorePolicy},
+        request::{
+            self, Callbacks, MODIFIER_GRACE, Mode, Request, RestorePolicy, Stroke, TYPE_LIMIT,
+            strokes,
+        },
     },
     platform::{ReplayKey, hash::sha256, key_state},
 };
@@ -163,9 +166,14 @@ pub fn execute(
         exports,
         sha256,
     );
+    written = as_text::trimmed(&written, request.mode, sha256);
     if request.text_separator {
         written = as_text::append_separator(&written, Separator::Newline, sha256);
     }
+    let too_long = request.mode == Mode::Type
+        && written
+            .raw(crate::history::content::TEXT)
+            .is_none_or(|bytes| bytes.len() / 2 > TYPE_LIMIT);
     let mut backend = Paste {
         app,
         request: &request,
@@ -183,6 +191,8 @@ pub fn execute(
         Some("target_is_self")
     } else if !ax::accessibility_status() {
         Some("mac_accessibility_required")
+    } else if too_long {
+        Some("type_too_long")
     } else {
         request.copy_only_reason
     };
@@ -225,6 +235,65 @@ struct Paste<'a> {
     callbacks: Callbacks<'a>,
     publication: Option<Stamp>,
     report: Value,
+}
+
+/// 逐字键入：系统一次最多认 20 个 UTF-16 单元；段间停一下，免得目标来不及收。
+const TYPE_CHUNK: usize = 16;
+const TYPE_PAUSE: Duration = Duration::from_millis(12);
+
+impl Paste<'_> {
+    // 分段键入，每段之前重新核对窗口、许可和修饰键；中途变了就停，已打出去的不重来。
+    fn type_text(&mut self) -> Result<Submission, &'static str> {
+        let source =
+            CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|()| "send_failed")?;
+        let text = self.written.text_value().unwrap_or_default();
+        let steps = strokes(&text, TYPE_CHUNK);
+        let mut sent = 0;
+        let mut stopped = None;
+        for step in &steps {
+            if sent > 0 {
+                std::thread::sleep(TYPE_PAUSE);
+                if let Err(reason) = self.check_before_publish() {
+                    stopped = Some(reason);
+                    break;
+                }
+                if !modifiers_released() {
+                    stopped = Some("generic_modifiers_held");
+                    break;
+                }
+            }
+            let (key, units): (u16, &[u16]) = match step {
+                Stroke::Text(units) => (0, units),
+                Stroke::Enter => (36, &[]),
+                Stroke::Tab => (48, &[]),
+            };
+            let (Ok(down), Ok(up)) = (
+                CGEvent::new_keyboard_event(source.clone(), key, true),
+                CGEvent::new_keyboard_event(source.clone(), key, false),
+            ) else {
+                stopped = Some("send_failed");
+                break;
+            };
+            for event in [&down, &up] {
+                event.set_flags(CGEventFlags::CGEventFlagNull);
+                if !units.is_empty() {
+                    event.set_string_from_utf16_unchecked(units);
+                }
+            }
+            down.post(CGEventTapLocation::HID);
+            up.post(CGEventTapLocation::HID);
+            sent += 1;
+        }
+        self.report["typing"] = json!({"steps":steps.len(),"sent":sent,"stopped":stopped});
+        match stopped {
+            None if sent > 0 => {
+                (self.callbacks.on_sent)();
+                Ok(Submission::Sent)
+            }
+            _ if sent > 0 => Ok(Submission::Unknown),
+            _ => Ok(Submission::Refused),
+        }
+    }
 }
 
 impl Backend for Paste<'_> {
@@ -353,6 +422,9 @@ impl Backend for Paste<'_> {
         }
         if !modifiers_released() {
             return Err("generic_modifiers_held");
+        }
+        if request.mode == Mode::Type {
+            return self.type_text();
         }
         // CGEventPost 没有送达回执，发布一次只记 sent。
         down.post(CGEventTapLocation::HID);

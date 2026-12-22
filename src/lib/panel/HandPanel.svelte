@@ -6,6 +6,7 @@
   import HandCard from "./HandCard.svelte";
   import SearchBox from "./SearchBox.svelte";
   import PreviewOverlay from "./PreviewOverlay.svelte";
+  import EditOverlay from "./EditOverlay.svelte";
   import Preview from "./Preview.svelte";
   import RecordBanner from "./RecordBanner.svelte";
   import Footer from "./Footer.svelte";
@@ -44,11 +45,11 @@
   // 切换结果集立即卸载旧行。退出动画会让首次查询复用的 keyed 行滞留在不可见的分支中。
   // 按键提示只有一处：列表底部；只列当前能用的键。
   const toast = $derived(!!(panel.feedback || panel.notice || panel.undo || panel.message || panel.holdDelete?.phase === "hint"));
-  const showHint = $derived(panel.handSource.length > 0 && !panel.previewOpen && !panel.dragging && !toast && !panel.imeActive && !panel.searchPending);
+  const showHint = $derived(panel.handSource.length > 0 && !panel.previewOpen && !panel.editing && !panel.dragging && !toast && !panel.imeActive && !panel.searchPending);
 
   let wheelSum = 0;
   function wheel(event: WheelEvent) {
-    if (panel.menu || panel.filterOpen) return;
+    if (panel.menu || panel.filterOpen || panel.editing) return;
     wheelSum += event.deltaY || event.deltaX;
     if (Math.abs(wheelSum) < 50) return;
     const direction = wheelSum > 0 ? 1 : -1;
@@ -119,6 +120,10 @@
     {#if panel.stack.length}
       <div class="stack" data-hit>
         <span>已选 <b>{panel.stack.length}</b> 条</span>
+        <p>
+          <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => void panel.favoriteStack()}>{panel.stack.every((item) => item.favorite) ? "取消收藏" : "收藏"}<kbd>{keyLabel("Ctrl+D")}</kbd></button>
+          <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => void panel.deleteStack()}>删除{#if panel.mode === "search"}<kbd>{keyLabel("Ctrl+Del")}</kbd>{:else if !isMac}<kbd>Delete</kbd>{/if}</button>
+        </p>
         {#each panel.stack.slice(-6) as item, index (item.id)}<div><em>{panel.stack.length - Math.min(6, panel.stack.length) + index + 1}</em>{cardLabel(item)}</div>{/each}
       </div>
     {/if}
@@ -126,14 +131,14 @@
     {#if showHint}
       <div class="hint" data-hit style={`translate:${ORIGIN_X + ROW_X + 4}px ${ORIGIN_Y + COMP_H - 38}px`}>
         {#if panel.stack.length}
-          {#if panel.heldModifier === "ctrl"}{@render keys(["Ctrl", "↵"], "按纯文本一起粘贴")}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], "逐张放")}{/if}
-          {:else}{@render keys(["↵"], "一起粘贴")}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], "逐张放")}{/if}{#if panel.mode === "quick"}{@render keys(["Backspace"], "放回一张")}{/if}{/if}
+          {#if panel.heldModifier === "ctrl"}{@render keys(["Ctrl", "↵"], "按纯文本一起粘贴")}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], "逐张放")}{/if}{@render keys(["Ctrl", "D"], "收藏已选")}
+          {:else}{@render keys(["↵"], "一起粘贴")}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], "逐张放")}{/if}{#if panel.mode === "quick"}{@render keys(["Backspace"], "放回一张")}{#if !isMac}{@render keys(["Delete"], "删除已选")}{/if}{/if}{/if}
         {:else if panel.currentItem?.action}
           {@render keys(["↵"], "打开设置")}{@render keys(["Esc"], "清空搜索")}
         {:else if panel.heldModifier === "shift"}
           {@render keys(["Shift", "↵"], "只复制这一张，不粘贴")}
         {:else if panel.heldModifier === "ctrl"}
-          {#if panel.mode === "search"}{@render keys(["Ctrl", "1–7"], "取用对应条目")}{/if}{@render keys(["Ctrl", "↵"], "纯文本")}{@render keys(["Ctrl", "D"], panel.currentItem?.favorite ? "取消收藏" : "设为收藏")}{#if panel.undo}{@render keys(["Ctrl", "Z"], "撤销删除")}{/if}
+          {#if panel.mode === "search"}{@render keys(["Ctrl", "1–7"], "取用对应条目")}{/if}{@render keys(["Ctrl", "↵"], "纯文本")}{@render keys(["Ctrl", "D"], panel.currentItem?.favorite ? "取消收藏" : "设为收藏")}{#if panel.canEdit(panel.currentItem)}{@render keys(["Ctrl", "E"], "编辑")}{@render keys(["Ctrl", "J"], "去换行粘贴")}{/if}{#if panel.undo}{@render keys(["Ctrl", "Z"], "撤销删除")}{/if}
         {:else if panel.mode === "search"}
           {@render keys(["↑", "↓"], "选择")}{@render keys(["↵"], panel.pasteLabel)}{@render keys(["Ctrl", "1–7"], "取用")}{@render keys(["Tab"], "看全")}{@render keys(["Esc"], panel.searching ? "清空" : panel.stack.length ? "清空已选" : "收起")}
         {:else}
@@ -149,6 +154,7 @@
     {/if}
     <PanelTools {panel} />
     <PreviewOverlay {panel} />
+    <EditOverlay {panel} />
   {:else if panel.interaction === "passive"}
     <div class="passive-card" data-hit><Preview {panel} item={panel.currentItem} compact /></div>
     <div class="toast passive" style="left:480px;top:445px"><Footer {panel} /></div>
@@ -184,6 +190,10 @@
   .stack > span { color: var(--hand-ink-2); font-size: 12px; }
   .stack > span b { color: var(--hand-seal); }
   .stack > div { height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 6px; overflow: hidden; border-radius: 6px; background: var(--hand-paper); box-shadow: 0 0 0 1px var(--hand-line); font-size: 12px; white-space: nowrap; }
+  .stack p { display: grid; gap: 4px; margin: 0; }
+  .stack p button { display: flex; align-items: center; justify-content: space-between; height: 24px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--hand-paper); box-shadow: 0 0 0 1px var(--hand-line); color: var(--hand-seal); font-size: 12px; white-space: nowrap; }
+  .stack p kbd { color: var(--hand-ink-3); font: inherit; font-size: 10px; }
+  .stack p button:hover { background: var(--hand-card-back); }
   .stack em { color: var(--hand-ink-3); font-style: normal; }
   .hint { z-index: 120; height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 4px; color: var(--hand-ink-2); font-size: 12px; white-space: nowrap; }
   .hint span { display: inline-flex; align-items: center; gap: 4px; }

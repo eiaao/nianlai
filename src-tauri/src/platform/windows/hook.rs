@@ -712,6 +712,10 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             Some("Ctrl+Enter")
         } else if mods == Modifiers::CONTROL && vk == 0x44 {
             Some("Ctrl+D")
+        } else if mods == Modifiers::CONTROL && vk == 0x45 {
+            Some("Ctrl+E")
+        } else if mods == Modifiers::CONTROL && vk == 0x4A {
+            Some("Ctrl+J")
         } else if mods == Modifiers::CONTROL && vk == 0x5A {
             Some("Ctrl+Z")
         } else if mods == Modifiers::CONTROL
@@ -738,6 +742,8 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                     | "Ctrl+Shift+Enter"
                     | "Ctrl+Enter"
                     | "Ctrl+D"
+                    | "Ctrl+E"
+                    | "Ctrl+J"
                     | "Ctrl+Z"
                     | "Ctrl+C"
                     | "Z"

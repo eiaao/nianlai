@@ -1,6 +1,6 @@
 <script lang="ts">
   import { sourceName } from "../cards";
-  import { displayHotkey, keyLabel } from "../platform";
+  import { displayHotkey, isMac, keyLabel } from "../platform";
   import type { PanelState } from "../state.svelte";
   import type { PasteMode } from "../ipc";
 
@@ -45,8 +45,14 @@
     closePopups();
     void panel.choose(panel.selected, mode, event);
   }
+  const manual = $derived(panel.mode === "search" && panel.manualPaste);
+  const textual = $derived(panel.canEdit(panel.currentItem));
   function keepFocus(event: PointerEvent) { event.preventDefault(); }
 </script>
+
+{#snippet action(label: string, keys: string, run: (event: MouseEvent) => void, title?: string)}
+  <button type="button" tabindex="-1" {title} onpointerdown={keepFocus} onclick={run}>{label}{#if keys}<kbd>{keyLabel(keys)}</kbd>{/if}</button>
+{/snippet}
 
 <svelte:window onblur={closePopups} />
 {#if panel.menu || panel.filterOpen}
@@ -81,15 +87,18 @@
   </section>
 {:else if panel.menu && panel.currentItem?.id === panel.menu.id}
   <section class="tools actions" aria-label="条目操作" data-hit style:left={panel.menu.x + "px"} style:top={panel.menu.y + "px"}>
-    <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={(e) => useRow("paste", e)}>{panel.pasteLabel}</button>
-    <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={(e) => useRow("copy", e)}>只复制</button>
-    {#if panel.currentItem.kind === "文本" || panel.currentItem.kind === "富文本"}
-      <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={(e) => useRow("text", e)}>{panel.mode === "search" && panel.manualPaste ? "复制纯文本" : "粘贴为纯文本"}</button>
+    {@render action(panel.pasteLabel, "↵", (e) => useRow("paste", e))}
+    {@render action("只复制", "Shift+↵", (e) => useRow("copy", e))}
+    {#if textual}
+      {@render action(manual ? "复制纯文本" : "粘贴为纯文本", "Ctrl+↵", (e) => useRow("text", e))}
+      {@render action(manual ? "去换行后复制" : "去换行粘贴", "Ctrl+J", (e) => useRow("flat", e))}
+      {#if !manual}{@render action("逐字键入", "", (e) => useRow("type", e), "不用粘贴，一个字一个字打进去。适合远程桌面和禁止粘贴的输入框；换行会按回车")}{/if}
+      {@render action("编辑", "Ctrl+E", () => { closePopups(); panel.startEdit(); })}
     {/if}
-    <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={() => { closePopups(); panel.togglePreview(); }}>看全</button>
-    <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={() => { const id = panel.menu!.id; closePopups(); void panel.toggleFavorite(id); }}>{panel.currentItem.favorite ? "取消收藏" : "收藏"}</button>
+    {@render action("看全", "Tab", () => { closePopups(); panel.togglePreview(); })}
+    {@render action(panel.currentItem.favorite ? "取消收藏" : "收藏", panel.stack.length ? "" : "Ctrl+D", () => { const id = panel.menu!.id; closePopups(); void panel.toggleFavorite(id); })}
     {#if !panel.currentItem.favorite}
-      <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={() => { closePopups(); panel.pressDelete(); }}>移到回收站</button>
+      {@render action("移到回收站", panel.stack.length ? "" : panel.mode === "search" ? "Ctrl+Del" : isMac ? "Backspace" : "Delete", () => { closePopups(); panel.deleteItem(); })}
     {/if}
   </section>
 {/if}
@@ -133,8 +142,9 @@
   .filters button { max-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   footer { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--hand-line); }
   footer span { flex: 1; font-size: 12px; color: var(--hand-ink-3); }
-  .actions { display: grid; width: 160px; }
-  .actions button { text-align: left; height: 30px; }
+  .actions { display: grid; width: 200px; }
+  .actions button { display: flex; align-items: center; justify-content: space-between; height: 30px; text-align: left; }
+  .actions kbd { color: var(--hand-ink-3); font: inherit; font-size: 11px; }
   .tips { left: 112px; top: 482px; width: 616px; display: flex; align-items: center; padding: 4px 8px 4px 14px; color: var(--hand-ink-2); font-size: 12px; }
   .tips label { display: flex; align-items: center; gap: 5px; padding: 0 6px; }
   .tips input { margin: 0; accent-color: var(--hand-seal); }

@@ -1347,7 +1347,11 @@ impl Panel {
         // 手牌隐藏但 WebView 继续醒着，队列进度和取消入口仍实时更新。
         self.emit("panel:hidden", json!({"queue":true}));
         self.emit_queue();
-        self.log(logger, "queue_started", json!({"total":total,"automatic":automatic,"mode":match mode { PasteMode::Paste => "paste", PasteMode::Copy => "copy", PasteMode::Text => "text" }}));
+        self.log(
+            logger,
+            "queue_started",
+            json!({"total":total,"automatic":automatic,"mode":mode.name()}),
+        );
         if automatic && (returned || cfg!(target_os = "macos")) {
             self.begin_queue_item(app, logger)?;
         }

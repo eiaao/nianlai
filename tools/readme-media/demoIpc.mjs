@@ -80,7 +80,7 @@ function emit(name, payload = {}) {
 }
 
 export async function invoke(command, args = {}) {
-  if (scenario && ["paste_item", "start_queue", "set_favorite", "delete_item", "undo_delete", "open_settings"].includes(command)) {
+  if (scenario && ["paste_item", "start_queue", "set_favorite", "delete_item", "delete_items", "set_favorites", "edit_item", "undo_delete", "open_settings"].includes(command)) {
     calls.push({ command, ...clone(args) });
   }
   switch (command) {
@@ -104,8 +104,20 @@ export async function invoke(command, args = {}) {
       if (!deleted.length) return null;
       const [index, entry] = deleted.pop();
       all.splice(index, 0, entry);
-      return clone(entry);
+      return { item: clone(entry), count: 1, edited: false };
     }
+    case "delete_items": {
+      const removed = args.ids.filter((id) => all.some((item) => item.id === id && !item.favorite));
+      for (const id of removed) { const index = all.findIndex((item) => item.id === id); deleted.push([index, all.splice(index, 1)[0]]); }
+      return removed;
+    }
+    case "edit_item": {
+      const entry = all.find((item) => item.id === args.id);
+      if (!entry) return null;
+      entry.preview = args.text; entry.kind = "文本";
+      return { item: clone(entry), removed: [], changed: true };
+    }
+    case "transform_text": return args.transform === "upper" ? args.text.toUpperCase() : args.text.split(/\n+/).map((line) => line.trim()).join("");
     case "get_settings": return clone(settings);
     case "set_settings": settings = merge(settings, clone(args.settings)); emit("settings:changed", clone(settings)); return clone(settings);
     case "get_history": return history();

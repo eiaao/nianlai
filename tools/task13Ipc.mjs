@@ -125,7 +125,7 @@ export async function invoke(command, args = {}) {
       if (!restored) return null;
       history.items = [clone(restored), ...history.items];
       history.total += 1;
-      return clone(restored);
+      return { item: clone(restored), count: 1, edited: false };
     }
     case "get_full_text": return { text: "不应读取新手牌", total: 7, shown: 7 };
     case "get_image": return null;

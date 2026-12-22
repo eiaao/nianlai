@@ -17,6 +17,8 @@ const NOTICE_MS = 2600;
 const UNDO_MS = 5000;
 // 选中项离列表末尾不到这么多条时，接着取下一页（最近列表和搜索结果都一样）。
 const LOAD_AHEAD = 40;
+// 右键菜单里标出的快捷键（Delete 由钩子拆成按下和松开）。
+const MENU_KEYS = new Set(["Enter", "Shift+Enter", "Ctrl+Enter", "Ctrl+J", "Ctrl+E", "Ctrl+D", "Tab", "Delete:down"]);
 /** 先放 first，再接上 rest 里还没出现过的条目。 */
 function mergeById(first: HistoryItem[], rest: HistoryItem[]) {
   if (!rest.length) return first;
@@ -35,7 +37,7 @@ function deleteLabel(item: HistoryItem) {
   return text.length > 16 ? `${text.slice(0, 16).join("")}…` : text.join("") || "1 条记录";
 }
 // 鼠标点条目的行为（M2-8）；“none”只选中该条。本地实现，原因同 applySettings：单文件 Node 回归不经打包器。
-type MouseAction = PasteMode | "none";
+type MouseAction = "paste" | "copy" | "text" | "none";
 type MouseActions = { click: MouseAction; middle: MouseAction };
 const DEFAULT_MOUSE_ACTIONS: MouseActions = { click: "paste", middle: "text" };
 const isMouseAction = (value: unknown): value is MouseAction => value === "paste" || value === "copy" || value === "text" || value === "none";
@@ -73,7 +75,13 @@ export class PanelState {
   favorites = $state<HistoryItem[]>([]);
   favoritePending = $state<number | null>(null);
   // 刚删除的那一条，页脚显示撤销提示用；撤销本身由后端按删除顺序恢复，跨呼出有效。
-  undo = $state<{ id: number; session: number; label: string; startedAt: number; duration: number } | null>(null);
+  undo = $state<{ id: number; session: number; label: string; text?: string; startedAt: number; duration: number } | null>(null);
+  // 正在编辑的那一条。编辑借用搜索模式的键盘焦点（面板只有这时才真正拿到前台），编辑框开着时面板的按键都不生效。
+  editing = $state<{ id: number; rich: boolean; loading: boolean; busy: boolean; original: string; text: string; error: string; leaving: boolean } | null>(null);
+  // 从快速模式点“编辑”时，先等面板进入搜索模式拿到焦点。
+  private editPending: { id: number; session: number } | null = null;
+  // 没保存面板就收起了：留着草稿，下次编辑同一条（原文没变）时放回来。
+  private draft: { id: number; original: string; text: string } | null = null;
   // 删除常用要按住 Delete：holding 时条目上走进度，提前松开转成 hint 提示一会儿。
   holdDelete = $state<{ id: number; session: number; phase: "holding" | "hint"; keys: string; startedAt: number; duration: number; leaving?: boolean } | null>(null);
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
@@ -148,7 +156,7 @@ export class PanelState {
   // 在真实面板确认可见行与提交对象一致。仅有状态层的测试不挂载 DOM。
   rowVisible?: (id: number) => boolean;
   private canUseRow(item: HistoryItem) {
-    return !this.imeActive && !this.searchPending && !this.searchFailed
+    return !this.editing && !this.imeActive && !this.searchPending && !this.searchFailed
       && (!this.rowVisible || this.rowVisible(item.id));
   }
   // 本次呼出的“现在”：时间分组和相对时间在一次呼出里保持稳定。
@@ -591,12 +599,16 @@ export class PanelState {
     const item = this.currentItem;
     if (!this.visible || !this.interactive || this.busy || !item || this.deleting || this.holdDelete?.phase === "holding") return;
     if (item.action || item.guide_id || !this.canUseRow(item) || this.menu || this.filterOpen) return;
+    if (this.stack.length) { void this.deleteStack(); return; }
     if (!item.favorite) { void this.deleteCurrent(); return; }
     const session = this.session;
     this.clearHold();
     this.holdDelete = { id: item.id, session, phase: "holding", keys: keyLabel(this.mode === "search" ? "Ctrl+Delete" : isMac ? "Backspace" : "Delete"), startedAt: Date.now(), duration: HOLD_MS };
     this.holdTimer = setTimeout(() => { this.holdTimer = null; this.finishHold(); }, HOLD_MS);
   };
+
+  /** 右键菜单的删除：只删当前这条，不管有没有已选。 */
+  deleteItem = () => { if (!this.menu && !this.filterOpen) void this.deleteCurrent(); };
 
   // 按满：进度保持铺满，让粉碎从铺满的样子开始；动画结束后再清掉。
   private finishHold() {
@@ -650,10 +662,7 @@ export class PanelState {
       if (this.isTaken(item.id)) this.stack = this.stack.filter((entry) => entry.id !== item.id);
       // 删除后停在原位置（也就是下一条），没有下一条时退到上一条。
       this.selected = Math.max(0, Math.min(index, this.visibleItems.length - 1));
-      this.clearUndo();
-      this.undoShortcut = true;
-      this.undo = { id: item.id, session, label: deleteLabel(item), startedAt: Date.now(), duration: UNDO_MS };
-      this.undoTimer = setTimeout(() => { this.undoTimer = null; this.undo = null; }, UNDO_MS);
+      this.offerUndo(item);
     } catch {
       if (session === this.session && this.visible) this.message = "没删掉，再试一次";
     } finally {
@@ -661,7 +670,219 @@ export class PanelState {
     }
   };
 
-  /** Ctrl+Z：恢复最近删除的一条。不限于这次呼出：后端记着本次运行里的删除顺序，可以连续撤销。 */
+  private offerUndo(item: HistoryItem, text?: string) {
+    this.clearUndo();
+    this.undoShortcut = true;
+    this.undo = { id: item.id, session: this.session, label: deleteLabel(item), ...(text ? { text } : {}), startedAt: Date.now(), duration: UNDO_MS };
+    this.undoTimer = setTimeout(() => { this.undoTimer = null; this.undo = null; }, UNDO_MS);
+  }
+
+  /** 从当前显示的各个列表里去掉这些条目。 */
+  private dropItems(ids: number[]) {
+    const gone = new Set(ids);
+    const keep = (entry: HistoryItem) => !gone.has(entry.id);
+    this.history = { ...this.history, items: this.history.items.filter(keep), total: Math.max(0, this.history.total - ids.length) };
+    this.older = this.older.filter(keep);
+    this.searchItems = this.searchItems.filter(keep);
+    this.favorites = this.favorites.filter(keep);
+    this.stack = this.stack.filter(keep);
+  }
+
+  /** 用新内容替换各个列表里的同一条，顺序不变。 */
+  private patchItems(items: HistoryItem[]) {
+    const fresh = new Map(items.map((item) => [item.id, item]));
+    const patch = (entry: HistoryItem) => fresh.get(entry.id) ?? entry;
+    this.history = { ...this.history, items: this.history.items.map(patch) };
+    this.older = this.older.map(patch);
+    this.searchItems = this.searchItems.map(patch);
+    this.favorites = this.favorites.map(patch);
+    this.stack = this.stack.map(patch);
+  }
+
+  /** 已选的一起删：收藏的不动、留在已选里。一次 Ctrl+Z 全部恢复。 */
+  deleteStack = async () => {
+    if (!this.visible || !this.interactive || this.busy || this.deleting || !this.stack.length || this.editing) return;
+    const session = this.session;
+    const index = this.selected;
+    const picked = this.stack;
+    this.deleting = true;
+    try {
+      const removed = await ipc.deleteItems(picked.map((item) => item.id));
+      if (session !== this.session || !this.visible) return;
+      if (!removed.length) { this.message = "收藏的不会一起删。先取消收藏，或者单独删"; return; }
+      this.message = "";
+      this.previewOpen = false;
+      this.dropItems(removed);
+      if (this.favoritesLoading) void this.refreshFavorites();
+      this.selected = Math.max(0, Math.min(index, this.visibleItems.length - 1));
+      const kept = this.stack.length;
+      this.offerUndo(picked.find((item) => item.id === removed[0]) ?? picked[0],
+        `${removed.length} 条已放进回收站${kept ? `，收藏的 ${kept} 条没删` : ""}`);
+    } catch {
+      if (session === this.session && this.visible) this.message = "没删掉，再试一次";
+    } finally {
+      this.deleting = false;
+    }
+  };
+
+  /** 已选的一起收藏；全都已经收藏时改为一起取消。做完清空已选。 */
+  favoriteStack = async () => {
+    if (!this.visible || !this.interactive || this.busy || this.favoritePending !== null || !this.stack.length || this.editing) return;
+    const session = this.session;
+    const favorite = this.stack.some((item) => !item.favorite);
+    const ids = this.stack.filter((item) => item.favorite !== favorite).map((item) => item.id);
+    const selectedId = this.currentItem?.id;
+    this.favoritePending = ids[0];
+    try {
+      const updated = await ipc.setFavorites(ids, favorite);
+      if (session !== this.session || !this.visible) return;
+      this.favoriteRequest++;
+      this.favoritesLoading = false;
+      this.patchItems(updated);
+      const changed = new Set(updated.map((item) => item.id));
+      if (favorite) this.favorites = [...this.favorites.filter((item) => !changed.has(item.id)), ...updated];
+      else {
+        this.favorites = this.favorites.filter((item) => !changed.has(item.id));
+        // 取消收藏的条目回到“最近”，和单条取消一致。
+        if (this.pinnedIds && this.recentIds) {
+          const back = updated.map((item) => item.id)
+            .filter((id) => !this.recentIds!.includes(id) && this.recentPool.some((entry) => entry.id === id));
+          this.pinnedIds = this.pinnedIds.filter((id) => !changed.has(id));
+          this.recentIds = [...this.recentIds, ...back];
+        }
+        if (!this.favorites.length && !this.searching) this.handList = "recent";
+      }
+      this.stack = [];
+      this.selected = Math.max(0, this.sourceIndex(selectedId));
+      this.message = "";
+      this.showNotice(`${favorite ? "已收藏" : "已取消收藏"} ${updated.length} 条`);
+      void this.refreshFavorites();
+    } catch {
+      if (session === this.session && this.visible) this.message = "没设成收藏，再试一次";
+    } finally {
+      if (session === this.session) this.favoritePending = null;
+    }
+  };
+
+  /** Ctrl+D：有已选时作用于已选，否则作用于当前条。 */
+  private favoriteKey() {
+    this.menu = null;
+    if (this.stack.length) void this.favoriteStack();
+    else if (this.currentItem) void this.toggleFavorite(this.currentItem.id);
+  }
+
+  canEdit = (item: HistoryItem | null) => !!item && !item.action && !item.guide_id && (item.kind === "文本" || item.kind === "富文本");
+
+  /** 编辑当前条。快速模式下面板没有键盘焦点，先进入搜索模式，拿到焦点后再打开编辑框。 */
+  startEdit = () => {
+    const item = this.currentItem;
+    if (!this.visible || !this.interactive || this.busy || this.menu || this.filterOpen || !item) return;
+    if (!this.canEdit(item) || !this.canUseRow(item)) return;
+    if (this.mode === "search") { void this.openEditor(item); return; }
+    this.editPending = { id: item.id, session: this.session };
+    if (this.interaction === "activated") this.requestActivatedSearch();
+    else {
+      const session = this.session;
+      void this.command(() => ipc.startSearch(session), session).then((ok) => { if (!ok) this.editPending = null; });
+    }
+  };
+
+  private openPendingEditor() {
+    const pending = this.editPending;
+    this.editPending = null;
+    if (!pending || pending.session !== this.session) return;
+    const item = this.visibleItems[this.sourceIndex(pending.id)];
+    if (item) void this.openEditor(item);
+  }
+
+  private openEditor = async (item: HistoryItem) => {
+    const session = this.session;
+    this.previewOpen = false;
+    this.clearHold();
+    this.message = "";
+    this.editing = { id: item.id, rich: item.kind === "富文本", loading: true, busy: false, original: "", text: "", error: "", leaving: false };
+    const current = () => session === this.session && this.visible && this.editing?.id === item.id;
+    try {
+      const chunk = await ipc.getFullText(item.id, null);
+      if (!current()) return;
+      if (!chunk) { this.closeEditor(); this.message = "这张已经不在了"; return; }
+      // 编辑框里的换行统一是 \n，保存时由后端按原文的写法写回。
+      const original = chunk.text.replace(/\r\n?/g, "\n");
+      const draft = this.draft?.id === item.id && this.draft.original === original ? this.draft.text : null;
+      this.draft = null;
+      Object.assign(this.editing!, { loading: false, original, text: draft ?? original, error: draft === null ? "" : "已放回上次没保存的修改" });
+    } catch {
+      if (current()) { this.closeEditor(); this.message = "没读出这条，再试一次"; }
+    }
+  };
+
+  private closeEditor() {
+    this.editing = null;
+    if (this.visible && this.mode === "search") this.input?.focus({ preventScroll: true });
+  }
+
+  /** 关掉编辑框。有没保存的改动时第一次只提醒，再来一次才放弃。 */
+  cancelEdit = () => {
+    const editing = this.editing;
+    if (!editing || editing.busy) return;
+    if (!editing.loading && editing.text !== editing.original && !editing.leaving) {
+      editing.leaving = true;
+      editing.error = "还没保存。再按一次放弃修改";
+      return;
+    }
+    this.closeEditor();
+  };
+
+  /** 保存编辑；`paste` 为真时接着粘贴这一条。保存是原地修改，可以用 Ctrl+Z 撤销。 */
+  saveEdit = async (paste: boolean, event?: KeyboardEvent | MouseEvent) => {
+    const editing = this.editing;
+    if (!editing || editing.loading || editing.busy) return;
+    const session = this.session;
+    editing.busy = true;
+    editing.error = "";
+    try {
+      const saved = editing.text === editing.original ? null : await ipc.editItem(editing.id, editing.text);
+      if (session !== this.session || !this.visible || this.editing !== editing) return;
+      if (editing.text !== editing.original && !saved) { editing.error = "这条已经不在了，没有保存"; return; }
+      this.closeEditor();
+      if (saved?.changed) {
+        if (saved.removed.length) this.dropItems(saved.removed);
+        this.patchItems([saved.item]);
+        if (saved.item.favorite) void this.refreshFavorites();
+        this.offerUndo(saved.item, "已保存修改");
+      }
+      const index = this.sourceIndex(editing.id);
+      if (index >= 0) this.selected = index;
+      if (!paste) return;
+      if (index < 0) { this.message = "已保存。这条不在当前列表里，请重新选"; return; }
+      await tick();
+      if (session === this.session && this.visible) await this.choose(index, "paste", event);
+    } catch (error) {
+      if (this.editing === editing) editing.error = typeof error === "string" && error.trim() ? error : "没存上，再试一次";
+    } finally {
+      editing.busy = false;
+    }
+  };
+
+  // 编辑框开着时的按键：只处理保存和退出，其余留给编辑框；拦住 WebView 自带的查找、打印、刷新等。
+  private editorKeydown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (!event.repeat) this.cancelEdit();
+      return;
+    }
+    const command = primary(event) && !event.altKey && !secondary(event);
+    if (command && event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) void this.saveEdit(this.interaction !== "activated", event);
+    } else if (command && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      if (!event.repeat) void this.saveEdit(false);
+    } else if ((command && ["f", "g", "p", "r", "+", "-", "=", "0"].includes(event.key.toLowerCase())) || ["F5", "F7"].includes(event.key)) event.preventDefault();
+  }
+
+  /** Ctrl+Z：撤销最近一次删除或编辑。不限于这次呼出：后端记着本次运行里的删除顺序，可以连续撤销。 */
   undoDelete = async () => {
     if (!this.visible) return;
     // 有意为之：选中新手牌时 Ctrl+Z 不撤销真实删除（刚删完新手牌按 Ctrl+Z，不能意外恢复别的真实牌）。
@@ -670,13 +891,15 @@ export class PanelState {
     const session = this.session;
     this.clearUndo();
     try {
-      const restored = await ipc.undoDelete();
+      const undone = await ipc.undoDelete();
       if (session !== this.session || !this.visible) return;
-      if (!restored) { this.message = "没有能撤销的"; return; }
+      if (!undone) { this.message = "没有能撤销的"; return; }
+      const restored = undone.item;
       const snapshot = await ipc.getHistory();
       if (session !== this.session || !this.visible) return;
       this.history = snapshot;
-      if (restored.favorite) await this.refreshFavorites();
+      this.patchItems([restored]);
+      if (restored.favorite || undone.edited || undone.count > 1) await this.refreshFavorites();
       if (session !== this.session || !this.visible) return;
       if (this.mode === "search") this.searchRevision += 1;
       this.message = "";
@@ -939,6 +1162,8 @@ export class PanelState {
   };
 
   inputBlur = () => {
+    // 焦点是交给编辑框，不是丢了。
+    if (this.editing) return;
     this.clearDomChoice(true);
     if (this.visible && this.interaction === "activated") {
       this.cancelDomFocus();
@@ -1004,6 +1229,7 @@ export class PanelState {
 
   keyup = (event: KeyboardEvent) => {
     this.setModifiers(primary(event), event.shiftKey);
+    if (this.editing) return;
     // Mac 的 ⌘ 组合可能漏发 ⌫ 松开，任一松开都结束删除。
     if ((event.key === "Delete" || (isMac && ["Backspace", "Meta"].includes(event.key))) && event.isTrusted === true) this.releaseDelete();
     if (this.interaction === "close_only") {
@@ -1072,8 +1298,9 @@ export class PanelState {
       if (key.repeat || key.isComposing || key.keyCode === 229 || key.altKey || secondary(key)) return null;
       if (forQueue) {
         // 一叠的普通 Enter / Ctrl+Enter / Ctrl+Shift+Enter 都是有效提交；Shift+Enter 始终只复制单张。
-        if (!(key.key === "Enter" && (!key.shiftKey || primary(key)))) return null;
-      } else if (!(key.key === "Enter" && !(primary(key) && key.shiftKey)) && !(primary(key) && /^[1-7]$/.test(key.key))) return null;
+        if (!(key.key === "Enter" && (!key.shiftKey || primary(key))) && !(primary(key) && !key.shiftKey && key.key.toLowerCase() === "j")) return null;
+      } else if (!(key.key === "Enter" && !(primary(key) && key.shiftKey)) && !(primary(key) && /^[1-7]$/.test(key.key))
+        && !(primary(key) && !key.shiftKey && key.key.toLowerCase() === "j")) return null;
     } else if (event.type === "click" || event.type === "auxclick" || event.type === "pointerup") {
       const pointer = event as MouseEvent;
       if (pointer.button !== (event.type === "auxclick" ? 1 : 0) || (event.type !== "pointerup" && pointer.detail <= 0)) return null;
@@ -1280,7 +1507,7 @@ export class PanelState {
   }
 
   /** Ctrl+Shift+Enter 只负责逐张放；Shift+Enter 永远只复制当前一张，不再按上下文换义。 */
-  startStackQueue = async (automatic: boolean, pasteMode: "paste" | "text", event?: KeyboardEvent) => {
+  startStackQueue = async (automatic: boolean, pasteMode: "paste" | "text" | "flat", event?: KeyboardEvent) => {
     if (this.imeActive || this.searchPending || this.searchFailed || this.menu || this.filterOpen) return;
     if (isMac && !automatic) { this.message = "macOS 版暂不支持逐张粘贴"; return; }
     const guarded = this.stack.find((item) => item.guide_id || item.action);
@@ -1358,9 +1585,11 @@ export class PanelState {
   navigate = (key: string, event?: KeyboardEvent) => {
     if (!this.visible || !this.interactive) return;
     if (this.menu || this.filterOpen) {
+      // 右键菜单上标着的快捷键在菜单开着时也有效，作用于菜单对着的那条。
+      const run = !!this.menu && MENU_KEYS.has(key);
       this.menu = null;
       this.filterOpen = false;
-      if (!key.startsWith("Arrow")) return;
+      if (!run && !key.startsWith("Arrow")) return;
     }
     if (key === "Tab") { this.togglePreview(); return; }
     if (this.previewOpen && (key === "ArrowLeft" || key === "ArrowRight")) { this.move(key === "ArrowLeft" ? -1 : 1); return; }
@@ -1384,7 +1613,9 @@ export class PanelState {
       case "Ctrl+Shift+Enter": void this.startStackQueue(false, "paste", event); break;
       case "Ctrl+Enter": if (this.stack.length) void this.startStackQueue(true, "text", event); else void this.choose(this.selected, "text", event); break;
       case "Backspace": if (!this.searching && this.stack.length) this.untake(); break;
-      case "Ctrl+D": if (this.currentItem) void this.toggleFavorite(this.currentItem.id); break;
+      case "Ctrl+D": this.favoriteKey(); break;
+      case "Ctrl+E": this.startEdit(); break;
+      case "Ctrl+J": if (this.stack.length) void this.startStackQueue(true, "flat", event); else void this.choose(this.selected, "flat", event); break;
       // 钩子在按下时送 Delete:down、松开时送 Delete。
       case "Delete:down": if (!this.searching) this.pressDelete(); break;
       case "Delete": if (!this.searching) this.releaseDelete(); break;
@@ -1407,6 +1638,7 @@ export class PanelState {
 
   // 普通 Quick 走钩子；Activated 在同一真实输入框中处理快速键和自然搜索输入。
   keydown = (event: KeyboardEvent) => {
+    if (this.editing) { this.editorKeydown(event); return; }
     this.setModifiers(primary(event), event.shiftKey);
     if (isMac && this.visible && event.metaKey && ["w", "h"].includes(event.key.toLowerCase())) { event.preventDefault(); return; }
     const key = normalizePanelKey(isMac, this.mode, this.stack.length > 0, { key: event.key, isComposing: event.isComposing || this.composing, keyCode: event.keyCode });
@@ -1461,6 +1693,8 @@ export class PanelState {
           ? "Ctrl+Shift+Enter"
           : ctrlOnly && event.key.toLowerCase() === "d"
           ? "Ctrl+D"
+          : ctrlOnly && ["e", "j"].includes(event.key.toLowerCase())
+          ? `Ctrl+${event.key.toUpperCase()}`
           : ctrlOnly && event.key.toLowerCase() === "z"
           ? "Ctrl+Z"
           : this.previewOpen && ctrlOnly && event.key.toLowerCase() === "c"
@@ -1492,9 +1726,9 @@ export class PanelState {
       if (unmodified && event.key.toLowerCase() === "z") { event.preventDefault(); if (!event.repeat) this.navigate("Z", event); return; }
       if (ctrlOnly && event.key.toLowerCase() === "c") { event.preventDefault(); if (!event.repeat) this.navigate("Ctrl+C", event); return; }
     }
-    if (ctrlOnly && event.key.toLowerCase() === "d") {
+    if (ctrlOnly && ["d", "e", "j"].includes(event.key.toLowerCase())) {
       event.preventDefault();
-      if (!event.repeat && settled) this.navigate("Ctrl+D", event);
+      if (!event.repeat && settled) this.navigate(`Ctrl+${event.key.toUpperCase()}`, event);
       return;
     }
     // 提交动作忽略长按重复；保留原 50ms 组合上屏保护和方向键长按导航。
@@ -1520,7 +1754,7 @@ export class PanelState {
     // 搜索模式删除当前结果：Delete 留给搜索框删字，这里用 Ctrl+Delete。
     if (ctrlOnly && key === "Delete") {
       event.preventDefault();
-      if (!event.repeat && settled) this.pressDelete();
+      if (!event.repeat && settled) { this.menu = null; this.pressDelete(); }
       return;
     }
     if (ctrlOnly && event.key.toLowerCase() === "z" && this.undo && this.undoShortcut) {
@@ -1740,6 +1974,7 @@ export class PanelState {
             || this.visible || this.interaction === "close_only" || payload.interaction !== "close_only") return;
         } else if (payload.session <= this.lastShownSession) return;
         this.lastShownSession = payload.session;
+        this.editing = this.editPending = null;
         this.guideHotkeyPending = null;
         // 挂起恢复依赖 shown 自带的完整持久 guide；必须在冻结本次手牌之前消费。
         if (payload.guide) this.applyGuide(payload.guide, false);
@@ -1827,7 +2062,7 @@ export class PanelState {
         }
         if (this.interaction === "quick" && this.mode === "quick") this.navigate(payload.key);
         // 搜索模式不导航，但常用键全局可用（钩子已吞键，必须经 panel:key 送达）。
-        else if (payload.key === "Ctrl+D" && this.currentItem) void this.toggleFavorite(this.currentItem.id);
+        else if (payload.key === "Ctrl+D") this.favoriteKey();
       });
       await subscribe(ipc.onHistoryChanged, (payload) => {
         if (this.visible && payload.session === this.session) void refreshHistory();
@@ -1855,12 +2090,18 @@ export class PanelState {
           this.firstInput = { session: payload.session, readyAt: performance.now() };
           const session = payload.session;
           await this.command(() => ipc.searchReady(session), session);
+          this.openPendingEditor();
         }
       });
       await subscribe(ipc.onPanelHidden, (payload) => {
         if (payload.session !== this.session) return;
         this.searchRequest += 1;
         this.visible = false;
+        if (this.editing && !this.editing.loading && this.editing.text !== this.editing.original) {
+          const { id, original, text } = this.editing;
+          this.draft = { id, original, text };
+        }
+        this.editing = this.editPending = null;
         this.guideHotkeyPending = null;
         this.guideAutostartRequest += 1;
         this.guideAutostartKey = `${this.session}:off`;

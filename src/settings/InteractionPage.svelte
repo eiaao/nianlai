@@ -22,7 +22,7 @@
 </script>
 
 <section class="page habits-page">
-  <div><h2>操作习惯</h2><p class="page-intro">用鼠标时的习惯。键盘怎么按不受影响。</p></div>
+  <div><h2>操作习惯</h2><p class="page-intro">鼠标怎么点、粘贴时怎么处理文字。</p></div>
 
   <div class="mouse-figure">
     <svg viewBox="0 0 44 64" aria-hidden="true"><rect x="2" y="2" width="40" height="60" rx="20" fill="var(--hand-card)" stroke="var(--hand-ink-2)" stroke-width="1.5"/><path d="M2 26h40M22 2v24" stroke="var(--hand-ink-2)" stroke-width="1.5"/><path d="M22 2.75A19.25 19.25 0 0 0 2.75 22v3.25H22z" fill="var(--hand-seal)" opacity=".85"/><rect x="19" y="9" width="6" height="11" rx="3" fill="var(--hand-ink-2)"/></svg>
@@ -41,6 +41,16 @@
         <select data-setting="middle-click" aria-label="中键点一下" value={interaction?.middle_click ?? "text"} disabled={off} onchange={(event) => onsave("habits.middle-click", { interaction: { middle_click: event.currentTarget.value as ClickAction } }, "中键点一下的行为已保存")}>
           {#each actions as action (action.id)}<option value={action.id}>{action.label}</option>{/each}
         </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="group">
+    <span class="group-title">粘贴</span>
+    <div class="card">
+      <label class="setting" data-save-row="habits.trim-paste"><span class="setting-copy"><strong>粘贴时去掉首尾的空格和换行</strong><small>历史里的原文不变，只复制时也不处理。整段都有缩进的代码会保留缩进。</small></span><SaveMark state={saveState("habits.trim-paste")} />
+        <input class="switch" data-setting="trim-paste" aria-label="粘贴时去掉首尾的空格和换行" type="checkbox" role="switch" checked={interaction?.trim_paste !== false} disabled={off}
+          onchange={(event) => onsave("habits.trim-paste", { interaction: { trim_paste: event.currentTarget.checked } }, event.currentTarget.checked ? "粘贴时会去掉首尾的空格和换行" : "粘贴时保留首尾的空格和换行")} />
       </label>
     </div>
   </div>

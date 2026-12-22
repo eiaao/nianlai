@@ -19,7 +19,7 @@ pub enum Conversion {
 // 自动降级只管键表标了只收文字的目标，而且只转文件和图片，文字和富文本本来就能粘；
 // Ctrl+Enter 对任何目标都转，富文本也去掉格式。只复制（Shift+Enter）一律不转。
 pub fn plan(kind: &str, mode: Mode, rule: Option<TextStyle>) -> Option<(Conversion, TextStyle)> {
-    let manual = mode == Mode::Text;
+    let manual = mode.wants_text();
     if !manual && (mode != Mode::Paste || rule.is_none()) {
         return None;
     }
@@ -201,6 +201,62 @@ pub fn append_separator(content: &Arc<Content>, separator: Separator, hash: Hash
     Content::new(formats, hash).unwrap_or_else(|_| content.clone())
 }
 
+// 处理后粘贴：先按“粘贴为纯文本”转成文字，再处理。转不成文字的原样粘贴，日志记下原因。
+fn transformed(
+    content: &Arc<Content>,
+    mode: Mode,
+    transform: super::transform::Transform,
+    rule: Option<TextStyle>,
+    exports: Option<&Path>,
+    hash: Hash,
+) -> (Arc<Content>, Value) {
+    let (text, conversion) = apply(content, Mode::Text, rule, exports, hash);
+    let mut report = json!({"trigger":"manual","transform":mode.name(),"source":conversion});
+    let result = text
+        .text_value()
+        .ok_or("no_plain_text")
+        .and_then(|text| Content::text(&transform.apply(&text), hash).map_err(|_| "hash_failed"));
+    match result {
+        Ok(result) => (result, report),
+        Err(error) => {
+            report["error"] = json!(error);
+            (text, report)
+        }
+    }
+}
+
+// 粘贴时去掉首尾的空格和换行（设置 interaction.trim_paste，默认开）；启动和保存设置时更新。
+static TRIM_PASTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub fn set_trim_paste(value: bool) {
+    TRIM_PASTE.store(value, std::sync::atomic::Ordering::Release);
+}
+
+/// 粘贴前按设置去掉文字首尾的空白。只复制不动；富文本只改纯文本那一份，HTML、RTF 原样带上。
+pub fn trimmed(content: &Arc<Content>, mode: Mode, hash: Hash) -> Arc<Content> {
+    if mode == Mode::Copy || !TRIM_PASTE.load(std::sync::atomic::Ordering::Acquire) {
+        return content.clone();
+    }
+    trim_text(content, hash)
+}
+
+fn trim_text(content: &Arc<Content>, hash: Hash) -> Arc<Content> {
+    let Some(text) = content.text_value() else {
+        return content.clone();
+    };
+    let kept = super::transform::trim_edges(&text);
+    if kept.len() == text.len() {
+        return content.clone();
+    }
+    let mut formats: std::collections::BTreeMap<_, _> = content
+        .formats
+        .iter()
+        .map(|(name, format)| (name.clone(), format.data.clone()))
+        .collect();
+    let units: Vec<u8> = kept.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    formats.insert(TEXT.into(), Data::Bytes(units.into()));
+    Content::new(formats, hash).unwrap_or_else(|_| content.clone())
+}
+
 // 返回要写进剪贴板的内容和日志。转不成时退回原内容照常粘贴，日志记下原因；日志里不写路径和文字。
 pub fn apply(
     content: &Arc<Content>,
@@ -209,9 +265,12 @@ pub fn apply(
     exports: Option<&Path>,
     hash: Hash,
 ) -> (Arc<Content>, Value) {
-    let trigger = if mode == Mode::Text { "manual" } else { "rule" };
+    if let Some(transform) = mode.transform() {
+        return transformed(content, mode, transform, rule, exports, hash);
+    }
+    let trigger = if mode.wants_text() { "manual" } else { "rule" };
     let Some((conversion, style)) = plan(content.kind, mode, rule) else {
-        let report = if mode == Mode::Text {
+        let report = if mode.wants_text() {
             json!({"trigger":trigger,"conversion":null,"reason":"already_text"})
         } else {
             Value::Null
@@ -258,6 +317,57 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trimming_changes_only_the_plain_text_and_never_a_copy() {
+        let hash = crate::platform::hash::sha256;
+        let plain = Content::text("  a \r\n", hash).unwrap();
+        assert_eq!(
+            trimmed(&plain, Mode::Paste, hash).text_value().unwrap(),
+            "a"
+        );
+        assert!(Arc::ptr_eq(&trimmed(&plain, Mode::Copy, hash), &plain));
+        let clean = Content::text("a", hash).unwrap();
+        assert!(Arc::ptr_eq(&trim_text(&clean, hash), &clean));
+        let html: Arc<[u8]> = b"<b> a </b>".as_slice().into();
+        let rich = Content::new(
+            std::collections::BTreeMap::from([
+                (TEXT.into(), plain.formats[TEXT].data.clone()),
+                (HTML.into(), Data::Bytes(html.clone())),
+            ]),
+            hash,
+        )
+        .unwrap();
+        let result = trim_text(&rich, hash);
+        assert_eq!(result.text_value().unwrap(), "a");
+        assert_eq!(result.raw(HTML).unwrap(), html.as_ref());
+    }
+    #[test]
+    fn transform_modes_work_on_the_plain_text_of_any_text_content() {
+        let hash = crate::platform::hash::sha256;
+        let rich = Content::new(
+            std::collections::BTreeMap::from([
+                (
+                    TEXT.into(),
+                    Data::Bytes(
+                        " a\r\nb "
+                            .encode_utf16()
+                            .flat_map(u16::to_le_bytes)
+                            .collect::<Vec<_>>()
+                            .into(),
+                    ),
+                ),
+                (HTML.into(), Data::Bytes(b"<b>a</b>".as_slice().into())),
+            ]),
+            hash,
+        )
+        .unwrap();
+        for (mode, expected) in [(Mode::Flat, "a b"), (Mode::Type, " a\r\nb ")] {
+            let (written, report) = apply(&rich, mode, None, None, hash);
+            assert_eq!(written.text_value().unwrap(), expected, "{mode:?}");
+            assert_eq!(written.formats.len(), 1, "{mode:?}");
+            assert!(report["error"].is_null());
+        }
+    }
     use crate::{
         history::content::{HTML, TEXT},
         platform::hash::sha256,

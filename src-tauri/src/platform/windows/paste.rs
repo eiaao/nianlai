@@ -10,8 +10,8 @@ use crate::{
         native_edit::{self, NativeTransport},
         outcome::Outcome,
         request::{
-            Callbacks, Mode, PasteResult, Request, RestorePolicy, conclude, generic_outcome,
-            native_outcome,
+            Callbacks, Mode, PasteResult, Request, RestorePolicy, Stroke, TYPE_LIMIT, conclude,
+            generic_outcome, native_outcome, strokes,
         },
     },
     platform::{REPLAY_WAIT, ReplayKey, Target, key_state},
@@ -1109,6 +1109,49 @@ impl Generic<'_> {
         Ok(())
     }
 
+    // 逐字键入：分段发送，每段之前都重新核对窗口、焦点和修饰键；中途变了就停，已打出去的不重来。
+    fn type_text(&mut self, sent_at: Instant) -> Result<generic::Submission, &'static str> {
+        drop(self.access.take());
+        self.report_availability(Ok(()));
+        self.report["selected_to_send_ms"] =
+            json!(sent_at.duration_since(self.request.started).as_secs_f64() * 1000.0);
+        let text = self.written.text_value().unwrap_or_default();
+        let steps = strokes(&text, TYPE_CHUNK);
+        let mut total = 0;
+        let mut stopped = None;
+        for (index, step) in steps.iter().enumerate() {
+            if index > 0 {
+                thread::sleep(TYPE_PAUSE);
+                if let Err(reason) = self.final_input_guard() {
+                    stopped = Some(reason);
+                    break;
+                }
+            }
+            let events = stroke_events(step);
+            let sent = send(&events);
+            total += sent;
+            if sent as usize != events.len() {
+                let cleanup = cleanup_events(&events, sent);
+                if !cleanup.is_empty() {
+                    let _ = send(&cleanup);
+                }
+                stopped = Some("send_failed");
+                break;
+            }
+        }
+        self.report["send_input"] = json!(total);
+        self.report["typing"] = json!({"steps":steps.len(),"stopped":stopped,
+            "elapsed_ms":sent_at.elapsed().as_secs_f64()*1000.0});
+        match stopped {
+            None if total > 0 => {
+                (self.on_sent)();
+                Ok(generic::Submission::Sent)
+            }
+            _ if total > 0 => Ok(generic::Submission::Unknown),
+            _ => Ok(generic::Submission::Refused),
+        }
+    }
+
     fn report_availability(&mut self, result: Result<(), &'static str>) {
         if let Some(budget) = self.budget.as_ref() {
             self.report["generic_availability"] = json!({
@@ -1217,6 +1260,9 @@ impl generic::Backend for Generic<'_> {
         if cancelled(self.request, self.stopping) {
             return Err("request_cancelled");
         }
+        if self.request.mode == Mode::Type {
+            return self.type_text(sent_at);
+        }
         let sent = send(&self.inputs);
         drop(self.access.take());
         self.report_availability(Ok(()));
@@ -1259,6 +1305,33 @@ impl generic::Backend for Generic<'_> {
             // 即时发布不能观测首读者，不等待一秒，也不把零观测记为 timeout。
             self.report["layer2"] = observation.report(self.sent_at.unwrap_or_else(Instant::now));
         }
+    }
+}
+
+/// 逐字键入每段的长度和段间停顿：远程桌面、网页控制台一次收太多会丢字。
+const TYPE_CHUNK: usize = 16;
+const TYPE_PAUSE: Duration = Duration::from_millis(12);
+
+fn stroke_events(stroke: &Stroke) -> Vec<INPUT> {
+    match stroke {
+        Stroke::Text(units) => units
+            .iter()
+            .flat_map(|&unit| {
+                [
+                    input(0, unit, KEYEVENTF_UNICODE),
+                    input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+                ]
+            })
+            .collect(),
+        // 带上扫描码：远程桌面按扫描码转发按键。
+        Stroke::Enter => vec![
+            input(0x0D, 0x1C, KEYBD_EVENT_FLAGS(0)),
+            input(0x0D, 0x1C, KEYEVENTF_KEYUP),
+        ],
+        Stroke::Tab => vec![
+            input(0x09, 0x0F, KEYBD_EVENT_FLAGS(0)),
+            input(0x09, 0x0F, KEYEVENTF_KEYUP),
+        ],
     }
 }
 
@@ -1308,6 +1381,13 @@ fn perform(
     if external_switch {
         return copy_only(report, "external_switch");
     }
+    if request.mode == Mode::Type
+        && written
+            .raw(crate::history::content::TEXT)
+            .is_none_or(|bytes| bytes.len() / 2 > TYPE_LIMIT)
+    {
+        return copy_only(report, "type_too_long");
+    }
     if let Some(reason) = request.copy_only_reason {
         return copy_only(report, reason);
     }
@@ -1351,7 +1431,7 @@ fn perform(
         };
         generic::run(&mut backend)
     };
-    if report["send_input"].as_u64().is_some_and(|sent| sent > 0) {
+    if request.mode != Mode::Type && report["send_input"].as_u64().is_some_and(|sent| sent > 0) {
         report["actual_key"] = json!(selected.key);
     }
     Ok(generic_outcome(result, report))
@@ -1384,6 +1464,7 @@ pub fn execute(
         hash::sha256,
     );
     report["as_text"] = conversion;
+    let written = as_text::trimmed(&written, request.mode, hash::sha256);
     // 一叠一起放下的条目分隔在转换之后追加：pasteMode=text 的 automatic 队列同样处理。
     // 追加后 written 的指纹就是实际写入的内容，回声登记（before_write）自然用它。
     let written = if request.text_separator {
@@ -1398,11 +1479,12 @@ pub fn execute(
         written
     };
     // 转换后的 Arc 固定后才选择策略；不可按历史 kind 猜测，也不重复转换。
-    let candidate = native_candidate(
-        &request,
-        &written,
-        table.is_builtin_default_ctrl_v(selected),
-    );
+    let candidate = request.mode != Mode::Type
+        && native_candidate(
+            &request,
+            &written,
+            table.is_builtin_default_ctrl_v(selected),
+        );
     let ordinary = candidate && compare_integrity(&request.target)["native_ordinary"] == true;
     let outcome = if ordinary {
         report["submission_method"] = json!("native_pending");

@@ -2082,3 +2082,130 @@ fn existing_duplicates_are_folded_on_the_next_copy() {
     drop(store);
     assert_eq!(temp.store().cache().total, 1);
 }
+
+fn copied(store: &Store, content: Arc<Content>, sequence: u32) -> usize {
+    let at = Instant::now() + Duration::from_secs(u64::from(sequence) * 5);
+    store
+        .ingest(content, from_app(sequence, at, sequence), false, at)
+        .unwrap()
+        .record_id
+        .unwrap()
+}
+fn edited(store: &Store, id: usize, text: &str) -> (Metadata, EditUndo) {
+    match store.edit(id, text).unwrap() {
+        Edited::Changed(item, undo) => (item, undo),
+        _ => panic!("应当改到"),
+    }
+}
+
+// 编辑：原行改内容，位置、收藏、复制次数不变，富文本变纯文本，搜索跟着变；撤销连格式一起恢复。
+#[test]
+fn edit_keeps_the_row_and_undo_restores_text_and_formats() {
+    for persistent in [true, false] {
+        let temp = Temp::new();
+        let store = if persistent {
+            temp.store()
+        } else {
+            Store::open_memory(sha256, MemoryOptions::unbounded()).unwrap()
+        };
+        let id = copied(&store, rich("原来的字"), 1);
+        store.set_favorite(id, true).unwrap();
+        store.set_favorite_label(id, "标题", "备注").unwrap();
+        copied(&store, text("后来的一条"), 2);
+        let before = store.reader().unwrap().metadata(id).unwrap().unwrap();
+        assert!(matches!(
+            store.edit(id, "原来的字").unwrap(),
+            Edited::Unchanged(_)
+        ));
+        let (item, undo) = edited(&store, id, "改过的\n字");
+        assert_eq!((item.id, item.kind.as_str()), (id, "文本"));
+        assert_eq!(
+            (item.copied_ms, item.sort_order, item.copy_count),
+            (before.copied_ms, before.sort_order, before.copy_count)
+        );
+        assert_eq!((item.favorite, item.title.as_str()), (true, "标题"));
+        assert_eq!(store.cache().items[1].preview, item.preview);
+        assert_eq!(store.cache().total, 2);
+        let reader = store.reader().unwrap();
+        let newline = if cfg!(windows) { "\r\n" } else { "\n" };
+        assert_eq!(
+            reader.content(id).unwrap().unwrap().text_value().unwrap(),
+            format!("改过的{newline}字")
+        );
+        assert_eq!(reader.search("改过的").unwrap().items.len(), 1);
+        assert!(reader.search("原来的").unwrap().items.is_empty());
+        drop(reader);
+        // 再复制原文是新的一条；撤销时并回来，仍只有一条。
+        copied(&store, text("原来的字"), 3);
+        assert_eq!(store.cache().total, 3);
+        let restored = store.undo_edit(undo).unwrap().unwrap();
+        assert_eq!((restored.id, restored.kind.as_str()), (id, "富文本"));
+        assert_eq!(store.cache().total, 2);
+        let reader = store.reader().unwrap();
+        assert_eq!(
+            reader.content(id).unwrap().unwrap().fingerprint,
+            rich("原来的字").fingerprint
+        );
+        assert_eq!(reader.search("原来的").unwrap().items.len(), 1);
+        drop(reader);
+        if persistent {
+            check(&temp.0).unwrap();
+        }
+    }
+}
+
+#[test]
+fn edit_into_an_existing_text_folds_and_undo_brings_both_back() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let first = copied(&store, text("甲"), 1);
+    let second = copied(&store, rich("乙"), 2);
+    copied(&store, rich("乙"), 3);
+    store.set_favorite(second, true).unwrap();
+    store.set_favorite_label(second, "乙标题", "").unwrap();
+    let (item, undo) = edited(&store, first, " 乙 ");
+    assert_eq!(store.cache().total, 1);
+    assert_eq!((item.copy_count, item.title.as_str()), (3, "乙标题"));
+    store.undo_edit(undo).unwrap().unwrap();
+    let items = store.cache().items.clone();
+    assert_eq!(items.len(), 2);
+    assert_eq!(store.cache().total, 2);
+    assert_eq!((items[0].preview.as_str(), items[0].copy_count), ("乙", 2));
+    assert_eq!(
+        (items[0].kind.as_str(), items[0].title.as_str()),
+        ("富文本", "乙标题")
+    );
+    assert_eq!(
+        (items[1].id, items[1].copy_count, items[1].favorite),
+        (first, 1, false)
+    );
+    check(&temp.0).unwrap();
+}
+
+#[test]
+fn edit_refuses_what_it_cannot_change_and_stale_undo_does_nothing() {
+    let temp = Temp::new();
+    let store = temp.store();
+    let id = copied(&store, text("甲"), 1);
+    let files = Content::new(
+        BTreeMap::from([(FILES.into(), Data::Files(vec!["C:/a.txt".into()].into()))]),
+        sha256,
+    )
+    .unwrap();
+    let files = copied(&store, files, 2);
+    assert!(matches!(store.edit(files, "x").unwrap(), Edited::Missing));
+    assert!(matches!(store.edit(999, "x").unwrap(), Edited::Missing));
+    assert_eq!(
+        store.edit(id, " \n").err(),
+        Some(Error::Invalid("edit_empty"))
+    );
+    // 改完又复制到同样的内容：不能再退回原文，否则刚复制的就没了。
+    let (_, undo) = edited(&store, id, "乙");
+    assert_eq!(copied(&store, text("乙"), 3), id);
+    assert!(store.undo_edit(undo).unwrap().is_none());
+    let (_, undo) = edited(&store, id, "丙");
+    assert!(store.delete(id).unwrap());
+    assert!(store.undo_edit(undo).unwrap().is_none());
+    assert!(matches!(store.edit(id, "x").unwrap(), Edited::Missing));
+    check(&temp.0).unwrap();
+}
