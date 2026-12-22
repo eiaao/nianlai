@@ -11,6 +11,7 @@
 //! 校验的任何一步失败都只删除这个临时目录，不碰现有数据。
 
 use crate::{hash::Sha256, *};
+use nianlai_i18n::t;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::{
@@ -392,61 +393,63 @@ type Archive = zip::ZipArchive<BufReader<File>>;
 // 第一步：zip 能打开、清单能解析、格式版本对、条目名只在允许的范围内。
 fn read_manifest(archive: &mut Archive) -> std::result::Result<Manifest, String> {
     if archive.len() > MAX_ENTRIES {
-        return Err("文件条目太多，不像是拈来的备份".into());
+        return Err(t!(BACKUP_STEP_LIMITS).into());
     }
     let mut names = BTreeSet::new();
     let mut total = 0u64;
     for index in 0..archive.len() {
         let entry = archive
             .by_index_raw(index)
-            .map_err(|_| "备份文件已损坏，无法读取目录")?;
+            .map_err(|_| t!(BACKUP_STEP_BROKEN))?;
         let name = entry
             .name()
-            .map_err(|_| "文件名不是有效的 UTF-8，不像是拈来的备份")?
+            .map_err(|_| t!(BACKUP_STEP_NOT_OURS))?
             .into_owned();
         let allowed = name == DATABASE
             || name == MANIFEST
             || name.strip_prefix(ICONS).is_some_and(plain_name);
         if entry.is_dir() || !allowed {
-            return Err(format!("含有不属于备份的文件：{}", display_name(&name)));
+            return Err(unexpected(&name));
         }
         if !names.insert(name.clone()) {
-            return Err(format!("文件重复出现：{}", display_name(&name)));
+            return Err(unexpected(&name));
         }
         total = total.saturating_add(entry.size());
     }
     if total > MAX_TOTAL {
-        return Err("解压后的总大小超出限制".into());
+        return Err(t!(BACKUP_STEP_LIMITS).into());
     }
     if !names.contains(MANIFEST) {
-        return Err("缺少清单 manifest.json，这不是拈来的备份文件".into());
+        return Err(t!(BACKUP_STEP_NOT_OURS).into());
     }
     let mut text = Vec::new();
     archive
         .by_name(MANIFEST)
-        .map_err(|_| "清单无法读取")?
+        .map_err(|_| t!(BACKUP_STEP_BROKEN))?
         .take(MAX_MANIFEST + 1)
         .read_to_end(&mut text)
-        .map_err(|_| "清单无法读取")?;
+        .map_err(|_| t!(BACKUP_STEP_BROKEN))?;
     if text.len() as u64 > MAX_MANIFEST {
-        return Err("清单过大".into());
+        return Err(t!(BACKUP_STEP_LIMITS).into());
     }
-    let manifest: Manifest =
-        serde_json::from_slice(&text).map_err(|_| "清单格式不对，这不是拈来的备份文件")?;
+    let manifest: Manifest = serde_json::from_slice(&text).map_err(|_| t!(BACKUP_STEP_NOT_OURS))?;
     if manifest.app != "nianlai" {
-        return Err("这不是拈来的备份文件".into());
+        return Err(t!(BACKUP_STEP_NOT_OURS).into());
     }
     if manifest.format != FORMAT {
-        return Err(format!(
-            "备份格式版本 {} 不受支持（本版本只认识 {FORMAT}）",
-            manifest.format
+        return Err(t!(
+            BACKUP_STEP_FORMAT,
+            version = manifest.format,
+            supported = FORMAT
         ));
     }
     Ok(manifest)
 }
 
-fn display_name(name: &str) -> String {
-    name.chars().filter(|c| !c.is_control()).take(80).collect()
+/// 备份里的文件和清单对不上：缺了、多了、重复了、大小不对，或根本不该出现。
+fn unexpected(name: &str) -> String {
+    let file: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    t!(BACKUP_STEP_CONTENTS, file = file)
 }
 
 // 第二步：清单里的文件逐个解出来，大小和 SHA-256 都要对上，清单与压缩包里的文件一一对应。
@@ -461,49 +464,49 @@ fn extract(
         let allowed =
             file.name == DATABASE || file.name.strip_prefix(ICONS).is_some_and(plain_name);
         if !allowed {
-            return Err(format!(
-                "清单里有不允许的文件名：{}",
-                display_name(&file.name)
-            ));
+            return Err(unexpected(&file.name));
         }
         if !listed.insert(file.name.as_str()) {
-            return Err(format!("清单里文件重复：{}", file.name));
+            return Err(unexpected(&file.name));
         }
         total = total.saturating_add(file.bytes);
     }
     if !listed.contains(DATABASE) {
-        return Err("清单里没有 history.db".into());
+        return Err(unexpected(DATABASE));
     }
     if total > MAX_TOTAL {
-        return Err("清单声明的总大小超出限制".into());
+        return Err(t!(BACKUP_STEP_LIMITS).into());
     }
     let mut present = BTreeSet::new();
     for index in 0..archive.len() {
         let entry = archive
             .by_index_raw(index)
-            .map_err(|_| "备份文件已损坏，无法读取目录")?;
-        let name = entry.name().map_err(|_| "文件名无法识别")?.into_owned();
+            .map_err(|_| t!(BACKUP_STEP_BROKEN))?;
+        let name = entry
+            .name()
+            .map_err(|_| t!(BACKUP_STEP_NOT_OURS))?
+            .into_owned();
         if name != MANIFEST {
             present.insert(name);
         }
     }
     if let Some(missing) = listed.iter().find(|name| !present.contains(**name)) {
-        return Err(format!("缺少文件：{missing}"));
+        return Err(unexpected(missing));
     }
     if let Some(extra) = present.iter().find(|name| !listed.contains(name.as_str())) {
-        return Err(format!("多出清单之外的文件：{}", display_name(extra)));
+        return Err(unexpected(extra));
     }
-    fs::create_dir_all(staging.join("icons")).map_err(|_| "无法创建临时目录")?;
+    fs::create_dir_all(staging.join("icons")).map_err(|_| t!(BACKUP_STEP_STAGING))?;
     let mut buffer = vec![0u8; 64 * 1024];
     for file in &manifest.files {
         let mut entry = archive
             .by_name(&file.name)
-            .map_err(|_| format!("无法读取：{}", file.name))?;
+            .map_err(|_| unexpected(&file.name))?;
         if entry.size() != file.bytes {
-            return Err(format!("{} 的大小与清单不符", file.name));
+            return Err(unexpected(&file.name));
         }
         let target = staging.join(&file.name);
-        let mut output = File::create(&target).map_err(|_| "无法写入临时目录")?;
+        let mut output = File::create(&target).map_err(|_| t!(BACKUP_STEP_STAGING))?;
         let mut hasher = Sha256::new();
         let mut copied = 0u64;
         // 最多多读一个字节：声明小、实际大的压缩包在这里就会被发现。
@@ -511,25 +514,22 @@ fn extract(
         loop {
             let read = limited
                 .read(&mut buffer)
-                .map_err(|_| format!("{} 解压失败，文件可能已损坏", file.name))?;
+                .map_err(|_| t!(BACKUP_STEP_CHECKSUM, file = file.name))?;
             if read == 0 {
                 break;
             }
             hasher.update(&buffer[..read]);
             output
                 .write_all(&buffer[..read])
-                .map_err(|_| "无法写入临时目录")?;
+                .map_err(|_| t!(BACKUP_STEP_STAGING))?;
             copied += read as u64;
         }
-        output.sync_all().map_err(|_| "无法写入临时目录")?;
+        output.sync_all().map_err(|_| t!(BACKUP_STEP_STAGING))?;
         if copied != file.bytes {
-            return Err(format!("{} 的大小与清单不符", file.name));
+            return Err(unexpected(&file.name));
         }
         if !hash::hex(&hasher.finish()).eq_ignore_ascii_case(&file.sha256) {
-            return Err(format!(
-                "{} 的校验值对不上，文件可能损坏或被改动",
-                file.name
-            ));
+            return Err(t!(BACKUP_STEP_CHECKSUM, file = file.name));
         }
     }
     Ok(())
@@ -600,7 +600,7 @@ pub fn inspect(directory: &Path, archive_path: &Path) -> Inspection {
         inspection.ok = false;
         inspection
             .steps
-            .push(step("database", false, "无法在临时目录写入标记"));
+            .push(step("database", false, t!(BACKUP_STEP_STAGING)));
     }
     if !inspection.ok {
         inspection.merge = None;
@@ -621,10 +621,10 @@ fn inspect_steps(
         false
     };
     let opened = File::open(archive_path)
-        .map_err(|_| "无法打开这个文件".to_owned())
+        .map_err(|_| t!(BACKUP_STEP_UNREADABLE).to_owned())
         .and_then(|file| {
             zip::ZipArchive::new(BufReader::new(file))
-                .map_err(|_| "不是有效的备份文件（不是 zip 或已损坏）".to_owned())
+                .map_err(|_| t!(BACKUP_STEP_NOT_ZIP).to_owned())
         });
     let mut archive = match opened {
         Ok(archive) => archive,
@@ -637,7 +637,9 @@ fn inspect_steps(
     inspection.exported_ms = manifest.exported_ms;
     inspection.app_version.clone_from(&manifest.app_version);
     inspection.schema_version = manifest.schema_version;
-    inspection.steps.push(step("manifest", true, "格式正确"));
+    inspection
+        .steps
+        .push(step("manifest", true, t!(BACKUP_STEP_MANIFEST_OK)));
 
     if let Err(detail) = extract(&mut archive, &manifest, staging) {
         return fail(inspection, "hashes", detail);
@@ -645,7 +647,7 @@ fn inspect_steps(
     inspection.steps.push(step(
         "hashes",
         true,
-        format!("{} 个文件的校验值都对", manifest.files.len()),
+        t!(BACKUP_STEP_HASHES_OK, count = manifest.files.len()),
     ));
 
     let database = staging.join(DATABASE);
@@ -657,9 +659,9 @@ fn inspect_steps(
                 true,
                 match upgraded {
                     Some(from) => {
-                        format!("完整性通过 · 旧版本 v{from}，已在临时区升级到 v{VERSION}")
+                        t!(BACKUP_STEP_DATABASE_UPGRADED, from = from, to = VERSION)
                     }
-                    None => "完整性通过".to_owned(),
+                    None => t!(BACKUP_STEP_DATABASE_OK).to_owned(),
                 },
             ));
         }
@@ -667,16 +669,14 @@ fn inspect_steps(
             return fail(
                 inspection,
                 "database",
-                format!(
-                    "备份来自更新版本的拈来（数据库 v{found}，本版本最高支持 v{supported}），请先升级拈来"
-                ),
+                t!(BACKUP_STEP_NEWER, found = found, supported = supported),
             );
         }
         Err(_) => {
             return fail(
                 inspection,
                 "database",
-                "数据库完整性检查没有通过，备份可能已损坏".to_owned(),
+                t!(BACKUP_STEP_DATABASE_BAD).to_owned(),
             );
         }
     }
@@ -696,7 +696,7 @@ fn inspect_steps(
         Err(_) => fail(
             inspection,
             "database",
-            "无法与现有历史库比对，请稍后再试".to_owned(),
+            t!(BACKUP_STEP_COMPARE_FAILED).to_owned(),
         ),
     }
 }

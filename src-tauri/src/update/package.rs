@@ -7,6 +7,7 @@
 //! 便携版 zip 的校验与替换只在 Windows 上调用（macOS 走 mac.rs），其他平台只编译、由测试覆盖。
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use nianlai_i18n::t;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -26,13 +27,13 @@ pub const NEW_SUFFIX: &str = ".new";
 pub const EXE_NAME: &str = "nianlai.exe";
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|_| "读不到下载的文件".to_owned())?;
+    let mut file = File::open(path).map_err(|_| t!(UPDATE_ERR_FILE).to_owned())?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 256 * 1024];
     loop {
         let read = file
             .read(&mut buffer)
-            .map_err(|_| "读取下载的文件失败".to_owned())?;
+            .map_err(|_| t!(UPDATE_ERR_FILE).to_owned())?;
         if read == 0 {
             break;
         }
@@ -52,7 +53,7 @@ pub fn download(
     dest: &Path,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
-    let mut file = File::create(dest).map_err(|_| "没法在临时目录写文件".to_owned())?;
+    let mut file = File::create(dest).map_err(|_| t!(UPDATE_ERR_TEMP_WRITE).to_owned())?;
     let mut received = 0u64;
     let result = super::http::fetch(
         url,
@@ -61,16 +62,17 @@ pub fn download(
         &mut |chunk, total| {
             received += chunk.len() as u64;
             if received > MAX_PACKAGE_BYTES || total.is_some_and(|t| t > MAX_PACKAGE_BYTES) {
-                return Err("安装包比预期大得多，已放弃".into());
+                return Err(t!(UPDATE_ERR_PACKAGE).into());
             }
             file.write_all(chunk)
-                .map_err(|_| "磁盘写入失败，可能空间不足".to_owned())?;
+                .map_err(|_| t!(UPDATE_ERR_DISK).to_owned())?;
             progress(received, total);
             Ok(())
         },
     );
     if result.is_ok() {
-        file.sync_all().map_err(|_| "磁盘写入失败".to_owned())?;
+        file.sync_all()
+            .map_err(|_| t!(UPDATE_ERR_DISK).to_owned())?;
     }
     result
 }
@@ -100,8 +102,8 @@ fn safe_name(name: &str) -> bool {
 /// 校验便携版 zip：只允许根目录下的普通文件、必须含 nianlai.exe 且是 x64 程序，
 /// 并限制数量与大小。返回要放进程序文件夹的文件名。
 pub fn validate_portable_zip(zip_path: &Path) -> Result<Vec<String>, String> {
-    let bad = || "安装包内容不符合预期，已放弃".to_owned();
-    let file = File::open(zip_path).map_err(|_| "读不到下载的文件".to_owned())?;
+    let bad = || t!(UPDATE_ERR_PACKAGE).to_owned();
+    let file = File::open(zip_path).map_err(|_| t!(UPDATE_ERR_FILE).to_owned())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| bad())?;
     if archive.is_empty() || archive.len() > MAX_ENTRIES {
         return Err(bad());
@@ -127,14 +129,14 @@ pub fn validate_portable_zip(zip_path: &Path) -> Result<Vec<String>, String> {
             let mut header = vec![0u8; 1024];
             let read = entry.read(&mut header).map_err(|_| bad())?;
             if !is_pe_x64(&header[..read]) {
-                return Err("安装包里的程序不是 Windows x64 程序，已放弃".into());
+                return Err(t!(UPDATE_ERR_PACKAGE).into());
             }
             has_exe = true;
         }
         names.push(name);
     }
     if !has_exe {
-        return Err("安装包里没有 nianlai.exe，已放弃".into());
+        return Err(t!(UPDATE_ERR_PACKAGE).into());
     }
     Ok(names)
 }
@@ -142,18 +144,18 @@ pub fn validate_portable_zip(zip_path: &Path) -> Result<Vec<String>, String> {
 /// 把已校验的 zip 解压成 `<dir>/<name><NEW_SUFFIX>`（与目标同一文件夹，之后可原子改名）。
 pub fn extract_as_new(zip_path: &Path, names: &[String], dir: &Path) -> Result<(), String> {
     fn fail<E>(_: E) -> String {
-        "解压安装包失败".to_owned()
+        t!(UPDATE_ERR_UNZIP).to_owned()
     }
     let mut archive = zip::ZipArchive::new(File::open(zip_path).map_err(fail)?).map_err(fail)?;
     for name in names {
         let entry = archive.by_name(name).map_err(fail)?;
         let target = dir.join(format!("{name}{NEW_SUFFIX}"));
         let mut out =
-            File::create(&target).map_err(|_| "程序所在文件夹不可写，没法更新".to_owned())?;
+            File::create(&target).map_err(|_| t!(UPDATE_ERR_PROGRAM_FOLDER).to_owned())?;
         // 以实际读到的字节为准，不信任声明的大小。
         let copied = std::io::copy(&mut entry.take(MAX_FILE_BYTES + 1), &mut out).map_err(fail)?;
         if copied > MAX_FILE_BYTES {
-            return Err("安装包内容不符合预期，已放弃".into());
+            return Err(t!(UPDATE_ERR_PACKAGE).into());
         }
         out.sync_all().map_err(fail)?;
     }
@@ -194,7 +196,7 @@ pub fn swap_in(dir: &Path, names: &[String]) -> Result<(), String> {
         if step.is_err() {
             rollback(dir, &done);
             discard_new(dir, names);
-            return Err("替换程序文件失败，已保留旧版本".into());
+            return Err(t!(UPDATE_ERR_REPLACE_EXE).into());
         }
         done.push(name);
     }
@@ -238,7 +240,7 @@ pub fn clean_leftovers(dir: &Path) -> usize {
 }
 
 fn is_known_file(base: &str) -> bool {
-    base == EXE_NAME || base == "使用说明.txt"
+    base == EXE_NAME || base == "使用说明.txt" // i18n:allow 安装包里的文件名
 }
 
 /// 程序文件夹能不能写（创建并删除一个探针文件）。

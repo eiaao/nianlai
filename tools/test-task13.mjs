@@ -617,16 +617,16 @@ test("default/Shift/Ctrl 页脚只提示真实可用动作，t4 显示失败并�
   assert.match(await text(".hint"), /多选/);
   await panelKey("Mod:Shift", shown.session);
   await settleModifierHint();
-  assert.match(await text(".hint"), /只复制这一张/);
+  assert.match(await text(".hint"), /只复制这一条/);
   await panelKey("Mod:Ctrl", shown.session);
   await settleModifierHint();
   assert.match(await text(".hint"), /纯文本/);
-  assert.match(await text(".hint"), /设为收藏/);
+  assert.match(await text(".hint"), /收藏/);
 
   shown = await openPanel();
   await panelKey("Space", shown.session);
   assert.match(await text(".hint"), /一起粘贴/);
-  assert.match(await text(".hint"), /逐张放/);
+  assert.match(await text(".hint"), /逐条粘贴/);
 
   shown = await openPanel();
   await waitFor(async () => (await calls("get_autostart")).length === 1, "t4 初次读取");

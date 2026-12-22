@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import GeneralPage from "./GeneralPage.svelte";
   import CapturePage from "./CapturePage.svelte";
@@ -17,14 +18,24 @@
     type Preferences,
   } from "../lib/preferences";
 
-  const pages: { id: SettingsPageId; label: string; icon: string }[] = [
-    { id: "general", label: "通用", icon: '<path d="M3.5 6h8M15.5 6h1M3.5 14h1M8.5 14h8"/><circle cx="13.5" cy="6" r="2"/><circle cx="6.5" cy="14" r="2"/>' },
-    { id: "fav", label: "收藏", icon: '<rect x="4.75" y="2.75" width="10.5" height="14.5" rx="2"/><path d="M8 6.5h4v4H8z"/>' },
-    { id: "privacy", label: "记录与隐私", icon: '<path d="M10 2.75l6 2.4v4.4c0 3.6-2.6 6.3-6 7.2-3.4-.9-6-3.6-6-7.2v-4.4z"/><path d="M7.5 10l1.8 1.8 3.2-3.4"/>' },
-    { id: "data", label: "数据与备份", icon: '<path d="M2.75 7L10 3.25 17.25 7 10 10.75z"/><path d="M2.75 10.5L10 14.25l7.25-3.75M2.75 14L10 17.75 17.25 14"/>' },
-    { id: "habits", label: "操作习惯", icon: '<rect x="5.75" y="2.75" width="8.5" height="14.5" rx="4.25"/><path d="M10 2.75V8"/>' },
-    { id: "about", label: "关于", icon: '<circle cx="10" cy="10" r="7.25"/><path d="M10 9v5M10 6.3v.2"/>' },
+  const pages: { id: SettingsPageId; icon: string }[] = [
+    { id: "general", icon: '<path d="M3.5 6h8M15.5 6h1M3.5 14h1M8.5 14h8"/><circle cx="13.5" cy="6" r="2"/><circle cx="6.5" cy="14" r="2"/>' },
+    { id: "fav", icon: '<rect x="4.75" y="2.75" width="10.5" height="14.5" rx="2"/><path d="M8 6.5h4v4H8z"/>' },
+    { id: "privacy", icon: '<path d="M10 2.75l6 2.4v4.4c0 3.6-2.6 6.3-6 7.2-3.4-.9-6-3.6-6-7.2v-4.4z"/><path d="M7.5 10l1.8 1.8 3.2-3.4"/>' },
+    { id: "data", icon: '<path d="M2.75 7L10 3.25 17.25 7 10 10.75z"/><path d="M2.75 10.5L10 14.25l7.25-3.75M2.75 14L10 17.75 17.25 14"/>' },
+    { id: "habits", icon: '<rect x="5.75" y="2.75" width="8.5" height="14.5" rx="4.25"/><path d="M10 2.75V8"/>' },
+    { id: "about", icon: '<circle cx="10" cy="10" r="7.25"/><path d="M10 9v5M10 6.3v.2"/>' },
   ];
+  const pageName = (id: SettingsPageId) => {
+    switch (id) {
+      case "general": return t("settings.general");
+      case "fav": return t("settings.favorites");
+      case "privacy": return t("settings.privacy");
+      case "data": return t("settings.data");
+      case "habits": return t("settings.habits");
+      case "about": return t("settings.about");
+    }
+  };
   const IDLE_MARK: SaveMarkState = { phase: "idle", message: "", error: "" };
   let page = $state<SettingsPageId>("general");
   let recordHotkey = $state(false);
@@ -67,6 +78,7 @@
   let preferences = $state<Preferences>({ ...DEFAULT_PREFERENCES });
   let hotkey = $state("Ctrl+`");
   let winV = $state(false);
+  let language = $state("auto");
   let capture = $state<CaptureSettings | null>(null);
   let snapshotMaxMb = $state(1024);
   let interaction = $state<InteractionSettings | null>(null);
@@ -91,14 +103,14 @@
     if (aboutGuideDealPending) return null;
     aboutGuideDealPending = true;
     try {
-      const saved = await save("about.guide", { guide: { cards_dealt: true, dismissed: [] } }, "新手提示设置已保存");
+      const saved = await save("about.guide", { guide: { cards_dealt: true, dismissed: [] } }, t("settings.tips_saved"));
       if (!saved) return null;
       try {
         await ipc.notifyGuideCardsDealt();
-        return "已恢复新手提示";
+        return t("settings.tips_restored");
       } catch {
         // 设置确已保存；通知失败只影响当前可见面板，下一次 shown 会从持久 guide 恢复。
-        return "新手提示已保存，下次呼出会看到";
+        return t("settings.tips_next_time");
       }
     } finally {
       aboutGuideDealPending = false;
@@ -122,6 +134,7 @@
   function apply(settingsValue: AppSettings) {
     hotkey = settingsValue.hotkey ?? "Ctrl+`";
     winV = settingsValue.win_v === true;
+    language = settingsValue.language ?? "auto";
     capture = (settingsValue.capture as CaptureSettings | undefined) ?? null;
     snapshotMaxMb = settingsValue.snapshots?.max_mb ?? 1024;
     interaction = (settingsValue.interaction as InteractionSettings | undefined) ?? null;
@@ -191,7 +204,7 @@
       markTimers.delete(operation.key);
     }, 1500));
   }
-  const errorMessage = (error: unknown) => error instanceof Error ? error.message : typeof error === "string" ? error : "没保存上，还是原来的设置";
+  const errorMessage = (error: unknown) => error instanceof Error ? error.message : typeof error === "string" ? error : t("err.settings_kept");
 
   async function performSave(operation: SaveOperation): Promise<AppSettings | null> {
     try {
@@ -240,7 +253,7 @@
       recomputeSettings();
       loadError = "";
     } catch {
-      loadError = "没读到你的设置，先按默认的显示。关掉窗口再开试试";
+      loadError = t("settings.load_failed");
     } finally {
       loading = false;
     }
@@ -260,41 +273,41 @@
   onDestroy(() => { for (const key of markTimers.keys()) clearMarkTimer(key); });
 </script>
 
-<svelte:head><title>拈来 · 设置</title></svelte:head>
+<svelte:head><title>{t("app.title.settings")}</title></svelte:head>
 
-<section class="settings" aria-label="拈来设置">
-  <nav class="nav" aria-label="设置分区">
-    <div class="nav-brand"><span class="nav-mark">拈</span><span><strong>拈来</strong><small>复制过的，信手拈来</small></span></div>
+<section class="settings" aria-label={t("app.title.settings")}>
+  <nav class="nav" aria-label={t("settings.title")}>
+    <div class="nav-brand"><span class="nav-mark">拈</span><span><strong>{t("app.name")}</strong><small>{t("app.slogan")}</small></span></div>
     <div class="nav-pages">
       {#each pages as entry}
         <button type="button" data-page={entry.id} class:active={page === entry.id} aria-current={page === entry.id ? "page" : undefined} onclick={() => show(entry.id)}>
-          <svg viewBox="0 0 20 20" aria-hidden="true">{@html entry.icon}</svg><span>{entry.label}</span>
-          {#if entry.id === "about" && update?.show_dot}<i class="update-dot" data-update-dot role="img" aria-label="有新版本"></i>{/if}
+          <svg viewBox="0 0 20 20" aria-hidden="true">{@html entry.icon}</svg><span>{pageName(entry.id)}</span>
+          {#if entry.id === "about" && update?.show_dot}<i class="update-dot" data-update-dot role="img" aria-label={t("settings.update_dot")}></i>{/if}
         </button>
       {/each}
     </div>
-    <div class="nav-foot">设置只存在这台电脑上</div>
+    <div class="nav-foot">{t("settings.local")}</div>
   </nav>
 
   <main class="main" data-settings-page data-page={page} data-storage-view={storageView} data-settings-loading={loading ? "true" : "false"}>
     <header class="main-head">
-      <h1>{pages.find((entry) => entry.id === page)?.label}</h1>
+      <h1>{pageName(page)}</h1>
       {#if page === "privacy" || page === "data" || page === "fav"}<div data-save-row={page}><SaveMark state={row(page)} /></div>{/if}
     </header>
     {#if showBanner}
       <div class="update-banner" data-update-banner role="status">
-        <span>发现新版本 {bannerVersion}</span>
-        <button type="button" class="banner-link" onclick={() => show("about")}>查看</button>
-        <button type="button" class="banner-close" aria-label="关闭提示" onclick={dismissBanner}>
+        <span>{t("update.found", { version: bannerVersion ?? "" })}</span>
+        <button type="button" class="banner-link" onclick={() => show("about")}>{t("common.view")}</button>
+        <button type="button" class="banner-close" aria-label={t("common.close")} onclick={dismissBanner}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
         </button>
       </div>
     {/if}
-    {#if loading}<p class="load-status" role="status">正在读取设置…</p>{/if}
+    {#if loading}<p class="load-status" role="status">{t("common.reading")}</p>{/if}
     {#if loadError}<p class="load-error" role="alert">{loadError}</p>{/if}
     <div class="content" data-settings-scroll>
       {#if page === "general"}
-        <GeneralPage {hotkey} {winV} {interaction} {preferences} {systemReduced} {recordHotkey} {hotkeyRequest} onRecordHotkeyConsumed={() => { recordHotkey = false; hotkeyRequest = undefined; }} disabled={loading} onsave={save} saveState={row} />
+        <GeneralPage {language} {hotkey} {winV} {interaction} {preferences} {systemReduced} {recordHotkey} {hotkeyRequest} onRecordHotkeyConsumed={() => { recordHotkey = false; hotkeyRequest = undefined; }} disabled={loading} onsave={save} saveState={row} />
       {:else if page === "privacy"}
         <CapturePage {capture} disabled={loading} onsave={saveCapture} />
       {:else if page === "data"}
@@ -317,7 +330,7 @@
   .nav-mark { width: 32px; height: 32px; display: grid; place-items: center; flex: none; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 20px var(--font-display); }
   .nav-brand > span:last-child { min-width: 0; display: grid; gap: 4px; }
   .nav-brand strong { font: 600 20px var(--font-display); letter-spacing: .08em; }
-  .nav-brand small { color: var(--hand-ink-2); font-size: 12px; white-space: nowrap; }
+  .nav-brand small { color: var(--hand-ink-2); font-size: 12px; line-height: 1.4; text-wrap: balance; }
   .nav-pages { display: grid; gap: 8px; }
   .nav-pages > button { min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--hand-ink-2); text-align: left; font-size: 13px; box-shadow: none; }
   .nav-pages > button:hover { border-color: var(--hand-line); background: var(--hand-paper); }

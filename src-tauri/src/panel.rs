@@ -13,6 +13,7 @@ use crate::{
     platform::{self, HintEnd, HookEvent, Hooks, REPLAY_WAIT, Target, ime, paste, webview, window},
     resuspend,
 };
+use nianlai_i18n::t;
 use serde_json::{Value, json};
 use std::{
     sync::{
@@ -117,9 +118,9 @@ fn copied_only_message(
     reliable_control: impl FnOnce() -> bool,
 ) -> &'static str {
     if restored && foreground_success && focus_restored && reliable_control() {
-        "已复制，按 Ctrl+V 贴上"
+        t!(PASTE_COPIED_PRESS)
     } else {
-        "已复制。点一下要贴的地方，再按 Ctrl+V"
+        t!(PASTE_COPIED_CLICK)
     }
 }
 
@@ -132,25 +133,24 @@ fn hidden_paste_hint(result: &Outcome) -> Option<&'static str> {
     if !result.clipboard_written {
         return Some(unwritten_message(result.reason.as_ref()));
     }
-    (result.result == Some(PasteResult::CopiedOnly))
-        .then_some("已复制。点回输入位置，按 Ctrl+V 粘贴")
+    (result.result == Some(PasteResult::CopiedOnly)).then_some(t!(PASTE_COPIED_RETURN))
 }
 
 fn unwritten_message(reason: Option<&Reason>) -> &'static str {
     match reason {
-        Some(Reason::RecordMissing) => "这张已经删了，没贴",
-        Some(Reason::FilesMissing) => "原文件不在了，没贴",
-        Some(Reason::StoreReadFailed) => "没读出这张，剪贴板没动",
-        Some(Reason::ClipboardCaptureBusy) => "剪贴板被别的程序占着，这次没贴。再呼出一次",
-        _ => "没放进剪贴板，再试一次",
+        Some(Reason::RecordMissing) => t!(PASTE_GONE),
+        Some(Reason::FilesMissing) => t!(PASTE_FILES_GONE),
+        Some(Reason::StoreReadFailed) => t!(PASTE_READ_FAILED),
+        Some(Reason::ClipboardCaptureBusy) => t!(PASTE_CLIPBOARD_BUSY),
+        _ => t!(PASTE_WRITE_FAILED),
     }
 }
 
 fn no_submission_message(reason: Option<&Reason>) -> &'static str {
     match reason {
-        Some(Reason::GenericSubmissionUnknown) => "不确定贴上没有，先看一眼，别贴两遍",
+        Some(Reason::GenericSubmissionUnknown) => t!(PASTE_UNKNOWN),
         Some(Reason::NativeClipboardChanged | Reason::GenericClipboardChanged) => {
-            "剪贴板刚被改过，这次没贴。再呼出一次"
+            t!(PASTE_CLIPBOARD_CHANGED)
         }
         Some(
             Reason::ClipboardCaptureBusy
@@ -159,9 +159,9 @@ fn no_submission_message(reason: Option<&Reason>) -> &'static str {
             | Reason::NativeClipboardCloseFailed
             | Reason::GenericClipboardBusy
             | Reason::GenericClipboardCloseFailed,
-        ) => "剪贴板被别的程序占着，这次没贴。再呼出一次",
-        Some(Reason::RecordMissing) => "这张已经删了，没贴",
-        Some(Reason::FilesMissing) => "原文件不在了，没贴",
+        ) => t!(PASTE_CLIPBOARD_BUSY),
+        Some(Reason::RecordMissing) => t!(PASTE_GONE),
+        Some(Reason::FilesMissing) => t!(PASTE_FILES_GONE),
         Some(
             Reason::RequestCancelled
             | Reason::NativeInputDesktopUnavailable
@@ -175,8 +175,8 @@ fn no_submission_message(reason: Option<&Reason>) -> &'static str {
             | Reason::GenericRestoreUnavailable
             | Reason::ConditionsChanged
             | Reason::PreflightTimeout,
-        ) => "窗口变了，这次没贴。再呼出一次",
-        _ => "这次没贴。收起再呼出一次",
+        ) => t!(PASTE_WINDOW_CHANGED),
+        _ => t!(PASTE_FAILED),
     }
 }
 
@@ -535,7 +535,7 @@ pub fn dispatch(app: &AppHandle, action: Action) -> Result<(), String> {
         let mut panel = controller.inner.lock().unwrap();
         if let Err(error) = panel.act(&handle, &controller.logger, action) {
             panel.log(&controller.logger, "panel_error", json!({"error":error}));
-            panel.emit("panel:error", json!({"message":"没做成，再试一次"}));
+            panel.emit("panel:error", json!({"message":t!(ERR_GENERIC)}));
             if panel.mode != Mode::Hidden {
                 let _ = panel.hide(&controller.logger);
             }
@@ -1133,7 +1133,10 @@ impl Panel {
         } = command;
         #[cfg(target_os = "macos")]
         if !automatic {
-            self.emit("panel:error", json!({"message":"macOS 版暂不支持逐张粘贴"}));
+            self.emit(
+                "panel:error",
+                json!({"message":t!(QUEUE_MAC_ONLY_TOGETHER)}),
+            );
             return Ok(());
         }
         if let Err(message) = crate::paste::queue::validate_ids(&ids) {
@@ -1148,10 +1151,7 @@ impl Panel {
         }
         if mode == PasteMode::Copy {
             self.log(logger, "queue_rejected", json!({"reason":"copy_mode"}));
-            self.emit(
-                "panel:error",
-                json!({"message":"逐张粘贴只支持粘贴模式，请重新选择。"}),
-            );
+            self.emit("panel:error", json!({"message":t!(QUEUE_PASTE_MODE_ONLY)}));
             return Ok(());
         }
         #[cfg(windows)]
@@ -1163,29 +1163,23 @@ impl Panel {
                 "queue_rejected",
                 json!({"reason":"target_may_be_elevated"}),
             );
-            self.emit(
-                "panel:error",
-                json!({"message":"那个程序权限更高，逐张放用不了。请一张一张粘贴"}),
-            );
+            self.emit("panel:error", json!({"message":t!(QUEUE_TARGET_ELEVATED)}));
             return Ok(());
         }
         if self.mode == Mode::Search {
             let Some(selection) = selection else {
-                self.emit("panel:error", json!({"message":"请在搜索面板重新选择一张"}));
+                self.emit("panel:error", json!({"message":t!(PASTE_PICK_IN_SEARCH)}));
                 return Ok(());
             };
             let foreground = window::foreground();
-            let permits = self.permits.as_mut().ok_or("前台监控尚未建立")?;
+            let permits = self.permits.as_mut().ok_or("前台监控尚未建立")?; // i18n:allow 只进日志
             if let Err(reason) = permits.select(session, ids[0], mode, selection, foreground) {
                 self.log(logger, "queue_rejected", json!({"reason":reason}));
-                self.emit(
-                    "panel:error",
-                    json!({"message":"选择期间窗口变了，请重选一张"}),
-                );
+                self.emit("panel:error", json!({"message":t!(PASTE_PICK_AGAIN)}));
                 return Ok(());
             }
         } else if selection.is_some() {
-            self.emit("panel:error", json!({"message":"面板模式变了，请重选一张"}));
+            self.emit("panel:error", json!({"message":t!(PASTE_MODE_CHANGED)}));
             return Ok(());
         }
 
@@ -1196,7 +1190,7 @@ impl Panel {
             Err(_) => {
                 self.emit(
                     "panel:error",
-                    json!({"message":"剪贴板状态无法确认，逐张粘贴未启动；请重新复制后再试。"}),
+                    json!({"message":t!(QUEUE_CLIPBOARD_UNKNOWN)}),
                 );
                 return Ok(());
             }
@@ -1257,7 +1251,7 @@ impl Panel {
             );
             self.emit(
                 "panel:error",
-                json!({"message":"没法确认剪贴板的变化，逐张放没开始。再试一次"}),
+                json!({"message":t!(QUEUE_CLIPBOARD_UNKNOWN)}),
             );
             return Ok(());
         }
@@ -1336,9 +1330,7 @@ impl Panel {
             queue.guard.touch();
             if !returned {
                 // 没能把焦点还给目标：先别自动放，请用户点回目标；之后的 Ctrl+V 照常生效。
-                queue
-                    .state
-                    .notice("请先点回要粘贴的位置，再按 Ctrl+V；Esc 取消");
+                queue.state.notice(t!(QUEUE_CLICK_TARGET));
             }
             if let Some(hooks) = queue.hooks.as_ref() {
                 hooks.activate();
@@ -2168,7 +2160,7 @@ impl Panel {
         let started = self
             .hooks
             .as_ref()
-            .ok_or("键盘钩子尚未安装")?
+            .ok_or("键盘钩子尚未安装")? // i18n:allow 只进日志
             .begin_search(started.unwrap_or_else(Instant::now))?;
         // 拿前台之前先记目标程序的输入法状态，和面板拿到焦点后的几条对照。焦点控件未知时退回主窗口。
         // 查询在状态机线程里做，每条消息最多等 50 ms，不进钩子回调。
@@ -2348,7 +2340,7 @@ impl Panel {
                 std::thread::sleep(dwell);
                 let _ = dispatch(&app, Action::HintElapsed { session });
             })
-            .map_err(|error| format!("被动提示计时线程启动失败：{error}"))?;
+            .map_err(|error| format!("被动提示计时线程启动失败：{error}"))?; // i18n:allow 只进日志
         self.hint = Some(Hint {
             since: Instant::now(),
             dwell: Some(dwell),
@@ -2405,7 +2397,7 @@ impl Panel {
             .and_then(|()| {
                 self.shown
                     .map(|at| (self.session, at))
-                    .ok_or("自动显示未完成".into())
+                    .ok_or("自动显示未完成".into()) // i18n:allow 只进日志
             });
         let _ = reply.send(result.clone());
         result?;
@@ -2452,7 +2444,7 @@ impl Panel {
         }
         if self.auto_enabled {
             if first {
-                let plan = self.auto_plan.take().ok_or("自动循环计划不存在")?;
+                let plan = self.auto_plan.take().ok_or("自动循环计划不存在")?; // i18n:allow 只进日志
                 let (ready, hidden) = mpsc::channel();
                 self.conceal(logger, Some(ready))?;
                 self.auto_stop = Some(autocycle::spawn(app.clone(), logger.clone(), plan, hidden)?);
@@ -2623,27 +2615,24 @@ impl Panel {
                 let focus = window::confirm(&self.target);
                 !focus.foreground.success || !focus.focus_restored || focus.focus_unknown
             };
-        let permits = self.permits.as_mut().ok_or("前台监控尚未建立")?;
+        let permits = self.permits.as_mut().ok_or("前台监控尚未建立")?; // i18n:allow 只进日志
         let permit = if search {
             match selection {
                 Some(selection) => match permits.select(session, id, mode, selection, foreground) {
                     Ok(permit) => Some(permit),
                     Err(reason) => {
                         self.log(logger, "paste_rejected", json!({"reason":reason}));
-                        self.emit(
-                            "panel:error",
-                            json!({"message":"选择期间窗口变了，请重选一张"}),
-                        );
+                        self.emit("panel:error", json!({"message":t!(PASTE_PICK_AGAIN)}));
                         return Ok(());
                     }
                 },
                 None => {
-                    self.emit("panel:error", json!({"message":"请在搜索面板重新选择一张"}));
+                    self.emit("panel:error", json!({"message":t!(PASTE_PICK_IN_SEARCH)}));
                     return Ok(());
                 }
             }
         } else if selection.is_some() {
-            self.emit("panel:error", json!({"message":"面板模式变了，请重选一张"}));
+            self.emit("panel:error", json!({"message":t!(PASTE_MODE_CHANGED)}));
             return Ok(());
         } else {
             Some(permits.quick(id, mode))
@@ -2700,7 +2689,7 @@ impl Panel {
             .is_err()
         {
             self.pasting = false;
-            return Err("粘贴线程启动失败".into());
+            return Err("粘贴线程启动失败".into()); // i18n:allow 只进日志
         }
         Ok(())
     }
@@ -2800,7 +2789,10 @@ impl Panel {
                 && !result.request_cancelled
             {
                 let message = unwritten_message(result.reason.as_ref());
-                self.emit("panel:error", json!({"message":message,"close_only":false}));
+                self.emit(
+                    "panel:error",
+                    json!({"message":message,"close_only":false,"not_pasted":true}),
+                );
             } else if result.clipboard_written {
                 if let Some(dwell) = dwell {
                     // 告诉前端面板还开着、要停留：页脚当场显示提示，停留期间不再发起粘贴。
@@ -3291,7 +3283,7 @@ mod tests {
     fn unwritten_store_read_failure_has_exact_message() {
         assert_eq!(
             unwritten_message(Some(&Reason::StoreReadFailed)),
-            "没读出这张，剪贴板没动"
+            "没读出这条，剪贴板没动"
         );
     }
 
@@ -3461,7 +3453,7 @@ mod tests {
         );
         assert_eq!(
             no_submission_message(Some(&Reason::RecordMissing)),
-            "这张已经删了，没贴"
+            "这条已经删了，没贴"
         );
         assert_eq!(
             no_submission_message(Some(&Reason::FilesMissing)),

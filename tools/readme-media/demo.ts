@@ -3,9 +3,11 @@ import "../../src/lib/theme.css";
 import "../../src/app.css";
 import "./desk.css";
 import { mount } from "svelte";
+import { startLocale } from "../../src/lib/locale";
 import Panel from "../../src/lib/panel/Panel.svelte";
 import { demoApi } from "./demoIpc.mjs";
 
+await startLocale();
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.desk = params.get("theme") === "dark" ? "dark" : "light";
 document.getElementById("desk")!.innerHTML = `

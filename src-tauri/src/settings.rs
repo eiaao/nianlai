@@ -6,6 +6,7 @@
 // 呼出键保存后即时重新注册；其余运行配置仍按各自的生效策略读取。
 
 use crate::{log::Logger, shortcut};
+use nianlai_i18n::t;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -35,6 +36,8 @@ pub struct Settings {
     /// 可选接管 Win+V（默认关，只在 Windows 上），见 win_v.rs。
     pub win_v: bool,
     pub theme: String,
+    /// 界面语言：auto 跟随系统，或 nianlai_i18n::LANGUAGES 里的标签。
+    pub language: String,
     pub data_dir: Option<PathBuf>,
     pub memory: Memory,
     pub log: Log,
@@ -54,6 +57,7 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.into(),
             win_v: false,
             theme: "system".into(),
+            language: "auto".into(),
             data_dir: None,
             memory: Memory::default(),
             log: Log::default(),
@@ -479,6 +483,14 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
     );
     field(
         object,
+        "language",
+        "language",
+        json!("auto"),
+        |v| v.as_str().is_some_and(nianlai_i18n::is_setting),
+        &mut issues,
+    );
+    field(
+        object,
         "data_dir",
         "data_dir",
         Value::Null,
@@ -789,7 +801,7 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
             if invalid {
                 issues.push(Issue::new(
                     "guide.dismissed",
-                    "含有不认识的新手牌 ID，已忽略",
+                    "含有不认识的新手牌 ID，已忽略", // i18n:allow 只进日志
                 ));
             }
         }
@@ -807,7 +819,7 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
         guide.insert("phase".into(), json!("await_copy"));
         issues.push(Issue::new(
             "guide.phase",
-            "等待中的样本 ID 无效，已回到复制步骤",
+            "等待中的样本 ID 无效，已回到复制步骤", // i18n:allow 只进日志
         ));
     }
     let terminal = matches!(
@@ -819,7 +831,7 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
         guide.insert("cards_dealt".into(), json!(false));
         issues.push(Issue::new(
             "guide.cards_dealt",
-            "进行中的引导不能保留已发牌标记，已关闭",
+            "进行中的引导不能保留已发牌标记，已关闭", // i18n:allow 只进日志
         ));
     }
     // 已逐项规范所有已知字段；未知字段由各层 flatten 原样接收。
@@ -896,7 +908,7 @@ impl Store {
                     Settings::default(),
                     vec![Issue::new(
                         "settings",
-                        "设置文件不是有效 JSON，已使用默认值",
+                        "设置文件不是有效 JSON，已使用默认值", // i18n:allow 只进日志
                     )],
                 ),
             },
@@ -905,7 +917,7 @@ impl Store {
                 let issues = if atomic_write(&path, &settings).is_err() {
                     vec![Issue::new(
                         "settings",
-                        "默认设置文件创建失败，本次使用默认值",
+                        "默认设置文件创建失败，本次使用默认值", // i18n:allow 只进日志
                     )]
                 } else {
                     Vec::new()
@@ -932,17 +944,17 @@ impl Store {
 
     pub fn set(&self, update: Value) -> Result<(Settings, Vec<Issue>), String> {
         if !update.is_object() {
-            return Err("设置必须是 JSON 对象".into());
+            return Err(t!(ERR_SETTINGS_INVALID).into());
         }
         if let Some(value) = update.get("hotkey") {
             // 加载旧文件仍逐字段降级；主动保存非法组合则拒绝整个更新，不能静默改回默认键。
-            parse_hotkey(value.as_str().ok_or("呼出键必须是字符串")?)?;
+            parse_hotkey(value.as_str().ok_or(t!(ERR_HOTKEY_TYPE))?)?;
         }
         let mut current = self.settings.lock().unwrap();
         let mut value = serde_json::to_value(&*current).unwrap();
         merge(&mut value, update);
         let (settings, issues) = validate(value);
-        atomic_write(&self.path, &settings).map_err(|_| "没保存上，还是原来的设置")?;
+        atomic_write(&self.path, &settings).map_err(|_| t!(ERR_SETTINGS_KEPT))?;
         *current = settings.clone();
         Ok((settings, issues))
     }
@@ -1046,7 +1058,7 @@ impl Resolved {
                 None => {
                     issues.push(Issue::new(
                         "NIANLAI_HOTKEY",
-                        "测试快捷键无效，已沿用设置里的快捷键",
+                        "测试快捷键无效，已沿用设置里的快捷键", // i18n:allow 只进日志
                     ));
                 }
             }
@@ -1061,7 +1073,7 @@ impl Resolved {
                 None => {
                     issues.push(Issue::new(
                         "NIANLAI_G0_RESUSPEND_MIN",
-                        "测试重挂起间隔无效，已关闭重挂起",
+                        "测试重挂起间隔无效，已关闭重挂起", // i18n:allow 只进日志
                     ));
                     0.0
                 }
@@ -1073,18 +1085,18 @@ impl Resolved {
         let default_data = local.join("Application Support/Nianlai");
         let (data, data_source, test_data_dir) = match data {
             Some(value) if value.to_str().is_some_and(valid_path) => {
-                (PathBuf::from(value), "环境变量指定", true)
+                (PathBuf::from(value), "环境变量指定", true) // i18n:allow 只进日志
             }
             Some(_) => {
                 issues.push(Issue::new(
                     "NIANLAI_G0_DATA_DIR",
-                    "测试数据目录无效，已使用默认目录",
+                    "测试数据目录无效，已使用默认目录", // i18n:allow 只进日志
                 ));
-                (default_data, "默认位置", false)
+                (default_data, "默认位置", false) // i18n:allow 只进日志
             }
             None => match &settings.data_dir {
-                Some(value) => (value.clone(), "设置文件指定", false),
-                None => (default_data, "默认位置", false),
+                Some(value) => (value.clone(), "设置文件指定", false), // i18n:allow 只进日志
+                None => (default_data, "默认位置", false),             // i18n:allow 只进日志
             },
         };
         let logs = if test_data_dir {

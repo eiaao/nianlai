@@ -26,6 +26,7 @@ use crate::{
     settings_window, tray,
 };
 use feed::{Latest, Note};
+use nianlai_i18n::t;
 use policy::{CheckResult, Notify, State};
 use serde::Serialize;
 use serde_json::json;
@@ -106,24 +107,24 @@ fn preview_source() -> Option<String> {
 
 fn compute_install_block() -> Option<String> {
     if cfg!(debug_assertions) {
-        return Some("开发版不能原地更新".into());
+        return Some(t!(UPDATE_ERR_DEV).into());
     }
     #[cfg(windows)]
     {
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
-            Err(_) => return Some("没找到拈来的程序位置，没法自动更新".into()),
+            Err(_) => return Some(t!(UPDATE_ERR_APP_NOT_FOUND).into()),
         };
         let named = exe.file_name().is_some_and(|name| {
             name.to_string_lossy()
                 .eq_ignore_ascii_case(package::EXE_NAME)
         });
         if !named {
-            return Some("当前程序文件名不是 nianlai.exe，没法自动更新".into());
+            return Some(t!(UPDATE_ERR_EXE_NAME).into());
         }
         match exe.parent() {
             Some(dir) if package::directory_writable(dir) => None,
-            _ => Some("拈来所在的文件夹没有写入权限，没法自动更新。请到下载页手动更新".into()),
+            _ => Some(t!(UPDATE_ERR_NOT_WRITABLE).into()),
         }
     }
     #[cfg(target_os = "macos")]
@@ -132,7 +133,7 @@ fn compute_install_block() -> Option<String> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        Some("这个系统暂不支持自动更新".into())
+        Some(t!(UPDATE_ERR_UNSUPPORTED).into())
     }
 }
 
@@ -181,7 +182,9 @@ impl Updater {
             latest_version: latest.map(|latest| latest.version.clone()),
             date: latest.map(|latest| latest.date.clone()).unwrap_or_default(),
             notes: latest
-                .map(|latest| latest.notes_newer_than(self.current))
+                .map(|latest| {
+                    latest.notes_newer_than(self.current, nianlai_i18n::current().starts_with("zh"))
+                })
                 .unwrap_or_default(),
             skipped: latest.is_some_and(|latest| inner.state.skipped(&latest.version)),
             show_dot: inner.state.show_dot(self.current),
@@ -261,9 +264,9 @@ fn fetch_feed(updater: &Updater) -> Result<Latest, String> {
     let bytes = match &updater.preview {
         Some(source) if !source.starts_with("http://") && !source.starts_with("https://") => {
             let path = PathBuf::from(source);
-            let bytes = std::fs::read(&path).map_err(|_| "读不到预览用的版本文件".to_owned())?;
+            let bytes = std::fs::read(&path).map_err(|_| t!(UPDATE_ERR_PREVIEW_FILE).to_owned())?;
             if bytes.len() > feed::FEED_MAX_BYTES {
-                return Err("版本文件过大".into());
+                return Err(t!(UPDATE_ERR_TOO_LARGE).into());
             }
             bytes
         }
@@ -291,7 +294,7 @@ fn check(app: &AppHandle, manual: bool) -> Result<(), String> {
                 Phase::Downloading | Phase::Verifying | Phase::Installing | Phase::Restarting
             )
         {
-            return Err("正在处理上一次操作，稍后再试".into());
+            return Err(t!(UPDATE_ERR_BUSY).into());
         }
         inner.checking = true;
         inner.check_error = None;
@@ -466,9 +469,10 @@ pub async fn check_update_now(app: AppHandle) -> Result<Status, String> {
     // 失败原因已经记在状态里（check_error），界面从状态读取，这里不再把错误抛给前端。
     let result = tauri::async_runtime::spawn_blocking(move || check(&handle, true))
         .await
-        .map_err(|_| "检查没完成，再试一次".to_owned())?;
+        .map_err(|_| t!(UPDATE_ERR_CHECK).to_owned())?;
+    // 只有“上一次还没做完”要当场告诉用户。
     if let Err(error) = result
-        && error.contains("稍后再试")
+        && error == t!(UPDATE_ERR_BUSY)
     {
         return Err(error);
     }
@@ -497,7 +501,7 @@ pub fn open_download_page() -> Result<(), String> {
 /// “关于”页的项目链接：GitHub 仓库、作者的 X。
 #[tauri::command]
 pub fn open_project_link(what: String) -> Result<(), String> {
-    let url = process::project_url(&what).ok_or_else(|| "未知链接".to_owned())?;
+    let url = process::project_url(&what).ok_or_else(|| t!(UPDATE_ERR_LINK).to_owned())?;
     process::open_url(url)
 }
 
@@ -507,13 +511,13 @@ pub fn start_update(app: AppHandle) -> Result<(), String> {
     let latest = {
         let mut inner = updater.inner.lock().unwrap();
         if inner.checking || !matches!(inner.phase, Phase::Idle | Phase::Failed) {
-            return Err("正在处理上一次操作".into());
+            return Err(t!(UPDATE_ERR_BUSY).into());
         }
         let latest = inner
             .state
             .available(updater.current)
             .cloned()
-            .ok_or("现在没有可更新的新版本")?;
+            .ok_or(t!(UPDATE_ERR_NOTHING))?;
         inner.phase = Phase::Downloading;
         inner.received = 0;
         inner.total = None;
@@ -534,7 +538,7 @@ pub fn start_update(app: AppHandle) -> Result<(), String> {
             }
         })
         .map(drop)
-        .map_err(|_| "没能开始更新".to_owned())
+        .map_err(|_| t!(UPDATE_ERR_START).to_owned())
 }
 
 fn fail_install(app: &AppHandle, message: String) {
@@ -556,13 +560,13 @@ fn install(app: &AppHandle, latest: &Latest) -> Result<(), String> {
     let updater = app.state::<Updater>();
     let work = std::env::temp_dir().join("nianlai-update");
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(|_| "没法创建临时目录".to_owned())?;
+    std::fs::create_dir_all(&work).map_err(|_| t!(UPDATE_ERR_TEMP).to_owned())?;
     let file_name = latest
         .url
         .rsplit('/')
         .next()
         .filter(|name| !name.is_empty())
-        .ok_or("下载地址无效")?;
+        .ok_or(t!(UPDATE_ERR_URL))?;
     let package = work.join(file_name);
     updater.event(
         "update_install",
@@ -584,27 +588,27 @@ fn install(app: &AppHandle, latest: &Latest) -> Result<(), String> {
             }
         },
     )
-    .map_err(|error| format!("下载没完成：{error}"))?;
+    .map_err(|error| t!(UPDATE_ERR_DOWNLOAD, error = error))?;
 
     set_phase(app, Phase::Verifying);
     let actual = package::sha256_file(&package)?;
     if actual != latest.sha256 {
-        return Err("下载的文件没通过校验，已丢弃，没有改动现有版本".into());
+        return Err(t!(UPDATE_ERR_CHECKSUM).into());
     }
     if updater.preview.is_some() {
-        return Err("预览模式只演示界面，不会真正替换程序".into());
+        return Err(t!(UPDATE_ERR_PREVIEW_ONLY).into());
     }
     // sha256 只防传输损坏；发布者签名确认安装包是拈来发布的，且就是这个版本。
-    let bytes = std::fs::read(&package).map_err(|_| "读不到下载的文件".to_owned())?;
+    let bytes = std::fs::read(&package).map_err(|_| t!(UPDATE_ERR_FILE).to_owned())?;
     if let Err(reason) = signature::verify(&bytes, &latest.signature, file_name, &latest.version) {
         updater.event(
             "update_install",
             json!({"result":"signature_rejected","reason":reason,"version":latest.version}),
         );
         return Err(if reason == "missing" {
-            "这个版本没有发布者签名，没法自动更新，请到下载页手动更新".into()
+            t!(UPDATE_ERR_UNSIGNED).into()
         } else {
-            "下载的文件没通过发布者签名校验，已丢弃，没有改动现有版本".into()
+            t!(UPDATE_ERR_SIGNATURE).into()
         });
     }
     drop(bytes);
@@ -620,13 +624,16 @@ fn install(app: &AppHandle, latest: &Latest) -> Result<(), String> {
     app.state::<Controller>()
         .logger
         .event("quit_source", json!({"source":"update"}));
-    panel::dispatch(app, Action::Quit).map_err(|_| "新版本已装好，请手动重新打开拈来".to_owned())
+    panel::dispatch(app, Action::Quit).map_err(|_| t!(UPDATE_ERR_REOPEN).to_owned())
 }
 
 #[cfg(windows)]
 fn install_platform(package_path: &std::path::Path, _work: &std::path::Path) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|_| "没找到拈来的程序位置".to_owned())?;
-    let dir = exe.parent().ok_or("没找到拈来的程序位置")?.to_path_buf();
+    let exe = std::env::current_exe().map_err(|_| t!(UPDATE_ERR_APP_NOT_FOUND).to_owned())?;
+    let dir = exe
+        .parent()
+        .ok_or(t!(UPDATE_ERR_APP_NOT_FOUND))?
+        .to_path_buf();
     let names = package::validate_portable_zip(package_path)?;
     if let Err(error) = package::extract_as_new(package_path, &names, &dir) {
         package::discard_new(&dir, &names);
@@ -636,7 +643,7 @@ fn install_platform(package_path: &std::path::Path, _work: &std::path::Path) -> 
     // 新进程带着旧进程的 PID 启动，等旧进程退出后再初始化（单实例交接）。
     if process::spawn_successor(&dir.join(package::EXE_NAME)).is_err() {
         package::rollback(&dir, &names.iter().collect::<Vec<_>>());
-        return Err("新版本没能启动，已还原旧版本".into());
+        return Err(t!(UPDATE_ERR_LAUNCH).into());
     }
     Ok(())
 }
@@ -649,5 +656,5 @@ fn install_platform(package_path: &std::path::Path, work: &std::path::Path) -> R
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn install_platform(_package: &std::path::Path, _work: &std::path::Path) -> Result<(), String> {
-    Err("这个系统暂不支持自动更新".into())
+    Err(t!(UPDATE_ERR_UNSUPPORTED).into())
 }

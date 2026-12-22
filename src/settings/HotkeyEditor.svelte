@@ -3,6 +3,7 @@
   // 呼出快捷键：点一下录制框，直接按下想要的组合键；校验通过即保存并即时生效，Esc 取消。
   // 录制期间请后端暂时注销当前呼出键，否则按到同一组合会被系统拦走去呼出面板。
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
   import type { AppSettings, HotkeyStatus, SettingsUpdate } from "../lib/ipc";
@@ -57,7 +58,7 @@
       const value = await ipc.getHotkeyStatus();
       if (!disposed && request === statusRequest) { runtime = value; runtimeError = ""; }
     } catch (failure) {
-      if (!disposed && request === statusRequest) runtimeError = errorMessage(failure, "没读到呼出键状态，再试一次");
+      if (!disposed && request === statusRequest) runtimeError = errorMessage(failure, t("hotkey.status_failed"));
     }
   }
 
@@ -91,9 +92,9 @@
     const modifiers = modifiersOf(event);
     if (MODIFIER_CODES.test(event.code) || MODIFIER_KEYCODES.has(event.keyCode)) { held = modifiers; return; }
     const code = event.code || keyCodeName(event);
-    if (!code) { error = "这个键不行，换一个"; return; }
+    if (!code) { error = t("hotkey.bad_key_short"); return; }
     if (code === "Escape" && !modifiers.length) { error = ""; await stop(); return; }
-    if (!modifiers.length) { error = `要带上 ${keyLabel("Ctrl", true)}、${keyLabel("Alt", true)}、${keyLabel("Shift", true)} 或 ${keyLabel("Win", true)}`; return; }
+    if (!modifiers.length) { error = t("hotkey.add_modifier", { ctrl: keyLabel("Ctrl", true), alt: keyLabel("Alt", true), shift: keyLabel("Shift", true), win: keyLabel("Win", true) }); return; }
     const value = [...modifiers, code].join("+");
     const generation = operation;
     const request = guideRequest;
@@ -104,20 +105,20 @@
       error = "";
       warning = checked.warning ?? null;
       if (checked.hotkey !== hotkey) {
-        const saved = await onsave({ hotkey: checked.hotkey }, `呼出键已改为 ${display(checked.hotkey)}`);
+        const saved = await onsave({ hotkey: checked.hotkey }, t("hotkey.saved", { hotkey: display(checked.hotkey) }));
         if (disposed || generation !== operation) return;
-        if (!saved) { error = "呼出键没保存上，再按一次重试"; return; }
+        if (!saved) { error = t("hotkey.not_saved"); return; }
       }
       const stopped = await stop();
       // stop 之后的 pause/refresh 也可能与下一次深链交错；只有仍是本次停止代际才通知。
       if (request && stopped === operation && !disposed) {
         try { await ipc.notifyGuideHotkeySaved(request); }
-        catch { if (stopped === operation && !disposed) runtimeError = "呼出键已保存，但面板还开着，请手动收起"; }
+        catch { if (stopped === operation && !disposed) runtimeError = t("hotkey.panel_open"); }
       }
     } catch (failure) {
       if (disposed || generation !== operation) return;
       // 系统保留或无效：留在录制状态，直接再按一个。
-      error = errorMessage(failure, "这个组合不能用，换一个试试");
+      error = errorMessage(failure, t("hotkey.unusable"));
       held = [];
     } finally {
       if (generation === operation) busy = false;
@@ -149,7 +150,7 @@
 <svelte:window onkeydown={capture} onkeyup={release} />
 
 <section class="hotkey-group" aria-labelledby="hotkey-title">
-  <h3 id="hotkey-title">呼出键</h3>
+  <h3 id="hotkey-title">{t("tips.hotkey")}</h3>
   <div class="hotkey-card">
     <div class="recorder-row">
       <button
@@ -161,12 +162,12 @@
         onclick={() => { if (recording) void stop(); else void start(); }}
       >
         {#if recording}
-          <span class="live">{held.length ? `${held.map(display).join(" + ")} + …` : "按下新的组合键…"}</span>
+          <span class="live">{held.length ? `${held.map(display).join(" + ")} + …` : t("hotkey.press")}</span>
         {:else}
           <kbd>{display(hotkey)}</kbd>
         {/if}
       </button>
-      <span id="hotkey-help" class="help">{recording ? `${keyLabel("Esc")} 取消` : "点一下，再按想用的键"}</span>
+      <span id="hotkey-help" class="help">{recording ? t("hotkey.cancel", { key: keyLabel("Esc") }) : t("hotkey.click_then_press")}</span>
       <SaveMark state={saveState} />
     </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -174,10 +175,10 @@
     {#if runtimeError}<p class="error">{runtimeError}</p>{/if}
     {#if runtime && !recording}
       {#if runtime.error}
-        <p class="error">{runtime.error}{#if runtime.detail}（{runtime.detail}）{/if}</p>
+        <p class="error">{runtime.error}{#if runtime.detail} ({runtime.detail}){/if}</p>
       {/if}
-      {#if runtime.overridden}<p class="hint">本进程由 NIANLAI_HOTKEY 测试覆盖为 {display(runtime.requested)}；保存值下次启动使用。</p>{/if}
-      {#if runtime.disabled}<p class="hint">自动循环测试已暂停呼出键。</p>{/if}
+      {#if runtime.overridden}<p class="hint">NIANLAI_HOTKEY = {display(runtime.requested)}</p>{/if}
+      {#if runtime.disabled}<p class="hint">NIANLAI_G0_AUTOCYCLE</p>{/if}
     {/if}
   </div>
 </section>

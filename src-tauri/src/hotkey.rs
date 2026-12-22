@@ -6,6 +6,7 @@ use crate::{
     platform,
     shortcut::{parse, warning},
 };
+use nianlai_i18n::t;
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -92,7 +93,7 @@ impl State {
         let shortcut = match parse(&requested) {
             Ok(shortcut) => shortcut,
             Err(error) => {
-                self.status.error = Some(format!("呼出键无效：{error}。先点托盘图标也能打开"));
+                self.status.error = Some(t!(HOTKEY_INVALID, error = error));
                 return;
             }
         };
@@ -103,7 +104,7 @@ impl State {
         }
         if let Some(previous) = self.active {
             if let Err(error) = backend.unregister(previous) {
-                self.status.error = Some("没换成，原来的呼出键还能用。再试一次".into());
+                self.status.error = Some(t!(HOTKEY_KEPT).into());
                 self.status.detail = Some(error);
                 return;
             }
@@ -119,8 +120,7 @@ impl State {
                 backend.sync_panel(Some(shortcut));
             }
             Err(error) => {
-                self.status.error =
-                    Some("这个组合被别的程序占了，换一个。先点托盘图标也能打开".into());
+                self.status.error = Some(t!(HOTKEY_TAKEN).into());
                 self.status.detail = Some(error);
             }
         }
@@ -150,8 +150,7 @@ impl State {
                 }
                 Err(error) => {
                     self.status.active = None;
-                    self.status.error =
-                        Some("呼出键失灵了，请重新设一次。先点托盘图标也能打开".into());
+                    self.status.error = Some(t!(HOTKEY_BROKEN).into());
                     self.status.detail = Some(error.clone());
                     return Err(error);
                 }

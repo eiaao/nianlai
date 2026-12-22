@@ -99,6 +99,7 @@ function pasteResult(id, result, hide = false) {
 export async function invoke(command, args = {}) {
   invocations.push({ command, args: clone(args), at: invocations.length + 1 });
   switch (command) {
+    case "get_language": return { current: new URLSearchParams(location.search).get("lang") ?? "zh-CN", choices: [{ tag: "zh-CN", name: "简体中文" }, { tag: "en-US", name: "English" }] };
     case "get_settings":
       if (settingsReadFailures > 0) { settingsReadFailures -= 1; throw new Error("模拟设置读取失败"); }
       return clone(settings);

@@ -3,6 +3,7 @@
 //! Windows 用系统自带的 WinHTTP（走系统证书和代理，不引入 TLS 库）；macOS 调用系统自带的 curl。
 //! 两边都不引入 OpenSSL。
 
+use nianlai_i18n::t;
 use std::time::Duration;
 
 /// 解析后的地址（只支持 http/https）。
@@ -72,7 +73,7 @@ pub fn get_bytes(
     let mut data = Vec::new();
     fetch(url, relaxed, deadline, &mut |chunk, total| {
         if total.is_some_and(|total| total > cap as u64) || data.len() + chunk.len() > cap {
-            return Err("响应过大".into());
+            return Err(t!(UPDATE_ERR_RESPONSE_TOO_LARGE).into());
         }
         data.extend_from_slice(chunk);
         Ok(())
@@ -86,6 +87,7 @@ pub use windows_impl::fetch;
 #[cfg(windows)]
 mod windows_impl {
     use super::{Sink, host_allowed, parse_url};
+    use nianlai_i18n::t;
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
     use windows::Win32::Networking::WinHttp::*;
@@ -95,7 +97,7 @@ mod windows_impl {
     impl Handle {
         fn new(raw: *mut c_void) -> Result<Self, String> {
             if raw.is_null() {
-                Err("网络不可用".into())
+                Err(t!(UPDATE_ERR_OFFLINE).into())
             } else {
                 Ok(Self(raw))
             }
@@ -114,7 +116,7 @@ mod windows_impl {
     }
 
     fn network<E>(_: E) -> String {
-        "网络不通或连接超时".into()
+        t!(UPDATE_ERR_UNREACHABLE).into()
     }
 
     fn location(request: &Handle) -> Result<String, String> {
@@ -175,9 +177,9 @@ mod windows_impl {
             WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 15_000).map_err(network)?;
             for _ in 0..=5 {
                 if !host_allowed(&url, relaxed) {
-                    return Err("地址不在允许的范围内".into());
+                    return Err(t!(UPDATE_ERR_ADDRESS).into());
                 }
-                let parsed = parse_url(&url).ok_or("地址无效")?;
+                let parsed = parse_url(&url).ok_or(t!(UPDATE_ERR_ADDRESS))?;
                 let host = wide(parsed.host);
                 let path = wide(parsed.path);
                 let connection = Handle::new(WinHttpConnect(
@@ -230,13 +232,13 @@ mod windows_impl {
                     continue;
                 }
                 if status != 200 {
-                    return Err(format!("服务器返回 {status}"));
+                    return Err(t!(UPDATE_ERR_STATUS, status = status));
                 }
                 let total = number_header(&request, WINHTTP_QUERY_CONTENT_LENGTH).map(u64::from);
                 let mut chunk = vec![0u8; 64 * 1024];
                 loop {
                     if started.elapsed() > deadline {
-                        return Err("下载超时".into());
+                        return Err(t!(UPDATE_ERR_TIMEOUT).into());
                     }
                     let mut read = 0u32;
                     WinHttpReadData(
@@ -253,7 +255,7 @@ mod windows_impl {
                 }
             }
         }
-        Err("跳转次数过多".into())
+        Err(t!(UPDATE_ERR_REDIRECTS).into())
     }
 }
 
@@ -264,6 +266,7 @@ pub use curl_impl::fetch;
 #[cfg(not(windows))]
 mod curl_impl {
     use super::{Sink, host_allowed};
+    use nianlai_i18n::t;
     use std::io::Read;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -275,7 +278,7 @@ mod curl_impl {
         sink: &mut Sink,
     ) -> Result<(), String> {
         if !host_allowed(url, relaxed) {
-            return Err("地址不在允许的范围内".into());
+            return Err(t!(UPDATE_ERR_ADDRESS).into());
         }
         let mut child = Command::new("/usr/bin/curl")
             .args(["--silent", "--show-error", "--fail", "--location"])
@@ -291,13 +294,13 @@ mod curl_impl {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "没法调用系统的 curl".to_owned())?;
-        let mut stdout = child.stdout.take().ok_or("没法读取下载内容")?;
+            .map_err(|_| t!(UPDATE_ERR_CURL).to_owned())?;
+        let mut stdout = child.stdout.take().ok_or(t!(UPDATE_ERR_READ))?;
         let started = Instant::now();
         let mut chunk = vec![0u8; 64 * 1024];
         let outcome = loop {
             if started.elapsed() > deadline {
-                break Err("下载超时".to_owned());
+                break Err(t!(UPDATE_ERR_TIMEOUT).to_owned());
             }
             match stdout.read(&mut chunk) {
                 Ok(0) => break Ok(()),
@@ -306,18 +309,20 @@ mod curl_impl {
                         break Err(error);
                     }
                 }
-                Err(_) => break Err("读取下载内容失败".to_owned()),
+                Err(_) => break Err(t!(UPDATE_ERR_READ).to_owned()),
             }
         };
         if outcome.is_err() {
             let _ = child.kill();
         }
-        let status = child.wait().map_err(|_| "下载没完成".to_owned())?;
+        let status = child
+            .wait()
+            .map_err(|_| t!(UPDATE_ERR_INCOMPLETE).to_owned())?;
         outcome?;
         if status.success() {
             Ok(())
         } else {
-            Err("网络不通或服务器拒绝了请求".into())
+            Err(t!(UPDATE_ERR_REFUSED).into())
         }
     }
 }

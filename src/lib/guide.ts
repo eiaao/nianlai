@@ -1,3 +1,4 @@
+import { t } from "./i18n.svelte";
 import type {
   GuideCardId,
   GuidePhase,
@@ -188,16 +189,16 @@ function completedGuide(state: GuideState): GuideSettings {
 }
 function healthNotice(state: GuideState): GuideNotice | null {
   if (state.health.store === "failed") {
-    return { kind: "store_failed", message: "存东西出了问题，先到数据与备份看看。", settingsPage: "data" };
+    return { kind: "store_failed", message: t("guide.store_failed"), settingsPage: "data" };
   }
   if (state.health.capture === "failed") {
-    return { kind: "capture_failed", message: "记录出了问题，先到记录与隐私看看。", settingsPage: "privacy" };
+    return { kind: "capture_failed", message: t("guide.capture_failed"), settingsPage: "privacy" };
   }
   if (state.paused) {
-    return { kind: "paused", message: "已暂停，现在复制的不会记下；继续记录后再试。", settingsPage: "privacy" };
+    return { kind: "paused", message: t("guide.paused"), settingsPage: "privacy" };
   }
   if (state.health.store === "loading" || state.health.capture === "starting") {
-    return { kind: "info", message: "还在准备记录，稍后再试。" };
+    return { kind: "info", message: t("guide.preparing") };
   }
   return null;
 }
@@ -215,13 +216,13 @@ function baseline(state: GuideState, value: unknown): GuideTransition {
   const current = currentGuide(state);
   if (terminal(current)) return same(state);
   const observed = snapshot(value);
-  if (!observed) return noticed(state, { kind: "info", message: "还没核对到复制记录，请再试一次。" });
+  if (!observed) return noticed(state, { kind: "info", message: t("guide.not_verified") });
   const next = {
     ...state, baselineReady: true, session: null, lastSession: null, targetConfirmed: false,
   };
   if ((current.phase === "await_show" || current.phase === "await_paste")
     && !observed.items.some((item) => item.id === current.sample_id)) {
-    const notice = { kind: "sample_missing" as const, message: "刚才那条不在了，再复制一句" };
+    const notice = { kind: "sample_missing" as const, message: t("guide.sample_gone") };
     return save({ ...next, notice }, {
       ...current, phase: "await_copy", baseline_ms: observed.last,
       baseline_total: observed.total, sample_id: null, cards_dealt: false,
@@ -248,12 +249,12 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
       if (!state.baselineReady) return baseline(state, event.snapshot);
       if (current.phase !== "await_copy" && current.phase !== "await_show") return same(state);
       const observed = snapshot(event.snapshot);
-      if (!observed) return noticed(state, { kind: "info", message: "还没核对到复制记录，请再试一次。" });
+      if (!observed) return noticed(state, { kind: "info", message: t("guide.not_verified") });
       const timeIncreased = observed.last !== null
         && (current.baseline_ms === null || observed.last > current.baseline_ms);
       if (!timeIncreased && observed.total <= current.baseline_total) return same(state);
       const sample = observed.items.find((item) => item.copied_ms === observed.last);
-      if (!sample) return noticed(state, { kind: "info", message: "还没找到刚复制的那条，再复制一句。" });
+      if (!sample) return noticed(state, { kind: "info", message: t("guide.sample_not_found") });
       const next = { ...state, baselineReady: true, session: null, lastSession: null, targetConfirmed: false };
       return save(next, {
         ...current, phase: "await_show", baseline_ms: observed.last,
@@ -270,7 +271,7 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
       if (terminal(restored)) return same(next);
       if ((restored.phase === "await_show" || restored.phase === "await_paste")
         && !observed?.items.some((item) => item.id === restored.sample_id)) {
-        const notice = { kind: "sample_missing" as const, message: "刚才那条不在了，再复制一句" };
+        const notice = { kind: "sample_missing" as const, message: t("guide.sample_gone") };
         // 普通 pending 可能已写入已删除样本；用新 token 的 await_copy 补偿写取代它。
         return save({ ...next, notice }, {
           ...restored, phase: "await_copy", baseline_ms: observed?.last ?? null,
@@ -278,7 +279,7 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
         }, "save", notice);
       }
       if (!observed) {
-        return noticed(next, { kind: "info", message: "还没核对到复制记录，请再试一次。" });
+        return noticed(next, { kind: "info", message: t("guide.not_verified") });
       }
       if (restored.baseline_ms === observed.last && restored.baseline_total === observed.total) {
         return same(next);
@@ -301,7 +302,7 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
       const highWater = Math.max(state.lastSession ?? 0, state.session ?? 0);
       if (state.session === event.session || event.session <= highWater) return same(state);
       if (!state.targetConfirmed) {
-        return noticed(state, { kind: "info", message: "先点一下能打字的地方，确认后再呼出拈来。" });
+        return noticed(state, { kind: "info", message: t("guide.pick_target") });
       }
       const next = { ...state, session: event.session, lastSession: event.session, notice: null };
       if (current.phase === "await_paste") return same(next);
@@ -315,7 +316,7 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
       // 用户重新确认呼出时才清掉它；若始终没贴，界面仍提示并允许用新 session 重试。
       return same({
         ...state, targetConfirmed: false,
-        notice: { kind: "info", message: "面板已收起，选好能打字的地方后再呼出一次。" },
+        notice: { kind: "info", message: t("guide.panel_closed") },
       });
     }
     case "paste_result": {
@@ -328,13 +329,13 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
       if (event.result === "copied" || event.result === "copied_only") {
         return noticed({ ...state, session: null, targetConfirmed: false }, {
           kind: "paste_failed",
-          message: "这里可能不能输入文字，刚才只复制了内容；请先点一下记事本等能打字的地方再试。",
+          message: t("guide.not_typeable"),
         });
       }
       if (event.result === "native_submission_unknown") {
-        return noticed({ ...state, session: null, targetConfirmed: false }, { kind: "paste_failed", message: "没能确认是否贴出，请换一个能打字的地方再试。" });
+        return noticed({ ...state, session: null, targetConfirmed: false }, { kind: "paste_failed", message: t("guide.unconfirmed") });
       }
-      return noticed({ ...state, session: null, targetConfirmed: false }, { kind: "paste_failed", message: "这次没能贴出，请换一个能打字的地方再试。" });
+      return noticed({ ...state, session: null, targetConfirmed: false }, { kind: "paste_failed", message: t("guide.paste_failed") });
     }
     case "skip_step": {
       if (current.phase === "await_paste") return save(state, completedGuide(state), "complete");
@@ -373,10 +374,10 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
     case "persist_failed": {
       if (!state.pending || event.token !== state.pending.token) return same(state);
       const error = typeof event.message === "string" && event.message.trim()
-        ? event.message : "没保存上，还是原来的设置";
+        ? event.message : t("err.settings_kept");
       return same({
         ...state, error,
-        notice: { kind: "save_failed", message: `${error}；保存成功后才会继续，可以重试。` },
+        notice: { kind: "save_failed", message: t("guide.save_failed", { error }) },
       });
     }
     case "retry_persist": {
@@ -410,7 +411,7 @@ function reduce(value: GuideState, event: GuideEvent): GuideTransition {
       const blocked = healthNotice(state);
       if (blocked) return noticed(state, blocked);
       return same(
-        { ...state, notice: { kind: "info", message: "正在复制一句示例，真实记下后才会继续。" } },
+        { ...state, notice: { kind: "info", message: t("guide.copying_sample") } },
         [{ type: "copy_sample" }],
       );
     }

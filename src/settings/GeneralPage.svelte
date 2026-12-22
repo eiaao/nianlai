@@ -1,6 +1,7 @@
 <script lang="ts">
   import { displayHotkey, isMac } from "../lib/platform";
   import { onDestroy, onMount, untrack } from "svelte";
+  import { language as currentLanguage, t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type {
     AppSettings, InteractionSettings, Placement, SettingsUpdate,
@@ -10,7 +11,8 @@
   import WinVRow from "./WinVRow.svelte";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
 
-  let { hotkey, winV, interaction, preferences, systemReduced, disabled, onsave, saveState, recordHotkey = false, hotkeyRequest, onRecordHotkeyConsumed = () => {} }: {
+  let { language, hotkey, winV, interaction, preferences, systemReduced, disabled, onsave, saveState, recordHotkey = false, hotkeyRequest, onRecordHotkeyConsumed = () => {} }: {
+    language: string;
     hotkey: string;
     winV: boolean;
     interaction: InteractionSettings | null;
@@ -24,6 +26,10 @@
     onRecordHotkeyConsumed?: () => void;
   } = $props();
 
+  // 可选的语言和“跟随系统”现在实际是哪种；换了语言再读一次。
+  let languages = $state.raw<ipc.Languages | null>(null);
+  $effect(() => { void currentLanguage(); void ipc.getLanguage().then((value) => { languages = value; }).catch(() => {}); });
+
   let hotkeyEditor = $state<ReturnType<typeof HotkeyEditor>>();
   $effect(() => {
     const editor = hotkeyEditor;
@@ -34,15 +40,15 @@
     });
   });
 
-  const places: { id: Placement; label: string; hint: string }[] = [
-    { id: "caret", label: "光标旁", hint: "找不到光标时，出现在鼠标旁" },
-    { id: "mouse", label: "鼠标旁", hint: "跟随当前鼠标位置" },
-    { id: "center", label: "屏幕中央", hint: "固定在当前屏幕中央" },
-  ];
+  const places = $derived<{ id: Placement; label: string; hint: string }[]>([
+    { id: "caret", label: t("general.place_caret"), hint: t("general.place_caret_hint") },
+    { id: "mouse", label: t("general.place_mouse"), hint: t("general.place_mouse_hint") },
+    { id: "center", label: t("general.place_center"), hint: t("general.place_center_hint") },
+  ]);
   const placement = $derived(interaction?.placement ?? "caret");
   const reduceMotion = $derived(preferences.motion === "none" || (preferences.followSystemMotion && systemReduced));
   const saveHotkey = (update: SettingsUpdate, message: string) => onsave("general.hotkey", update, message);
-  const errorMessage = (value: unknown) => value instanceof Error ? value.message : typeof value === "string" ? value : "操作没有完成，再试一次";
+  const errorMessage = (value: unknown) => value instanceof Error ? value.message : typeof value === "string" ? value : t("err.generic");
 
   // 预览只持有自己的演示次数。设置改变会重播，但不写存储，也不调用任何面板命令。
   let demoCount = $state(0);
@@ -75,7 +81,7 @@
   }
   function autostartSaved(actual: boolean) {
     clearAutostartTimer();
-    autostartMark = { phase: "saved", message: actual ? "开机启动已开启" : "开机启动已关闭", error: "" };
+    autostartMark = { phase: "saved", message: actual ? t("general.autostart_on") : t("general.autostart_off"), error: "" };
     autostartTimer = setTimeout(() => { autostartMark = IDLE; }, 1500);
   }
   async function refreshAutostart() {
@@ -141,7 +147,12 @@
   onDestroy(() => { autostartRequest += 1; clearAutostartTimer(); });
 </script>
 
-<section class="page general-page" aria-label="通用设置">
+<section class="page general-page" aria-label={t("settings.general")}>
+  <!-- 放在第一屏最上面：看不懂当前语言的人也能一眼找到。 -->
+  <div class="card">
+    <label class="setting" data-save-row="general.language"><span class="setting-copy"><strong>{t("general.language")}</strong><small>{t("general.language_hint")}</small></span><SaveMark state={saveState("general.language")} /><select data-setting="language" aria-label={t("general.language")} value={language} {disabled} onchange={(event) => onsave("general.language", { language: event.currentTarget.value }, t("common.saved"))}><option value="auto">{t("general.system")}{languages && language === "auto" ? ` (${languages.choices.find((choice) => choice.tag === languages!.current)?.name})` : ""}</option>{#each languages?.choices ?? [] as choice (choice.tag)}<option value={choice.tag} lang={choice.tag}>{choice.name}</option>{/each}</select></label>
+  </div>
+
   <div
     class="mini-preview"
     data-mini-preview
@@ -151,7 +162,7 @@
     data-reduced-motion={reduceMotion ? "true" : "false"}
     data-demo-count={demoCount}
     data-demo-state={demoCount ? "open" : "idle"}
-    aria-label="面板位置与动效预览"
+    aria-label={t("general.preview")}
   >
     <div class="mini-screen" aria-hidden="true">
       <div class="mini-document"><i></i><i></i><i></i><i></i></div>
@@ -165,13 +176,13 @@
       {/key}
     </div>
     <div class="preview-caption">
-      <span>当前呼出键 <kbd>{displayHotkey(hotkey.trim() || "Ctrl+`")}</kbd>。用按钮只在这里演示，不会打开真实面板。</span>
-      <button type="button" data-action="demonstrate" disabled={disabled} onclick={demonstrate}>演示一次呼出</button>
+      <span>{t("general.current_hotkey")} <kbd>{displayHotkey(hotkey.trim() || "Ctrl+`")}</kbd> · {t("general.demo_hint")}</span>
+      <button type="button" data-action="demonstrate" disabled={disabled} onclick={demonstrate}>{t("general.demo")}</button>
     </div>
   </div>
 
   <div class="group">
-    <span class="group-title">呼出与位置</span>
+    <span class="group-title">{t("general.group_open")}</span>
     <div data-setting="hotkey" data-save-row="general.hotkey">
       <HotkeyEditor bind:this={hotkeyEditor} {hotkey} {disabled} onsave={saveHotkey} saveState={saveState("general.hotkey")} />
     </div>
@@ -179,24 +190,24 @@
       <WinVRow enabled={winV} {disabled} onsave={(update, message) => onsave("general.win-v", update, message)} saveState={saveState("general.win-v")} />
     {/if}
     <div class="card setting placement-row" data-save-row="general.placement">
-      <span class="setting-copy"><strong>出现在哪</strong><small>找不到光标时，出现在鼠标旁。</small></span>
+      <span class="setting-copy"><strong>{t("general.placement")}</strong><small>{t("general.place_caret_hint")}</small></span>
       <SaveMark state={saveState("general.placement")} />
-      <div class="placement-options" data-setting="placement" role="radiogroup" aria-label="出现在哪">
+      <div class="placement-options" data-setting="placement" role="radiogroup" aria-label={t("general.placement")}>
         {#each places as place (place.id)}
           <button type="button" role="radio" data-value={place.id} aria-checked={placement === place.id} title={place.hint} disabled={disabled || !interaction}
-            onclick={() => onsave("general.placement", { interaction: { placement: place.id } }, `呼出位置已改为${place.label}`)}>{place.label}</button>
+            onclick={() => onsave("general.placement", { interaction: { placement: place.id } }, t("general.placement_saved", { place: place.label }))}>{place.label}</button>
         {/each}
       </div>
     </div>
   </div>
 
   <div class="group">
-    <span class="group-title">外观与反馈</span>
+    <span class="group-title">{t("general.group_look")}</span>
     <div class="card">
-      <label class="setting" data-save-row="general.theme"><span class="setting-copy"><strong>主题</strong><small>浅色、深色，或跟随系统。</small></span><SaveMark state={saveState("general.theme")} /><select data-setting="theme" aria-label="主题" value={preferences.theme} disabled={disabled} onchange={(event) => onsave("general.theme", { theme: event.currentTarget.value as ThemePreference }, "主题已保存并应用")}><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select></label>
-      <label class="setting" data-save-row="general.motion"><span class="setting-copy"><strong>动效</strong><small>关闭后牌直接到位，没有飞的过程。</small></span><SaveMark state={saveState("general.motion")} /><select data-setting="motion" aria-label="动效" value={preferences.motion} disabled={disabled} onchange={(event) => onsave("general.motion", { feedback: { motion: event.currentTarget.value as MotionPreference } }, "动效已保存并应用")}><option value="spring">完整</option><option value="soft">柔和</option><option value="none">关闭</option></select></label>
-      <label class="setting" data-save-row="general.follow-system"><span class="setting-copy"><strong>系统关了动画时，我也跟着简化</strong><small>比如远程桌面时。{systemReduced ? "系统现在关着动画效果。" : ""}</small></span><SaveMark state={saveState("general.follow-system")} /><input class="switch" data-setting="follow-system" aria-label="系统关了动画时，我也跟着简化" type="checkbox" role="switch" checked={preferences.followSystemMotion} disabled={disabled} onchange={(event) => onsave("general.follow-system", { feedback: { follow_system: event.currentTarget.checked } }, event.currentTarget.checked ? "已改为跟随系统的动画设置" : "已改为始终播放动画")}></label>
-      <label class="setting" data-save-row="general.autostart"><span class="setting-copy"><strong>开机时启动</strong><small>和{isMac ? "菜单栏" : "托盘"}里的“开机时启动”是同一个开关。</small></span><SaveMark state={autostartMark} /><input class="switch" data-setting="autostart" aria-label="开机时启动" type="checkbox" role="switch" checked={autostart} disabled={disabled || autostartBusy || !autostartReady} onchange={changeAutostart}></label>
+      <label class="setting" data-save-row="general.theme"><span class="setting-copy"><strong>{t("general.theme")}</strong><small>{t("general.theme_hint")}</small></span><SaveMark state={saveState("general.theme")} /><select data-setting="theme" aria-label={t("general.theme")} value={preferences.theme} disabled={disabled} onchange={(event) => onsave("general.theme", { theme: event.currentTarget.value as ThemePreference }, t("general.theme_saved"))}><option value="light">{t("general.light")}</option><option value="dark">{t("general.dark")}</option><option value="system">{t("general.system")}</option></select></label>
+      <label class="setting" data-save-row="general.motion"><span class="setting-copy"><strong>{t("general.motion")}</strong><small>{t("general.motion_hint")}</small></span><SaveMark state={saveState("general.motion")} /><select data-setting="motion" aria-label={t("general.motion")} value={preferences.motion} disabled={disabled} onchange={(event) => onsave("general.motion", { feedback: { motion: event.currentTarget.value as MotionPreference } }, t("general.motion_saved"))}><option value="spring">{t("general.motion_full")}</option><option value="soft">{t("general.motion_soft")}</option><option value="none">{t("common.off")}</option></select></label>
+      <label class="setting" data-save-row="general.follow-system"><span class="setting-copy"><strong>{t("general.follow_system")}</strong><small>{t("general.follow_system_hint")} {systemReduced ? t("general.system_reduced") : ""}</small></span><SaveMark state={saveState("general.follow-system")} /><input class="switch" data-setting="follow-system" aria-label={t("general.follow_system")} type="checkbox" role="switch" checked={preferences.followSystemMotion} disabled={disabled} onchange={(event) => onsave("general.follow-system", { feedback: { follow_system: event.currentTarget.checked } }, event.currentTarget.checked ? t("general.follow_on") : t("general.follow_off"))}></label>
+      <label class="setting" data-save-row="general.autostart"><span class="setting-copy"><strong>{t("tray.autostart")}</strong><small>{isMac ? t("general.autostart_hint_mac") : t("general.autostart_hint")}</small></span><SaveMark state={autostartMark} /><input class="switch" data-setting="autostart" aria-label={t("tray.autostart")} type="checkbox" role="switch" checked={autostart} disabled={disabled || autostartBusy || !autostartReady} onchange={changeAutostart}></label>
     </div>
   </div>
 </section>

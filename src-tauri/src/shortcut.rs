@@ -1,5 +1,6 @@
 //! 呼出键字符串的解析、保留组合与冲突提示；纯函数，不依赖运行时注册（settings 与 hotkey 共用）。
 use crate::platform;
+use nianlai_i18n::t;
 use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 
 fn modifier(value: &str) -> Option<Modifiers> {
@@ -19,23 +20,23 @@ pub fn parse(value: &str) -> Result<Shortcut, String> {
     let mut key = None;
     for part in value.trim().split('+').map(str::trim) {
         if part.is_empty() {
-            return Err("主键不能为空，请选择一个主键".into());
+            return Err(t!(HOTKEY_NO_KEY).into());
         }
         if let Some(one) = modifier(part) {
             if key.is_some() {
-                return Err("修饰键必须放在主键之前".into());
+                return Err(t!(HOTKEY_MODIFIER_ORDER).into());
             }
             if mods.contains(one) {
-                return Err("同一个修饰键不能重复选择".into());
+                return Err(t!(HOTKEY_MODIFIER_REPEAT).into());
             }
             mods |= one;
         } else if key.replace(part).is_some() {
-            return Err("只能选择一个主键，不支持按键序列".into());
+            return Err(t!(HOTKEY_ONE_KEY).into());
         }
     }
-    let key = key.ok_or("不能只使用修饰键，请选择一个主键")?;
+    let key = key.ok_or(t!(HOTKEY_ONLY_MODIFIERS))?;
     if mods.is_empty() {
-        return Err("至少选择一个修饰键（Ctrl / Alt / Shift / Win）".into());
+        return Err(t!(HOTKEY_NEED_MODIFIER).into());
     }
     // Win 是界面名称，底层解析器使用 Super；主键统一使用物理 Code。
     let mut parts = Vec::new();
@@ -50,16 +51,13 @@ pub fn parse(value: &str) -> Result<Shortcut, String> {
         }
     }
     parts.push(key);
-    let shortcut: Shortcut = parts
-        .join("+")
-        .parse()
-        .map_err(|_| "主键无效，请选择支持的键")?;
+    let shortcut: Shortcut = parts.join("+").parse().map_err(|_| t!(HOTKEY_BAD_KEY))?;
     let key = shortcut.key.to_string();
     if let Some(reason) = reserved(&key, mods) {
         return Err(reason.into());
     }
     if !platform::hook::supported(&shortcut) {
-        return Err("此主键暂不受面板钩子支持，请选择其他键".into());
+        return Err(t!(HOTKEY_UNSUPPORTED).into());
     }
     Ok(shortcut)
 }
@@ -70,19 +68,19 @@ fn reserved(key: &str, mods: Modifiers) -> Option<&'static str> {
     let shift = Modifiers::SHIFT;
     let win = Modifiers::SUPER;
     if mods == (ctrl | alt | shift) && matches!(key, "KeyQ" | "KeyL") {
-        return Some("这个组合已经留给退出或调试，换一个");
+        return Some(t!(HOTKEY_RESERVED_APP));
     }
     if key == "Delete" && mods.contains(ctrl | alt) {
-        return Some("Ctrl+Alt+Del 是 Windows 安全保留键，不能用作呼出键");
+        return Some(t!(HOTKEY_RESERVED_SECURE));
     }
     if key == "F12" {
-        return Some("F12 由 Windows 保留给调试器，不能用作全局呼出键");
+        return Some(t!(HOTKEY_RESERVED_F12));
     }
     if (mods == alt || mods == (alt | shift)) && matches!(key, "Tab" | "Escape" | "F4" | "Space") {
-        return Some("此组合用于系统窗口切换、关闭或窗口菜单，不能用作呼出键");
+        return Some(t!(HOTKEY_RESERVED_WINDOW));
     }
     if (mods == ctrl || mods == (ctrl | shift)) && key == "Escape" {
-        return Some("此组合用于开始菜单或任务管理器，不能用作呼出键");
+        return Some(t!(HOTKEY_RESERVED_START));
     }
     if mods == win
         && matches!(
@@ -133,7 +131,7 @@ fn reserved(key: &str, mods: Modifiers) -> Option<&'static str> {
                 | "Digit9"
         )
     {
-        return Some("此 Win 组合是已知的 Windows 系统快捷键，不能用作呼出键");
+        return Some(t!(HOTKEY_RESERVED_WIN));
     }
     if (mods == (win | shift)
         && matches!(
@@ -149,7 +147,7 @@ fn reserved(key: &str, mods: Modifiers) -> Option<&'static str> {
         || (mods == (win | alt) && matches!(key, "KeyR" | "PrintScreen"))
         || (mods.contains(win) && key == "KeyL")
     {
-        return Some("此组合是已知的 Windows 系统保留操作，不能用作呼出键");
+        return Some(t!(HOTKEY_RESERVED_SYSTEM));
     }
     None
 }
@@ -158,7 +156,7 @@ pub fn warning(shortcut: &Shortcut) -> Option<&'static str> {
     let mods = shortcut.mods;
     let key = shortcut.key.to_string();
     if mods == Modifiers::SHIFT {
-        Some("仅 Shift 的组合可能影响正常输入；建议同时使用 Ctrl 或 Alt。此提示不阻止保存。")
+        Some(t!(HOTKEY_WARN_SHIFT))
     } else if (mods == Modifiers::CONTROL || mods == (Modifiers::CONTROL | Modifiers::SHIFT))
         && matches!(
             key.as_str(),
@@ -179,13 +177,13 @@ pub fn warning(shortcut: &Shortcut) -> Option<&'static str> {
                 | "Tab"
         )
     {
-        Some("此组合常用于编辑器、浏览器或输入法，可能覆盖其他程序的操作；仍可保存。")
+        Some(t!(HOTKEY_WARN_COMMON))
     } else if mods.contains(Modifiers::CONTROL | Modifiers::ALT) {
-        Some("Ctrl+Alt 组合可能与其他程序或 AltGr 输入冲突；仍可保存。")
+        Some(t!(HOTKEY_WARN_ALTGR))
     } else if mods == Modifiers::ALT {
-        Some("此组合可能与其他程序的菜单或快捷键冲突；仍可保存。")
+        Some(t!(HOTKEY_WARN_MENU))
     } else if mods.contains(Modifiers::SUPER) {
-        Some("Win 组合的可用性受 Windows 版本和系统设置影响，未列出的系统组合也可能用不了。")
+        Some(t!(HOTKEY_WARN_WIN))
     } else {
         None
     }

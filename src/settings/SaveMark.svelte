@@ -4,8 +4,9 @@
 </script>
 
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   let { state = { phase: "idle", message: "", error: "" } }: { state?: SaveMarkState } = $props();
-  const failureText = $derived(state.error.startsWith("没保存上") ? state.error : `没保存上：${state.error}`);
+  const failureText = $derived(state.error === t("err.settings_kept") ? state.error : t("common.not_saved", { error: state.error }));
 </script>
 
 <span
@@ -20,9 +21,9 @@
   aria-atomic="true"
 >
   {#if state.phase === "saving"}
-    <span>正在保存…</span>
+    <span>{t("common.saving")}</span>
   {:else if state.phase === "saved"}
-    <span title={state.message}>✓ 已保存</span>
+    <span title={state.message}>✓ {t("common.saved")}</span>
   {:else if state.phase === "failed"}
     <span>{failureText}</span>
   {/if}

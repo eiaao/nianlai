@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte";
   import { keyLabel } from "../platform";
   // 轻提示条：粘贴结果、撤销删除、轻提示（notice）、错误说明。只在有话要说时出现；按键提示不在这里（见 HandPanel 的 .hint）。
   import type { PanelState } from "../state.svelte";
@@ -6,30 +7,30 @@
   let { panel }: { panel: PanelState } = $props();
 </script>
 
-<div class="statusbar" class:has-result={!!panel.feedback} data-hit title={panel.timing ? `呼出 ${panel.timing.hotkeyToShowMs?.toFixed(1) ?? "—"} ms / 首帧 ${panel.timing.showToPaintMs?.toFixed(1) ?? "—"} ms` : undefined}>
+<div class="statusbar" class:has-result={!!panel.feedback} data-hit title={panel.timing ? `${panel.timing.hotkeyToShowMs?.toFixed(1) ?? "—"} ms / ${panel.timing.showToPaintMs?.toFixed(1) ?? "—"} ms` : undefined}>
   {#if panel.feedback}
     {#key panel.feedback}
       <div class="result" class:copied={panel.feedback.kind === "copied"} class:failed={panel.feedback.kind === "failed"} role="status" aria-live="polite">
         <i class="result-line" class:animated={panel.motion !== "none"} style={`animation-duration: ${panel.feedback.duration}ms`}></i>
         <div class="result-copy"><strong>{panel.feedback.title}</strong><small>{panel.feedback.detail}</small></div>
-        {#if panel.feedback.accessibility}<button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.openAccessibilitySettings}>去设置</button>{/if}
-        {#if panel.interaction === "passive"}<button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.close}>知道了</button>{/if}
+        {#if panel.feedback.accessibility}<button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.openAccessibilitySettings}>{t("feedback.open_settings")}</button>{/if}
+        {#if panel.interaction === "passive"}<button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.close}>{t("common.got_it")}</button>{/if}
       </div>
     {/key}
   {:else if panel.interaction === "passive"}
     <span class="line">{panel.message}</span>
-    <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.close}>知道了</button>
+    <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={panel.close}>{t("common.got_it")}</button>
   {:else if panel.message}
     <p class="line message" role="status">{panel.message}</p>
   {:else if panel.holdDelete?.phase === "hint"}
-    <span class="line" role="status">收藏的要按住 {panel.holdDelete.keys} 才删</span>
+    <span class="line" role="status">{t("panel.hold_to_delete", { key: panel.holdDelete.keys })}</span>
   {:else if panel.notice}
     <span class="line" role="status" aria-live="polite">{panel.notice}</span>
   {:else if panel.undo}
     {#key panel.undo.startedAt}
       <span class="undo" role="status" aria-live="polite">
-        <span class="undo-text">{panel.undo.text ?? "已放进回收站"} ·</span>
-        <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => { void panel.undoDelete(); }}>撤销</button>{#if panel.undoShortcut}<kbd>{keyLabel("Ctrl+Z")}</kbd>{/if}
+        <span class="undo-text">{panel.undo.text ?? t("panel.trashed_single")} ·</span>
+        <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => { void panel.undoDelete(); }}>{t("common.undo")}</button>{#if panel.undoShortcut}<kbd>{keyLabel("Ctrl+Z")}</kbd>{/if}
         <i class="undo-progress" style={`animation-duration: ${panel.undo.duration}ms`}></i>
       </span>
     {/key}

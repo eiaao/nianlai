@@ -67,7 +67,7 @@ fn memory_mode_is_a_memory_store_and_reports_loading_until_opened() {
     assert!(history.db().is_memory());
     assert!(history.store().is_none());
     assert!(history.store_directory().is_none());
-    assert_eq!(history.snapshot().store_status, Some("正在打开"));
+    assert_eq!(history.snapshot().store_status, Some("opening"));
     // 编号和磁盘库错开，界面里残留的旧请求取不到新内容。
     let first = save(&history, content(&[(TEXT, b"a")]), 1, Instant::now());
     assert!(id(&first) > 1 << 52);
@@ -592,10 +592,7 @@ fn unopenable_store_falls_back_to_memory_with_the_same_status_and_refusals() {
     history.initialize();
     assert!(history.store().is_none());
     assert!(history.db().is_memory());
-    assert_eq!(
-        history.snapshot().store_status,
-        Some("存东西的文件出了问题")
-    );
+    assert_eq!(history.snapshot().store_status, Some("failed"));
     // 复制、列表、搜索、收藏照常。
     let at = Instant::now();
     let saved = id(&save(
@@ -645,7 +642,7 @@ fn failed_integrity_check_switches_to_a_fresh_memory_store_and_leaves_the_file()
     let database_before = fs::read(&database).unwrap();
     let wal_before = fs::read(&wal).expect("库开着时 -wal 存在");
     assert!(!wal_before.is_empty());
-    history.fall_back_to_memory("存东西的文件出了问题");
+    history.fall_back_to_memory("failed");
     assert_eq!(
         fs::read(&database).unwrap(),
         database_before,
@@ -658,10 +655,7 @@ fn failed_integrity_check_switches_to_a_fresh_memory_store_and_leaves_the_file()
     );
     assert!(history.store().is_none());
     assert!(history.store_directory().is_none());
-    assert_eq!(
-        history.snapshot().store_status,
-        Some("存东西的文件出了问题")
-    );
+    assert_eq!(history.snapshot().store_status, Some("failed"));
     assert!(history.snapshot().items.is_empty());
     let fresh = id(&save(
         &history,

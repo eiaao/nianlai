@@ -2,10 +2,12 @@ import "../src/lib/theme.css";
 import "../src/app.css";
 import "../src/settings/settings.css";
 import { mount, unmount } from "svelte";
+import { startLocale } from "../src/lib/locale";
 import Panel from "../src/lib/panel/Panel.svelte";
 import Settings from "../src/settings/Settings.svelte";
 import { testApi } from "./task13Ipc.mjs";
 
+await startLocale();
 const view = new URLSearchParams(location.search).get("view") ?? "panel";
 const target = document.getElementById("app")!;
 const apps: Parameters<typeof unmount>[0][] = [];

@@ -1,3 +1,4 @@
+use nianlai_i18n::t;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXValue, AXValueType};
@@ -74,11 +75,11 @@ pub fn open_accessibility_settings() -> Result<(), String> {
         let url = NSURL::URLWithString(&NSString::from_str(
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         ))
-        .ok_or("无法打开系统设置")?;
+        .ok_or(t!(ERR_SYSTEM_SETTINGS))?;
         if NSWorkspace::sharedWorkspace().openURL(&url) {
             Ok(())
         } else {
-            Err("无法打开系统设置".into())
+            Err(t!(ERR_SYSTEM_SETTINGS).into())
         }
     })
 }

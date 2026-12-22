@@ -1,5 +1,6 @@
 //! 进程层面的小工具：打开网页、等旧进程退出、拉起新版本。
 
+use nianlai_i18n::t;
 use std::{path::Path, process::Command, time::Duration};
 
 /// 更新后启动的新进程带这个参数，让它先等旧进程退出再初始化（否则单实例插件会把它当成“已有实例”而退出）。
@@ -27,7 +28,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
         || url == AUTHOR_X_URL
         || url.starts_with("https://github.com/eiaao/nianlai/");
     if !allowed {
-        return Err("地址不在允许的范围内".into());
+        return Err(t!(UPDATE_ERR_ADDRESS).into());
     }
     let program = if cfg!(windows) {
         "explorer.exe"
@@ -38,7 +39,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
         .arg(url)
         .spawn()
         .map(drop)
-        .map_err(|_| "没能打开浏览器".to_owned())
+        .map_err(|_| t!(UPDATE_ERR_BROWSER).to_owned())
 }
 
 pub fn wait_pid_from_args(args: impl IntoIterator<Item = String>) -> Option<u32> {
@@ -100,7 +101,7 @@ pub fn spawn_successor(exe: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 #[allow(dead_code)]
 pub fn spawn_successor(_exe: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::other("不支持"))
+    Err(std::io::Error::other(t!(UPDATE_ERR_UNSUPPORTED)))
 }
 
 #[cfg(test)]

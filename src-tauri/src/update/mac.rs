@@ -2,6 +2,7 @@
 //! 任何一步失败都保留旧 .app。
 
 use super::package::directory_writable;
+use nianlai_i18n::t;
 use std::{
     ffi::OsStr,
     fs,
@@ -9,7 +10,7 @@ use std::{
     process::Command,
 };
 
-const NOT_WRITABLE: &str = "拈来所在的文件夹没有写入权限（比如还在从磁盘映像里运行），没法自动更新。请把拈来拖进“应用程序”，或到下载页手动更新";
+const NOT_WRITABLE: &str = t!(UPDATE_ERR_MAC_NOT_WRITABLE);
 
 /// 当前运行的 .app 路径：`…/Nianlai.app/Contents/MacOS/<可执行文件>` 往上三级。
 pub fn bundle_path() -> Option<PathBuf> {
@@ -21,7 +22,7 @@ pub fn bundle_path() -> Option<PathBuf> {
 /// 是否有条件原地更新；没有时返回给用户看的原因。
 pub fn install_block() -> Option<String> {
     let Some(app) = bundle_path() else {
-        return Some("没找到拈来的应用位置，没法自动更新".into());
+        return Some(t!(UPDATE_ERR_APP_NOT_FOUND).into());
     };
     match app.parent() {
         Some(parent) if directory_writable(parent) => None,
@@ -33,11 +34,11 @@ fn run(program: &str, args: &[&OsStr]) -> Result<(), String> {
     let output = Command::new(program)
         .args(args)
         .output()
-        .map_err(|_| format!("没法运行 {program}"))?;
+        .map_err(|_| t!(UPDATE_ERR_RUN, program = program))?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(format!("{program} 没成功"))
+        Err(t!(UPDATE_ERR_RUN_FAILED, program = program))
     }
 }
 
@@ -65,17 +66,17 @@ impl Drop for Mounted<'_> {
 }
 
 pub fn install(dmg: &Path, work: &Path) -> Result<(), String> {
-    let current = bundle_path().ok_or("没找到拈来的应用位置")?;
+    let current = bundle_path().ok_or(t!(UPDATE_ERR_APP_NOT_FOUND))?;
     let parent = current
         .parent()
-        .ok_or("没找到拈来的应用位置")?
+        .ok_or(t!(UPDATE_ERR_APP_NOT_FOUND))?
         .to_path_buf();
     if !directory_writable(&parent) {
         return Err(NOT_WRITABLE.into());
     }
     let name = current
         .file_name()
-        .ok_or("没找到拈来的应用位置")?
+        .ok_or(t!(UPDATE_ERR_APP_NOT_FOUND))?
         .to_string_lossy()
         .into_owned();
     let pid = std::process::id();
@@ -84,7 +85,7 @@ pub fn install(dmg: &Path, work: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(&staged);
 
     let mount = work.join("mnt");
-    fs::create_dir_all(&mount).map_err(|_| "没法创建临时目录".to_owned())?;
+    fs::create_dir_all(&mount).map_err(|_| t!(UPDATE_ERR_TEMP).to_owned())?;
     run(
         "/usr/bin/hdiutil",
         &[
@@ -97,12 +98,12 @@ pub fn install(dmg: &Path, work: &Path) -> Result<(), String> {
             dmg.as_os_str(),
         ],
     )
-    .map_err(|_| "没能打开下载的安装映像".to_owned())?;
+    .map_err(|_| t!(UPDATE_ERR_MOUNT).to_owned())?;
     let copied = {
         let _mounted = Mounted(&mount);
         let source = find_app(&mount)?;
         run("/usr/bin/ditto", &[source.as_os_str(), staged.as_os_str()])
-            .map_err(|_| "没能把新版本拷出来".to_owned())
+            .map_err(|_| t!(UPDATE_ERR_COPY).to_owned())
     };
     let verified = copied.and_then(|()| verify(&staged, &current));
     if let Err(error) = verified {
@@ -113,12 +114,12 @@ pub fn install(dmg: &Path, work: &Path) -> Result<(), String> {
     // 先移走旧的再移入新的，失败就还原。
     fs::rename(&current, &backup).map_err(|_| {
         let _ = fs::remove_dir_all(&staged);
-        "没能替换旧版本，已保留原样".to_owned()
+        t!(UPDATE_ERR_REPLACE_KEPT).to_owned()
     })?;
     if fs::rename(&staged, &current).is_err() {
         let _ = fs::rename(&backup, &current);
         let _ = fs::remove_dir_all(&staged);
-        return Err("没能放入新版本，已还原旧版本".into());
+        return Err(t!(UPDATE_ERR_REPLACE_RESTORED).into());
     }
     let _ = fs::remove_dir_all(&backup);
     Ok(())
@@ -126,7 +127,7 @@ pub fn install(dmg: &Path, work: &Path) -> Result<(), String> {
 
 fn find_app(mount: &Path) -> Result<PathBuf, String> {
     let mut apps = fs::read_dir(mount)
-        .map_err(|_| "安装映像里读不到内容".to_owned())?
+        .map_err(|_| t!(UPDATE_ERR_IMAGE_READ).to_owned())?
         .flatten()
         .filter(|entry| {
             entry.path().extension() == Some(OsStr::new("app"))
@@ -135,7 +136,7 @@ fn find_app(mount: &Path) -> Result<PathBuf, String> {
         .map(|entry| entry.path());
     match (apps.next(), apps.next()) {
         (Some(app), None) => Ok(app),
-        _ => Err("安装映像里的内容不符合预期，已放弃".into()),
+        _ => Err(t!(UPDATE_ERR_PACKAGE).into()),
     }
 }
 
@@ -149,20 +150,20 @@ fn verify(staged: &Path, current: &Path) -> Result<(), String> {
             staged.as_os_str(),
         ],
     )
-    .map_err(|_| "新版本的签名校验没通过，已放弃".to_owned())?;
+    .map_err(|_| t!(UPDATE_ERR_MAC_SIGNATURE).to_owned())?;
     let (new_id, old_id) = (
         plist_value(staged, "CFBundleIdentifier"),
         plist_value(current, "CFBundleIdentifier"),
     );
     if new_id.is_none() || new_id != old_id {
-        return Err("新版本的应用标识与当前不一致，已放弃".into());
+        return Err(t!(UPDATE_ERR_MAC_IDENTITY).into());
     }
     Ok(())
 }
 
 /// 用新的 .app 启动一个新实例，并让它等当前进程退出后再初始化。
 pub fn relaunch() -> Result<(), String> {
-    let app = bundle_path().ok_or("没找到拈来的应用位置")?;
+    let app = bundle_path().ok_or(t!(UPDATE_ERR_APP_NOT_FOUND))?;
     Command::new("/usr/bin/open")
         .arg("-n")
         .arg(&app)
@@ -171,5 +172,5 @@ pub fn relaunch() -> Result<(), String> {
         .arg(std::process::id().to_string())
         .spawn()
         .map(drop)
-        .map_err(|_| "新版本已装好，但没能自动打开，请手动打开拈来".to_owned())
+        .map_err(|_| t!(UPDATE_ERR_MAC_REOPEN).to_owned())
 }

@@ -2208,6 +2208,7 @@ dependencies = [
  "libc",
  "log",
  "minisign-verify",
+ "nianlai-i18n",
  "nianlai-store",
  "objc2",
  "objc2-app-kit",
@@ -2232,9 +2233,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nianlai-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "nianlai-store"
 version = "0.1.0"
 dependencies = [
+ "nianlai-i18n",
  "rusqlite",
  "serde",
  "serde_json",

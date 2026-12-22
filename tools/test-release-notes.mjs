@@ -26,7 +26,7 @@ test("三节结构按平台合并", () => {
 
 test("小节可省略，CRLF 和 BOM 可接受", () => {
   const sections = parseNotes("\uFEFF## macOS\r\n- 只有 Mac\r\n");
-  assert.deepEqual(sections, { common: [], windows: [], macos: ["只有 Mac"] });
+  assert.deepEqual(sections, { common: [], windows: [], macos: ["只有 Mac"], common_en: [], windows_en: [], macos_en: [] });
 });
 
 test("结构错误要报错", () => {
@@ -50,6 +50,14 @@ test("缺少当前版本的说明文件就失败", () => {
   rmSync(dir, { recursive: true });
 });
 
+test("0.1.5 起有中文的节必须有英文，版本文件里带上英文条目", () => {
+  const english = "## Common (en)\n- New\n";
+  const dir = notesDir({ "0.1.4": note(["旧"]), "0.1.5": note(["新"]) + english, "0.1.6": note(["新"], ["只在 Windows"]) + english });
+  assert.deepEqual(buildNotes(dir, "0.1.5", "windows"), [{ version: "0.1.5", items: ["新"], items_en: ["New"] }, { version: "0.1.4", items: ["旧"] }]);
+  assert.throws(() => checkVersion(dir, "0.1.6"), /缺少英文小节“## Windows \(en\)”/);
+  rmSync(dir, { recursive: true });
+});
+
 test("空说明文件失败", () => {
   const dir = notesDir({ "0.1.2": "## 通用\n" });
   assert.throws(() => checkVersion(dir, "0.1.2"), /没有任何更新条目/);
@@ -58,7 +66,7 @@ test("空说明文件失败", () => {
 
 test("只取最近 5 个版本（含本版），更新的版本不进入", () => {
   const files = {};
-  for (let n = 0; n <= 8; n++) files[`0.1.${n}`] = note([`说明 ${n}`]);
+  for (let n = 0; n <= 8; n++) files[`0.1.${n}`] = `${note([`说明 ${n}`])}## Common (en)\n- Note ${n}\n`;
   files["0.2.0"] = note(["未来"]);
   const dir = notesDir(files);
   const notes = buildNotes(dir, "0.1.7", "windows");

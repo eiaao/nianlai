@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte";
   import { isMac, keyLabel } from "../platform";
+  import Rich from "../Rich.svelte";
   // 面板的唯一摆放入口：左边列表、右边预览。列表按版面算出每一行的位置；以 id 为 key，滚动时同一个元素补间。
   import type { PanelState } from "../state.svelte";
   import PanelTools from "./PanelTools.svelte";
@@ -85,7 +87,7 @@
 
 {#snippet keys(list: string[], label: string)}<span>{#each list as key}<kbd>{keyLabel(key)}</kbd>{/each}{label}</span>{/snippet}
 
-<section class="hand-view" aria-label="手牌" onwheel={wheel} onpointermove={pointerMove}>
+<section class="hand-view" aria-label={t("panel.list")} onwheel={wheel} onpointermove={pointerMove}>
   <!-- 真实输入框始终在 DOM 里（焦点和输入法要靠它）。放在 interactive 判断之外：
        激活式面板（管理员前台）准备焦点期间 interactive 还是 false，输入框也必须已经挂载、且之后不再换。 -->
   {#if panel.inputSurface}
@@ -98,23 +100,23 @@
     <div class="mat" data-hit style={`translate:${ORIGIN_X}px ${ORIGIN_Y}px;width:${PANEL_W}px;height:${PANEL_H}px`}></div>
 
     <div class="top" style={`translate:${ORIGIN_X + VIEW_X}px ${ORIGIN_Y + 10}px;width:${PANEL_W - VIEW_X - ROW_X}px`}>
-      <div class="tabs" role="tablist" aria-label="列表">
-        {#each [["recent", "最近"], ["favorites", "收藏"]] as [list, label]}
+      <div class="tabs" role="tablist" aria-label={t("panel.list")}>
+        {#each [["recent", t("panel.recent")], ["favorites", t("panel.favorites")]] as [list, label]}
           {@const on = !panel.searching && panel.handList === list}
           <button type="button" role="tab" tabindex="-1" aria-selected={on} class:on
             onpointerdown={(event) => event.preventDefault()} onclick={() => void panel.openTab(list as "recent" | "favorites")}>{label}</button>
         {/each}
       </div>
       {#if !panel.imeActive && !panel.searchFailed}
-        <div class="position" title={(panel.searching ? panel.hasMore : panel.handList === "recent" && panel.recentMore) ? "往下翻会接着加载更早的" : undefined}>
-          {#if panel.searchPending}正在搜索…
-          {:else if panel.moreLoading}正在加载更早的…
-          {:else if panel.searchActions.length}快捷操作
-          {:else if panel.searching}<b>{panel.filtered.length}</b>{panel.hasMore ? "+" : ""} 条结果
-          {:else if panel.handList === "recent" && panel.arrivals}新来 {panel.arrivals} 条，下次呼出时显示{/if}
+        <div class="position" title={(panel.searching ? panel.hasMore : panel.handList === "recent" && panel.recentMore) ? t("panel.more_below") : undefined}>
+          {#if panel.searchPending}{t("search.pending")}
+          {:else if panel.moreLoading}{t("panel.loading_more")}
+          {:else if panel.searchActions.length}{t("action.title")}
+          {:else if panel.searching}<Rich text={panel.hasMore ? t("search.results_more", { count: panel.filtered.length }) : t("search.results", { count: panel.filtered.length })} />
+          {:else if panel.handList === "recent" && panel.arrivals}{t("panel.arrivals", { count: panel.arrivals })}{/if}
         </div>
       {/if}
-      <button type="button" class="settings-link" tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={panel.openSettings}>设置</button>
+      <button type="button" class="settings-link" tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={panel.openSettings}>{t("settings.title")}</button>
     </div>
 
     {#each heads as head (`${head.name}:${head.index}`)}
@@ -122,13 +124,13 @@
     {/each}
     {#if !panel.handSource.length && !panel.imeActive && !panel.searchPending}
       <div class="blank-row" style={`translate:${left}px ${view.top}px;width:${ROW_W}px`}>
-        {#if panel.searchFailed}搜索失败<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={() => panel.searchRevision++}>重试</button>
-        {:else if panel.searching}{#if panel.filterHint}没有匹配的内容。按 {keyLabel("Tab")} 只看“{panel.filterHint.label}”。{:else}没有匹配的内容，试试缩短关键词或减少筛选条件。{/if}<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={panel.clearSearch}>清空搜索</button>
+        {#if panel.searchFailed}{t("search.failed")}<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={() => panel.searchRevision++}>{t("common.retry")}</button>
+        {:else if panel.searching}{#if panel.filterHint}{t("search.none_hint", { key: keyLabel("Tab"), name: panel.filterHint.label })}{:else}{t("search.none")}{/if}<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={panel.clearSearch}>{t("search.clear")}</button>
         {:else if panel.handList === "favorites"}
-          {#if panel.favoritesLoading}正在读取收藏…
-          {:else if panel.favoritesFailed}没能读取收藏<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={panel.refreshFavorites}>重试</button>
-          {:else}还没有收藏。选中一条按 {keyLabel("Ctrl+D")} 收藏。{/if}
-        {:else}复制点什么，它就出现在这里。文字、图片、文件都可以。{/if}
+          {#if panel.favoritesLoading}{t("favorites.loading")}
+          {:else if panel.favoritesFailed}{t("favorites.load_failed")}<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={panel.refreshFavorites}>{t("common.retry")}</button>
+          {:else}{t("panel.no_favorites", { key: keyLabel("Ctrl+D") })}{/if}
+        {:else}{t("panel.empty")}{/if}
       </div>
     {/if}
 
@@ -145,29 +147,29 @@
     {#if showHint}
       <div class="hint" style={`translate:${left + 8}px ${ORIGIN_Y + PANEL_H - 36}px`}>
         {#if panel.stack.length}
-          <span>已选 <b>{panel.stack.length}</b> 条</span>
-          {#if panel.heldModifier === "ctrl"}{@render keys(["Ctrl", "↵"], "按纯文本一起粘贴")}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], "逐张放")}{/if}{@render keys(["Ctrl", "D"], "收藏已选")}
-          {:else}{@render keys(["↵"], "一起粘贴")}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], "逐张放")}{/if}{#if panel.mode === "quick"}{@render keys(["空格"], "选 / 不选")}{/if}{@render keys(["Esc"], panel.previewOpen ? "收回" : panel.searching ? "清空搜索" : "清空已选")}{/if}
+          <span><Rich text={t("stack.count", { count: panel.stack.length })} /></span>
+          {#if panel.heldModifier === "ctrl"}{@render keys(["Ctrl", "↵"], t("hint.paste_all_plain"))}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], t("hint.queue"))}{/if}{@render keys(["Ctrl", "D"], t("hint.favorite_all"))}
+          {:else}{@render keys(["↵"], t("stack.paste"))}{#if !isMac}{@render keys(["Ctrl", "Shift", "↵"], t("hint.queue"))}{/if}{#if panel.mode === "quick"}{@render keys(["Space"], t("hint.toggle"))}{/if}{@render keys(["Esc"], panel.previewOpen ? t("hint.shrink") : panel.searching ? t("search.clear") : t("stack.clear"))}{/if}
         {:else if panel.currentItem?.action}
-          {@render keys(["↵"], "打开设置")}{@render keys(["Esc"], "清空搜索")}
+          {@render keys(["↵"], t("action.settings"))}{@render keys(["Esc"], t("search.clear"))}
         {:else if panel.heldModifier === "shift"}
-          {@render keys(["Shift", "↵"], "只复制这一张，不粘贴")}
+          {@render keys(["Shift", "↵"], t("hint.copy_only"))}
         {:else if panel.heldModifier === "ctrl"}
-          {#if panel.mode === "search"}{@render keys(["Ctrl", "1–7"], "取用对应条目")}{/if}{@render keys(["Ctrl", "↵"], "纯文本")}{@render keys(["Ctrl", "D"], panel.currentItem?.favorite ? "取消收藏" : "设为收藏")}{#if panel.canEdit(panel.currentItem)}{@render keys(["Ctrl", "E"], "编辑")}{@render keys(["Ctrl", "J"], "去换行粘贴")}{/if}{#if panel.undo}{@render keys(["Ctrl", "Z"], "撤销删除")}{/if}
+          {#if panel.mode === "search"}{@render keys(["Ctrl", "1–7"], t("hint.paste_numbered"))}{/if}{@render keys(["Ctrl", "↵"], t("panel.plain"))}{@render keys(["Ctrl", "D"], panel.currentItem?.favorite ? t("panel.unfavorite") : t("panel.favorite"))}{#if panel.canEdit(panel.currentItem)}{@render keys(["Ctrl", "E"], t("editor.title"))}{@render keys(["Ctrl", "J"], t("menu.paste_flat"))}{/if}{#if panel.undo}{@render keys(["Ctrl", "Z"], t("common.undo"))}{/if}
         {:else if panel.previewOpen}
-          {@render keys(["↵"], panel.pasteLabel)}{@render keys(["←", "→"], "换一条")}{@render keys(["↑", "↓"], "滚动")}{#if image}{@render keys(["Z"], panel.previewZoom === "fit" ? "查看原图" : "适应窗口")}{:else}{@render keys(["Ctrl", "C"], "复制选中的字")}{/if}{@render keys(["Tab"], "收回")}
+          {@render keys(["↵"], panel.pasteLabel)}{@render keys(["←", "→"], t("hint.other_item"))}{@render keys(["↑", "↓"], t("hint.scroll"))}{#if image}{@render keys(["Z"], panel.previewZoom === "fit" ? t("preview.actual") : t("preview.fit"))}{:else}{@render keys(["Ctrl", "C"], t("hint.copy_selection"))}{/if}{@render keys(["Tab"], t("hint.shrink"))}
         {:else if panel.mode === "search"}
-          {@render keys(["↵"], panel.pasteLabel)}{@render keys(["Ctrl", "1–7"], "直接贴")}{@render keys(["Tab"], panel.filterHint ? `只看“${panel.filterHint.label}”` : "放大")}{@render keys(["Esc"], panel.searching ? "清空" : "收起")}
+          {@render keys(["↵"], panel.pasteLabel)}{@render keys(["Ctrl", "1–7"], t("hint.paste_numbered"))}{@render keys(["Tab"], panel.filterHint ? t("hint.only", { name: panel.filterHint.label }) : t("hint.enlarge"))}{@render keys(["Esc"], panel.searching ? t("hint.clear") : t("hint.close"))}
         {:else}
-          {@render keys(["↵"], "粘贴")}{@render keys(["1–7"], "直接贴")}{@render keys(["空格"], "多选")}{@render keys(["←", "→"], "最近 / 收藏")}{@render keys(["Tab"], "放大")}
+          {@render keys(["↵"], t("panel.paste"))}{@render keys(["1–7"], t("hint.paste_numbered"))}{@render keys(["Space"], t("hint.multi"))}{@render keys(["←", "→"], t("hint.lists"))}{@render keys(["Tab"], t("hint.enlarge"))}
         {/if}
       </div>
     {/if}
     {#if toast}
       <div class="toast" style={`left:${left + 4}px;top:${ORIGIN_Y + PANEL_H - 40}px`}><Footer {panel} /></div>
     {:else if panel.mode === "quick" && !panel.previewOpen}
-      <button class="trash-link" type="button" tabindex="-1" title="在设置里查看回收站" style={`right:${WINDOW_W - ORIGIN_X - PANEL_W + 14}px;top:${ORIGIN_Y + PANEL_H - 32}px`}
-        onpointerdown={(event) => event.preventDefault()} onclick={panel.openTrash}>回收站</button>
+      <button class="trash-link" type="button" tabindex="-1" title={t("trash.open_tip")} style={`right:${WINDOW_W - ORIGIN_X - PANEL_W + 14}px;top:${ORIGIN_Y + PANEL_H - 32}px`}
+        onpointerdown={(event) => event.preventDefault()} onclick={panel.openTrash}>{t("trash.title")}</button>
     {/if}
     <PanelTools {panel} />
     <EditOverlay {panel} />
@@ -192,14 +194,14 @@
   .settings-link, .blank-row button { color: var(--hand-ink-2); border: 0; background: transparent; font-size: 13px; }
   .settings-link:hover, .blank-row button { color: var(--hand-seal); text-decoration: underline; }
   .position { min-width: 0; overflow: hidden; color: var(--hand-ink-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-  .position b { color: var(--hand-ink-2); font-weight: 600; }
+  .position :global(b) { color: var(--hand-ink-2); font-weight: 600; }
   .group-head { z-index: 12; display: flex; align-items: center; padding-left: 8px; color: var(--hand-ink-3); font-size: 12px; white-space: nowrap; }
   .blank-row { z-index: 20; min-height: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px 20px; color: var(--hand-ink-2); font-size: 13px; line-height: 1.6; text-align: center; }
   .slot { z-index: 20; width: 0; height: 0; }
   .slot:has(:global(.dragging)) { z-index: 400; }
   .hint { z-index: 120; height: 32px; display: flex; align-items: center; gap: 14px; color: var(--hand-ink-2); font-size: 12px; white-space: nowrap; }
   .hint span { display: inline-flex; align-items: center; gap: 4px; }
-  .hint b { color: var(--hand-seal); }
+  .hint :global(b) { color: var(--hand-seal); }
   kbd { min-width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; border-radius: 4px; background: var(--hand-key); box-shadow: inset 0 0 0 1px var(--hand-key-line); color: var(--hand-ink); font: 600 12px/1 var(--font-ui); }
   .toast { position: absolute; z-index: 145; max-width: 780px; }
   .toast.passive { translate: -50% 0; max-width: 720px; }

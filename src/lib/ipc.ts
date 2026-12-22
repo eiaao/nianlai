@@ -42,7 +42,9 @@ export type StorageOverview = {
 };
 export type ImageItem = { id: number; bytes: number; copied_ms: number; favorite: boolean };
 export type TrashItem = HistoryItem & { deleted_ms: number };
-export type HistorySnapshot = { items: HistoryItem[]; total: number; recording: boolean; last_recorded_ms: number | null; store_status: string | null };
+export type HistorySnapshot = { items: HistoryItem[]; total: number; recording: boolean; last_recorded_ms: number | null;
+  /** 代号，正常为 null。 */
+  store_status: "opening" | "paused" | "newer" | "failed" | null };
 export type GuidePhase = "await_copy" | "await_show" | "await_paste" | "completed" | "skipped";
 export type GuideCardId = "t1" | "t2" | "t3" | "t4";
 export type GuideSettings = {
@@ -71,6 +73,7 @@ export type AppSettings = {
   win_v?: boolean;
   hotkey?: string;
   theme?: "system" | "light" | "dark";
+  language?: string;
   feedback?: { motion?: "none" | "soft" | "spring"; follow_system?: boolean };
   capture?: Partial<CaptureSettings>;
   snapshots?: { max_mb?: number };
@@ -88,7 +91,7 @@ export type CaptureSettings = {
 export type Placement = "caret" | "mouse" | "center";
 export type ClickAction = "paste" | "copy" | "text" | "none";
 export type InteractionSettings = { placement: Placement; click: ClickAction; middle_click: ClickAction; trim_paste?: boolean };
-export type SensitiveRule = { id: string; label: string; example: string; default_on: boolean };
+export type SensitiveRule = { id: string; default_on: boolean };
 export type CaptureState = { paused: boolean; ignore_next: boolean; rules: SensitiveRule[]; default_excluded_apps: string[] };
 export type SnapshotReason = "daily" | "upgrade" | "manual" | "before_restore";
 export type SnapshotInfo = { name: string; bytes: number; created_ms: number; reason: SnapshotReason | null; version: number | null };
@@ -143,7 +146,7 @@ export type PanelInteractionEvent = SessionEvent & { interaction: PanelInteracti
 export type ForegroundRevision = SessionEvent & { revision: number };
 export type PanelKey = SessionEvent & { key: string };
 export type PanelMode = SessionEvent & { mode: "search" };
-export type PanelError = SessionEvent & { message: string; manualHint?: boolean; close_only?: boolean };
+export type PanelError = SessionEvent & { message: string; manualHint?: boolean; close_only?: boolean; /** 粘贴没成，不是一般提示。 */ not_pasted?: boolean };
 /** 编辑框里的处理按钮：去换行、去首尾空格、转大写、转小写。 */
 export type TextTransform = "flat" | "trim" | "upper" | "lower";
 /** flat 是去换行粘贴；type 是逐字键入：不发粘贴键，把文字一个个打进去。 */
@@ -211,6 +214,9 @@ export const undoDelete = () => invoke<Undone | null>("undo_delete");
 export const getTrash = () => invoke<TrashItem[]>("get_trash");
 export const restoreItem = (id: number) => invoke<HistoryItem | null>("restore_item", { id });
 export const purgeItems = (ids: number[] | null) => invoke<number>("purge_items", { ids });
+/** 当前界面语言（后端按设置和系统语言定）和可选的语言。 */
+export type Languages = { current: string; choices: { tag: string; name: string }[] };
+export const getLanguage = () => invoke<Languages | null>("get_language");
 export const getSettings = () => invoke<AppSettings>("get_settings");
 export const setSettings = (settings: SettingsUpdate) => invoke<AppSettings>("set_settings", { settings });
 // 与托盘共用 tauri-plugin-autostart；返回值始终是插件写后读回的真实状态，不写入 settings.json。

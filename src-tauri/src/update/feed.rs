@@ -3,6 +3,7 @@
 //! 版本文件 `latest-<windows|macos>.json` 由发布工作流生成，客户端固定从
 //! `https://github.com/eiaao/nianlai/releases/latest/download/` 读取。
 
+use nianlai_i18n::t;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +41,11 @@ pub fn feed_url() -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     pub version: String,
+    /// 中文条目；旧客户端只认这一项。
     pub items: Vec<String>,
+    /// 英文条目，非中文界面显示它；0.1.4 及更早的版本没有。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items_en: Vec<String>,
 }
 
 /// 校验通过的最新版本信息；也是写进设置文件的缓存形态。
@@ -89,6 +94,14 @@ fn valid_sha256(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn clean_items(items: &[String]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| clean_text(item))
+        .take(MAX_NOTE_ITEMS)
+        .collect()
+}
+
 fn clean_text(text: &str) -> Option<String> {
     let text: String = text.chars().filter(|c| !c.is_control()).collect();
     let text = text.trim();
@@ -117,18 +130,14 @@ impl Latest {
             .into_iter()
             .filter_map(|note| {
                 let version = parse_version(&note.version)?;
-                let items: Vec<String> = note
-                    .items
-                    .iter()
-                    .filter_map(|item| clean_text(item))
-                    .take(MAX_NOTE_ITEMS)
-                    .collect();
+                let items = clean_items(&note.items);
                 (!items.is_empty()).then(|| {
                     (
                         version.clone(),
                         Note {
                             version: version.to_string(),
                             items,
+                            items_en: clean_items(&note.items_en),
                         },
                     )
                 })
@@ -141,23 +150,31 @@ impl Latest {
         Some(self)
     }
 
-    /// 只保留比当前版本新的更新说明。
-    pub fn notes_newer_than(&self, current: &str) -> Vec<Note> {
+    /// 只保留比当前版本新的更新说明，放在 `items` 里：中文界面给中文，其他语言给英文（没有英文就给中文）。
+    pub fn notes_newer_than(&self, current: &str, chinese: bool) -> Vec<Note> {
         self.notes
             .iter()
             .filter(|note| is_newer(&note.version, current))
-            .cloned()
+            .map(|note| Note {
+                version: note.version.clone(),
+                items: if chinese || note.items_en.is_empty() {
+                    note.items.clone()
+                } else {
+                    note.items_en.clone()
+                },
+                items_en: Vec::new(),
+            })
             .collect()
     }
 }
 
 pub fn parse(bytes: &[u8], expected_ext: &str) -> Result<Latest, &'static str> {
     if bytes.len() > FEED_MAX_BYTES {
-        return Err("版本文件过大");
+        return Err(t!(UPDATE_ERR_TOO_LARGE));
     }
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let latest: Latest = serde_json::from_slice(bytes).map_err(|_| "版本文件格式不对")?;
-    latest.sanitize(expected_ext).ok_or("版本文件内容无效")
+    let latest: Latest = serde_json::from_slice(bytes).map_err(|_| t!(UPDATE_ERR_BAD_FEED))?;
+    latest.sanitize(expected_ext).ok_or(t!(UPDATE_ERR_BAD_FEED))
 }
 
 #[cfg(test)]
@@ -214,10 +231,10 @@ mod tests {
         assert_eq!(latest.notes[0].version, "0.1.2");
         assert_eq!(latest.notes[1].version, "0.1.1");
         // 只显示比当前版本新的条目。
-        let shown = latest.notes_newer_than("0.1.1");
+        let shown = latest.notes_newer_than("0.1.1", true);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].items, ["新的 A", "新的 B"]);
-        assert!(latest.notes_newer_than("0.1.2").is_empty());
+        assert!(latest.notes_newer_than("0.1.2", true).is_empty());
     }
 
     #[test]
@@ -293,6 +310,24 @@ mod tests {
         assert_eq!(latest.notes.len(), 5);
         assert_eq!(latest.notes[0].version, "0.1.7");
         assert_eq!(latest.notes[4].version, "0.1.3");
+    }
+
+    #[test]
+    fn notes_follow_the_interface_language_and_fall_back_to_chinese() {
+        let body = format!(
+            r#"{{"version":"0.1.6","url":"{}","sha256":"{SHA}","notes":[{{"version":"0.1.6","items":["新"],"items_en":[" New "]}},{{"version":"0.1.5","items":["旧"]}}]}}"#,
+            good_url("0.1.6")
+        );
+        let latest = parse(body.as_bytes(), ".zip").unwrap();
+        let items = |chinese| -> Vec<String> {
+            latest
+                .notes_newer_than("0.1.4", chinese)
+                .into_iter()
+                .flat_map(|note| note.items)
+                .collect()
+        };
+        assert_eq!(items(true), ["新", "旧"]);
+        assert_eq!(items(false), ["New", "旧"]);
     }
 
     #[test]

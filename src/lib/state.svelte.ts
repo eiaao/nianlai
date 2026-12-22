@@ -7,7 +7,8 @@ import { applyPreferences, DEFAULT_PREFERENCES, normalizePreferences, type Prefe
 import { cardKind, dateOptions, FAN, listOutline, nearestRow, pageStep, scrollRows, sourceOptions, spreadLayout, suggestFilter, timeGroup, type SpreadLayout } from "./cards";
 import { dealtGuideItems, defaultGuideSettings, GUIDE_CARD_IDS, normalizePanelGuide } from "./guideCards";
 import { matchedActionItems } from "./panelActions";
-import { isMac, keyLabel, normalizePanelKey, primary, queueErrorMessage, secondary } from "./platform";
+import { t } from "./i18n.svelte";
+import { isMac, keyLabel, normalizePanelKey, primary, secondary } from "./platform";
 
 const HOLD_HINT_MS = 300;
 /** 后端 start_queue 一次最多接受的条数。 */
@@ -34,7 +35,7 @@ const HOLD_CLEAR_MS = 100;
 // 页脚删除标签里的条目摘要：最多 16 个字。
 function deleteLabel(item: HistoryItem) {
   const text = [...(item.preview || item.file_names[0] || "").replace(/\s+/g, " ").trim()];
-  return text.length > 16 ? `${text.slice(0, 16).join("")}…` : text.join("") || "1 条记录";
+  return text.length > 16 ? `${text.slice(0, 16).join("")}…` : text.join("") || t("panel.one_item");
 }
 // 鼠标点条目的行为（M2-8）；“none”只选中该条。本地实现，原因同 applySettings：单文件 Node 回归不经打包器。
 type MouseAction = "paste" | "copy" | "text" | "none";
@@ -53,9 +54,6 @@ export type PasteFeedback = {
   kind: "copied" | "failed"; title: string; detail: string; duration: number; startedAt: number;
   accessibility?: boolean;
 };
-
-// 缺少后端确认时不猜权限或原输入控件是否恢复。
-export const COPIED_HINT = "已复制。点一下要贴的地方，再按 Ctrl+V";
 
 type DomChoice = {
   session: number; panelMode: "quick" | "search"; id: number | null; mode: PasteMode;
@@ -138,7 +136,7 @@ export class PanelState {
     const chips: { label: string; clear: ipc.SearchFilter }[] = [];
     if (kind) chips.push({ label: kind, clear: { kind: undefined } });
     if (since_ms !== undefined) chips.push({
-      label: dateOptions(this.openedAt).find(({ patch }) => patch.since_ms === since_ms && patch.before_ms === before_ms)?.label ?? "时间",
+      label: dateOptions(this.openedAt).find(({ patch }) => patch.since_ms === since_ms && patch.before_ms === before_ms)?.label ?? t("filter.time"),
       clear: { since_ms: undefined, before_ms: undefined },
     });
     if (source) chips.push({ label: this.sources.find((option) => option.patch.source === source)?.label ?? source, clear: { source: undefined } });
@@ -163,7 +161,7 @@ export class PanelState {
   private moreRequest = 0;
   manualPaste = $state(false);
   manualHint = $state(false);
-  pasteLabel = $derived(this.manualPaste && this.mode === "search" ? "复制后手动粘贴" : "粘贴");
+  pasteLabel = $derived(this.manualPaste && this.mode === "search" ? t("panel.copy_then_paste") : t("panel.paste"));
   undoShortcut = $state(false);
   private favoriteRequest = 0;
   favoritesLoading = $state(false);
@@ -272,8 +270,8 @@ export class PanelState {
     const known = new Set([...this.recentIds, ...this.pinnedIds]);
     return this.history.items.filter((item) => !known.has(item.id)).length;
   });
-  groupOf = (item: HistoryItem): string => item.action ? "操作"
-    : this.searching && item.favorite ? "收藏" : timeGroup(item.copied_ms, this.openedAt);
+  groupOf = (item: HistoryItem): string => item.action ? t("panel.action")
+    : this.searching && item.favorite ? t("panel.favorites") : timeGroup(item.copied_ms, this.openedAt);
   /**
    * 列表的版面（行位置、分组标题、滚动、看得见的行）。选中项总在可视区里，
    * 这里顺手记下调整后的滚动量；同样的输入重复计算结果不变。
@@ -322,6 +320,8 @@ export class PanelState {
   private heldDomKeys = new Map<string, number>();
   private commandDomKeys = new Set<string>();
   private pendingDom: DomChoice | null = null;
+  // “松开就…”的提示：放弃时只清自己写的那句。
+  private releaseHint = "";
   private focusGeneration = 0;
   private focusTimer: ReturnType<typeof setTimeout> | null = null;
   private focusFrames = new Set<number>();
@@ -433,7 +433,7 @@ export class PanelState {
     }).catch((error) => {
       if (request !== this.guideAutostartRequest || session !== this.session || this.guideAutostartKey !== key) return;
       this.autostartReady = true;
-      this.autostartError = `没读到开机启动状态：${typeof error === "string" ? error : error instanceof Error ? error.message : "再试一次"}`;
+      this.autostartError = t("tips.autostart_read_failed", { error: typeof error === "string" ? error : error instanceof Error ? error.message : t("err.try_again") });
     });
   }
 
@@ -457,8 +457,8 @@ export class PanelState {
         if (current()) { this.autostart = actual; this.autostartReady = true; }
       } catch { /* 保留请求前状态。 */ }
       if (current()) {
-        const reason = typeof failure === "string" ? failure : failure instanceof Error ? failure.message : "再试一次";
-        this.autostartError = `没改成开机启动：${reason}`;
+        const reason = typeof failure === "string" ? failure : failure instanceof Error ? failure.message : t("err.try_again");
+        this.autostartError = t("tips.autostart_write_failed", { error: reason });
       }
     } finally {
       if (current()) this.autostartBusy = false;
@@ -474,15 +474,15 @@ export class PanelState {
     catch (error) {
       if (this.guideHotkeyPending === pending) this.guideHotkeyPending = null;
       if (this.visible && this.session === pending.session) {
-        this.message = `设置窗口没打开：${typeof error === "string" ? error : error instanceof Error ? error.message : "再试一次"}`;
+        this.message = t("err.settings_window", { error: typeof error === "string" ? error : error instanceof Error ? error.message : t("err.try_again") });
       }
     }
   };
 
   private guideNotice(item: HistoryItem) {
-    if (item.action) { this.showNotice(`这是操作：按 ${keyLabel("↵")} 或点一下执行`); return true; }
+    if (item.action) { this.showNotice(t("action.only_run", { key: keyLabel("↵") })); return true; }
     if (!item.guide_id) return false;
-    this.showNotice("新手牌是说明，贴不出去");
+    this.showNotice(t("tips.not_pasteable"));
     return true;
   }
 
@@ -513,7 +513,7 @@ export class PanelState {
       if (revision === this.guideRevision && saved.guide) this.applyGuide(saved.guide);
       this.selected = Math.max(0, Math.min(this.selected, this.handSource.length - 1));
     } catch {
-      if (session === this.session && this.visible) this.message = "没能关闭新手提示，请再试一次";
+      if (session === this.session && this.visible) this.message = t("tips.dismiss_failed");
     } finally {
       this.deleting = false;
     }
@@ -552,7 +552,7 @@ export class PanelState {
       this.selected = Math.max(0, index);
       await this.refreshFavorites();
     } catch {
-      if (this.visible && session === this.session) this.message = "没读到，稍后再试";
+      if (this.visible && session === this.session) this.message = t("err.read_later");
     }
   };
 
@@ -572,7 +572,7 @@ export class PanelState {
     try {
       const updated = await ipc.setFavorite(id, !item.favorite);
       if (session !== this.session || !this.visible) return;
-      if (!updated) { this.message = "这张已经不在了"; return; }
+      if (!updated) { this.message = t("err.item_gone"); return; }
       // 旧读取不能覆盖刚完成的修改。若列表仍在加载，补读一次更早的收藏。
       const reload = this.favoritesLoading;
       this.favoriteRequest++;
@@ -597,7 +597,7 @@ export class PanelState {
       this.selected = Math.max(0, index);
       if (reload) void this.refreshFavorites();
     } catch {
-      if (session === this.session) this.message = "没设成收藏，再试一次";
+      if (session === this.session) this.message = t("err.favorite");
     } finally {
       if (session === this.session) this.favoritePending = null;
     }
@@ -668,7 +668,7 @@ export class PanelState {
     try {
       const removed = await ipc.deleteItem(item.id);
       if (session !== this.session || !this.visible) return;
-      if (!removed) { this.message = "这张已经不在了"; return; }
+      if (!removed) { this.message = t("err.item_gone"); return; }
       this.message = "";
       this.previewOpen = false;
       this.history = { ...this.history, items: this.history.items.filter((entry) => entry.id !== item.id), total: Math.max(0, this.history.total - 1) };
@@ -683,7 +683,7 @@ export class PanelState {
       this.selected = Math.max(0, Math.min(index, this.visibleItems.length - 1));
       this.offerUndo(item);
     } catch {
-      if (session === this.session && this.visible) this.message = "没删掉，再试一次";
+      if (session === this.session && this.visible) this.message = t("err.delete");
     } finally {
       this.deleting = false;
     }
@@ -728,7 +728,7 @@ export class PanelState {
     try {
       const removed = await ipc.deleteItems(picked.map((item) => item.id));
       if (session !== this.session || !this.visible) return;
-      if (!removed.length) { this.message = "收藏的不会一起删。先取消收藏，或者单独删"; return; }
+      if (!removed.length) { this.message = t("panel.favorites_not_deleted"); return; }
       this.message = "";
       this.previewOpen = false;
       this.dropItems(removed);
@@ -736,9 +736,9 @@ export class PanelState {
       this.selected = Math.max(0, Math.min(index, this.visibleItems.length - 1));
       const kept = this.stack.length;
       this.offerUndo(picked.find((item) => item.id === removed[0]) ?? picked[0],
-        `${removed.length} 条已放进回收站${kept ? `，收藏的 ${kept} 条没删` : ""}`);
+        t("panel.trashed", { count: removed.length }) + (kept ? t("panel.trashed_kept", { count: kept }) : ""));
     } catch {
-      if (session === this.session && this.visible) this.message = "没删掉，再试一次";
+      if (session === this.session && this.visible) this.message = t("err.delete");
     } finally {
       this.deleting = false;
     }
@@ -774,10 +774,10 @@ export class PanelState {
       this.stack = [];
       this.selected = Math.max(0, this.sourceIndex(selectedId));
       this.message = "";
-      this.showNotice(`${favorite ? "已收藏" : "已取消收藏"} ${updated.length} 条`);
+      this.showNotice(favorite ? t("panel.favorited", { count: updated.length }) : t("panel.unfavorited", { count: updated.length }));
       void this.refreshFavorites();
     } catch {
-      if (session === this.session && this.visible) this.message = "没设成收藏，再试一次";
+      if (session === this.session && this.visible) this.message = t("err.favorite");
     } finally {
       if (session === this.session) this.favoritePending = null;
     }
@@ -824,14 +824,14 @@ export class PanelState {
     try {
       const chunk = await ipc.getFullText(item.id, null);
       if (!current()) return;
-      if (!chunk) { this.closeEditor(); this.message = "这张已经不在了"; return; }
+      if (!chunk) { this.closeEditor(); this.message = t("err.item_gone"); return; }
       // 编辑框里的换行统一是 \n，保存时由后端按原文的写法写回。
       const original = chunk.text.replace(/\r\n?/g, "\n");
       const draft = this.draft?.id === item.id && this.draft.original === original ? this.draft.text : null;
       this.draft = null;
-      Object.assign(this.editing!, { loading: false, original, text: draft ?? original, error: draft === null ? "" : "已放回上次没保存的修改" });
+      Object.assign(this.editing!, { loading: false, original, text: draft ?? original, error: draft === null ? "" : t("editor.draft_restored") });
     } catch {
-      if (current()) { this.closeEditor(); this.message = "没读出这条，再试一次"; }
+      if (current()) { this.closeEditor(); this.message = t("editor.read_failed"); }
     }
   };
 
@@ -846,7 +846,7 @@ export class PanelState {
     if (!editing || editing.busy) return;
     if (!editing.loading && editing.text !== editing.original && !editing.leaving) {
       editing.leaving = true;
-      editing.error = "还没保存。再按一次放弃修改";
+      editing.error = t("editor.unsaved");
       return;
     }
     this.closeEditor();
@@ -862,22 +862,22 @@ export class PanelState {
     try {
       const saved = editing.text === editing.original ? null : await ipc.editItem(editing.id, editing.text);
       if (session !== this.session || !this.visible || this.editing !== editing) return;
-      if (editing.text !== editing.original && !saved) { editing.error = "这条已经不在了，没有保存"; return; }
+      if (editing.text !== editing.original && !saved) { editing.error = t("editor.gone"); return; }
       this.closeEditor();
       if (saved?.changed) {
         if (saved.removed.length) this.dropItems(saved.removed);
         this.patchItems([saved.item]);
         if (saved.item.favorite) void this.refreshFavorites();
-        this.offerUndo(saved.item, "已保存修改");
+        this.offerUndo(saved.item, t("editor.saved"));
       }
       const index = this.sourceIndex(editing.id);
       if (index >= 0) this.selected = index;
       if (!paste) return;
-      if (index < 0) { this.message = "已保存。这条不在当前列表里，请重新选"; return; }
+      if (index < 0) { this.message = t("editor.saved_elsewhere"); return; }
       await tick();
       if (session === this.session && this.visible) await this.choose(index, "paste", event);
     } catch (error) {
-      if (this.editing === editing) editing.error = typeof error === "string" && error.trim() ? error : "没存上，再试一次";
+      if (this.editing === editing) editing.error = typeof error === "string" && error.trim() ? error : t("editor.save_failed");
     } finally {
       editing.busy = false;
     }
@@ -912,7 +912,7 @@ export class PanelState {
     try {
       const undone = await ipc.undoDelete();
       if (session !== this.session || !this.visible) return;
-      if (!undone) { this.message = "没有能撤销的"; return; }
+      if (!undone) { this.message = t("panel.nothing_to_undo"); return; }
       const restored = undone.item;
       const snapshot = await ipc.getHistory();
       if (session !== this.session || !this.visible) return;
@@ -925,7 +925,7 @@ export class PanelState {
       const index = this.sourceIndex(restored.id);
       if (index >= 0) this.selected = index;
     } catch {
-      if (session === this.session && this.visible) this.message = "没撤销成，再试一次";
+      if (session === this.session && this.visible) this.message = t("err.undo");
     }
   };
 
@@ -935,13 +935,13 @@ export class PanelState {
     if (item && this.guideNotice(item)) return;
     const text = window.getSelection?.()?.toString() ?? "";
     if (!item || !this.previewOpen) return;
-    if (!text) { this.message = "先选中要复制的字"; return; }
+    if (!text) { this.message = t("preview.select_first"); return; }
     try {
       await ipc.copySelection(item.id, text);
       this.message = "";
-      this.showNotice(`已复制选中的 ${[...text].length} 字`);
+      this.showNotice(t("preview.copied", { count: [...text].length }));
     } catch {
-      this.message = "没复制成，再试一次";
+      this.message = t("err.copy_failed");
     }
   };
   notice = $state("");
@@ -972,7 +972,7 @@ export class PanelState {
 
   private showFailure(message: string) {
     this.clearFeedback();
-    this.feedback = { kind: "failed", title: "没贴上", detail: message, duration: 5000, startedAt: Date.now() };
+    this.feedback = { kind: "failed", title: t("feedback.failed"), detail: message, duration: 5000, startedAt: Date.now() };
     this.feedbackTimer = setTimeout(() => { this.clearFeedback(); }, 5000);
   }
 
@@ -980,7 +980,7 @@ export class PanelState {
     if (!isMac) return;
     const feedback = this.feedback;
     try { await ipc.macOpenAccessibilitySettings(); }
-    catch { if (feedback && this.feedback === feedback) feedback.detail = `${feedback.kind === "copied" ? `按 ${keyLabel("Ctrl+V")} 贴上。` : ""}系统设置没打开，请手动打开辅助功能设置`; }
+    catch { if (feedback && this.feedback === feedback) feedback.detail = feedback.kind === "copied" ? t("feedback.open_accessibility_copied") : t("feedback.open_accessibility"); }
   };
 
   search = async (value: string, filter = this.filter) => {
@@ -1049,7 +1049,7 @@ export class PanelState {
     } catch {
       if (request === this.moreRequest && session === this.session && this.visible) {
         this.moreFailed = true;
-        this.message = "更早的没读到，收起再呼出试试";
+        this.message = t("err.older");
       }
     } finally {
       if (request === this.moreRequest) this.moreLoading = false;
@@ -1087,7 +1087,7 @@ export class PanelState {
     catch (error) {
       if (this.session !== session || !this.visible || this.interaction === "passive" || this.interaction === "close_only") return false;
       // start_queue 会直接返回给用户看的中文原因（空、超过 32 张、重复、复制模式），原样显示。
-      this.message = showReason && typeof error === "string" && error.trim() ? error : "没做成，再试一次";
+      this.message = showReason && typeof error === "string" && error.trim() ? error : t("err.generic");
       this.busy = false;
       return false;
     }
@@ -1102,7 +1102,8 @@ export class PanelState {
     this.pendingDom = null;
     this.awaitingRelease = false;
     if (clearHeld) { this.heldDomKeys.clear(); this.commandDomKeys.clear(); }
-    if (["松开就贴", "松开就收起", "松开就开始逐张放"].includes(this.message)) this.message = "";
+    if (this.releaseHint && this.message === this.releaseHint) this.message = "";
+    this.releaseHint = "";
   }
 
   private cancelDomFocus() {
@@ -1170,7 +1171,7 @@ export class PanelState {
       this.clearSearchTimer();
       this.searchStarting = false;
       this.searchStartFailed = true;
-      this.message = "没能开始搜，收起再呼出一次";
+      this.message = t("err.search_start");
     };
     this.searchTimer = setTimeout(failed, 1000);
     void ipc.startSearch(session).catch(failed);
@@ -1213,7 +1214,7 @@ export class PanelState {
     if (this.pendingDom) return;
     this.pendingDom = choice;
     this.awaitingRelease = true;
-    this.message = choice.id === null ? "松开就收起" : choice.queueIds && !isMac ? "松开就开始逐张放" : "松开就贴";
+    this.releaseHint = this.message = choice.id === null ? t("release.close") : choice.queueIds && !choice.automatic ? t("release.queue") : t("release.paste");
     this.releaseDomChoice();
   }
 
@@ -1226,11 +1227,11 @@ export class PanelState {
     if (choice.id === null) { void this.command(() => ipc.hidePanel(choice.session), choice.session); return; }
     if (this.mode !== choice.panelMode || !this.interactive || this.busy) return;
     if (choice.selection && (!this.foregroundSnapshot || choice.selection.revision !== this.foregroundRevision)) {
-      this.message = "窗口变了，请重选一张";
+      this.message = t("err.window_changed");
       return;
     }
     if (choice.queueIds?.some((id) => id < 0) || (choice.id !== null && choice.id < 0)) {
-      this.showNotice("新手牌是说明，贴不出去");
+      this.showNotice(t("tips.not_pasteable"));
       return;
     }
     if (choice.queueIds) {
@@ -1241,7 +1242,7 @@ export class PanelState {
       return;
     }
     const index = this.sourceIndex(choice.id);
-    if (index < 0 || !this.canUseRow(this.handSource[index])) { this.message = "这张刚变过，请重选一张"; return; }
+    if (index < 0 || !this.canUseRow(this.handSource[index])) { this.message = t("err.item_changed"); return; }
     this.selected = index;
     this.busy = true;
     void this.command(() => ipc.pasteItem(choice.session, choice.id!, choice.mode, choice.selection), choice.session);
@@ -1300,7 +1301,7 @@ export class PanelState {
     this.foregroundSnapshot = { session: this.session, revision: this.foregroundRevision, receivedAt };
     if (this.pendingDom?.selection && this.pendingDom.selection.revision !== this.foregroundRevision) {
       this.clearDomChoice();
-      this.message = "窗口变了，请重选一张";
+      this.message = t("err.window_changed");
     }
   }
 
@@ -1361,7 +1362,7 @@ export class PanelState {
     if (enteringPassive) {
       const index = this.sourceIndex(selectedId);
       this.selected = Math.max(0, index);
-      this.busy = true; this.message = "正在复制…";
+      this.busy = true; this.message = t("panel.copying");
     }
   }
 
@@ -1377,7 +1378,7 @@ export class PanelState {
     if (this.searching || this.handList === list || this.previewOpen) return;
     this.menu = null;
     if (list === "favorites" && !this.favoriteItems.length && !this.favoritesLoading && !this.favoritesFailed) {
-      this.showNotice("还没有收藏。选中一条按 " + keyLabel("Ctrl+D") + " 收藏");
+      this.showNotice(t("panel.no_favorites", { key: keyLabel("Ctrl+D") }));
       return;
     }
     this.clearHold();
@@ -1470,7 +1471,7 @@ export class PanelState {
     const mode = pasteMode;
     const selection = this.mode === "search" ? this.captureSelection(event) : undefined;
     if (selection === null) {
-      this.message = this.foregroundSnapshot ? "窗口变了，请重选一张" : "出了点岔子，收起再呼出一次";
+      this.message = this.foregroundSnapshot ? t("err.window_changed") : t("err.reopen");
       return;
     }
     if (this.interaction === "activated") {
@@ -1500,7 +1501,7 @@ export class PanelState {
   };
 
   isTaken = (id: number) => this.stack.some((item) => item.id === id);
-  private takenNotice() { if (this.visible) this.showNotice(`这张已在已选里：${keyLabel("↵")} 一起粘贴，${keyLabel("Backspace")} 放回最后一张`); }
+  private takenNotice() { if (this.visible) this.showNotice(t("stack.already", { enter: keyLabel("↵"), back: keyLabel("Backspace") })); }
 
   private submitQueue(session: number, ids: number[], automatic: boolean, call: () => Promise<unknown>): Promise<void> {
     const submission: QueueSubmission = { session, ids: [...ids], automatic };
@@ -1522,7 +1523,7 @@ export class PanelState {
       return;
     }
     if (this.stack.length >= STACK_LIMIT) {
-      this.showNotice(`最多选 ${STACK_LIMIT} 张：先按 ${keyLabel("↵")} 一起粘贴，或 ${keyLabel("Backspace")} 放回`, 3600);
+      this.showNotice(t("stack.limit", { limit: STACK_LIMIT, enter: keyLabel("↵"), back: keyLabel("Backspace") }), 3600);
       return;
     }
     this.dropStackUndo();
@@ -1549,7 +1550,7 @@ export class PanelState {
     this.stack = [];
     const timer = setTimeout(() => { if (this.stackUndo?.timer === timer) this.stackUndo = null; }, 5000);
     this.stackUndo = { items, session: this.session, timer };
-    this.showNotice(`已清空已选的 ${items.length} 张 · ${keyLabel("Ctrl+Z")} 恢复`, 5000);
+    this.showNotice(t("stack.cleared", { count: items.length, key: keyLabel("Ctrl+Z") }), 5000);
   }
 
   private dropStackUndo() {
@@ -1570,18 +1571,19 @@ export class PanelState {
   /** Ctrl+Shift+Enter 只负责逐张放；Shift+Enter 永远只复制当前一张，不再按上下文换义。 */
   startStackQueue = async (automatic: boolean, pasteMode: "paste" | "text" | "flat", event?: KeyboardEvent | MouseEvent) => {
     if (this.imeActive || this.searchPending || this.searchFailed || this.menu || this.filterOpen) return;
-    if (isMac && !automatic) { this.message = "macOS 版暂不支持逐张粘贴"; return; }
+    if (isMac && !automatic) { this.message = t("queue.mac_only_together"); return; }
     const guarded = this.stack.find((item) => item.guide_id || item.action);
     if (guarded) { this.guideNotice(guarded); return; }
     if (!this.visible || !this.interactive || this.busy || this.pendingDom || !this.stack.length) {
-      if (!this.stack.length) this.message = isMac ? `先按空格多选几张，再按 ${keyLabel("Enter")} 一起粘贴` : "先按空格多选几张，再按 Ctrl+Shift+Enter 逐张放";
+      if (!this.stack.length) this.message = isMac ? t("stack.empty_mac", { key: keyLabel("Enter") })
+        : t("stack.empty", { key: keyLabel("Ctrl+Shift+Enter") });
       return;
     }
     const session = this.session;
     const ids = this.stack.map((item) => item.id);
     const selection = this.mode === "search" ? this.captureSelection(event, true) : undefined;
     if (selection === null) {
-      this.message = this.foregroundSnapshot ? "窗口变了，请重选" : "出了点岔子，收起再呼出一次";
+      this.message = this.foregroundSnapshot ? t("err.window_changed") : t("err.reopen");
       return;
     }
     if (this.interaction === "activated") {
@@ -1674,7 +1676,7 @@ export class PanelState {
       case "Enter": if (this.stack.length) void this.startStackQueue(true, "paste", event); else void this.choose(this.selected, "paste", event); break;
       case "Shift+Enter":
         // 有已选时不执行：不能悄悄丢掉已选的牌。
-        if (this.stack.length) this.showNotice(`已选 ${this.stack.length} 张，${keyLabel("Shift+↵")} 不会丢掉它们：${keyLabel("↵")} 一起粘贴${isMac ? "" : "，Ctrl+Shift+↵ 逐张放"}`, 3600);
+        if (this.stack.length) this.showNotice(t("stack.copy_one_blocked", { count: this.stack.length, enter: keyLabel("↵"), esc: keyLabel("Esc") }), 3600);
         else void this.choose(this.selected, "copy", event);
         break;
       case "Ctrl+Shift+Enter": void this.startStackQueue(false, "paste", event); break;
@@ -1982,11 +1984,11 @@ export class PanelState {
       const back = ids.flatMap((id) => { const item = byId.get(id); if (!item || taken.has(id)) return []; taken.add(id); return [item]; });
       if (back.length) {
         this.stack = [...back, ...this.stack].slice(0, STACK_LIMIT);
-        this.showNotice(`上次还剩 ${back.length} 张没粘贴，已放回已选`, 5000);
+        this.showNotice(t("stack.restored", { count: back.length }), 5000);
         return;
       }
     }
-    if (this.stack.length) this.showNotice(`还有 ${this.stack.length} 张已选：${keyLabel("↵")} 一起粘贴，${keyLabel("Esc")} 清空`, 4000);
+    if (this.stack.length) this.showNotice(t("stack.still", { count: this.stack.length, enter: keyLabel("↵"), esc: keyLabel("Esc") }), 4000);
   }
 
   /** onMount 时调用：读版本号、订阅后端事件，全部订阅好后再发 frontend_ready；返回卸载时的清理函数。 */
@@ -2016,7 +2018,7 @@ export class PanelState {
             void this.refreshFavorites();
           }
         }
-      } catch { if (!disposed && this.interaction !== "close_only") this.message = "没打开你记下的东西。收起再呼出试试"; }
+      } catch { if (!disposed && this.interaction !== "close_only") this.message = t("err.history"); }
       finally { fetching = false; }
     };
     const frame = (callback: () => void) => {
@@ -2218,7 +2220,6 @@ export class PanelState {
       });
       await subscribe(ipc.onQueueChanged, (payload) => {
         if (payload.session !== this.session) return;
-        if (payload.error) payload = { ...payload, error: queueErrorMessage(payload.error) };
         const submission = this.queueSubmission;
         if (submission && submission.session === payload.session && payload.remaining > 0
           && payload.total === submission.ids.length && payload.automatic === submission.automatic) {
@@ -2247,16 +2248,13 @@ export class PanelState {
       });
       await subscribe(ipc.onPanelTiming, (payload) => { if (payload.session === this.session) this.timing = payload; });
       await subscribe(ipc.onPanelError, (payload) => {
-        payload = { ...payload, message: queueErrorMessage(payload.message) };
         if (payload.session === this.session) this.queueSubmission = null;
         if (this.visible && payload.session === this.session && this.interaction !== "passive"
           && (this.interaction !== "close_only" || payload.close_only === true)) {
           if (payload.close_only) this.setInteraction("close_only");
           this.manualHint = !!payload.manualHint;
           this.message = payload.message; this.busy = false;
-          if (!payload.close_only && ["这张已经删了，没贴", "没读出这张，剪贴板没动", "没放进剪贴板，再试一次", "原文件不在了，没贴"].some((text) => payload.message.includes(text))) {
-            this.showFailure(payload.message);
-          }
+          if (!payload.close_only && payload.not_pasted) this.showFailure(payload.message);
         }
       });
       await subscribe(ipc.onPasteResult, (payload) => {
@@ -2270,7 +2268,7 @@ export class PanelState {
           this.busy = false;
           if (payload.hint_dwell_ms && this.interaction !== "close_only") this.setInteraction("passive");
           this.feedback = {
-            kind: "copied", title: "已复制", detail: `按 ${keyLabel("Ctrl+V")} 贴上。打开辅助功能，就能直接贴进去`, accessibility: true,
+            kind: "copied", title: t("feedback.copied"), detail: t("feedback.need_accessibility"), accessibility: true,
             duration: payload.hint_dwell_ms ?? 5000, startedAt: Date.now(),
           };
           return;
@@ -2278,22 +2276,22 @@ export class PanelState {
         if (payload.paste_result === "native_submission_unknown") {
           this.clearFeedback();
           this.setInteraction("passive");
-          this.message = "不确定贴上没有，先看一眼，别贴两遍";
+          this.message = t("paste.unknown");
           return;
         }
-        // 只转换已知的粘贴提示；后端错误及其他原文不经过键名替换。
+        // 缺少后端确认时不猜权限或原输入控件是否恢复。
         const hint = payload.hint_message;
-        const copiedHint = hint === "已复制，按 Ctrl+V 贴上" || hint === COPIED_HINT ? hint.replace("Ctrl+V", keyLabel("Ctrl+V")) : hint || COPIED_HINT.replace("Ctrl+V", keyLabel("Ctrl+V"));
+        const copiedHint = hint || t("paste.copied_click");
         // 被动提示已归还前台，不承诺按键送达；只展示后端确认的提示，留明确鼠标关闭入口。
         if (payload.hint_dwell_ms) {
           const administrator = payload.paste_result === "copied_only" && payload.reason === "target_may_be_elevated";
           const detail = administrator
-            ? "那个程序权限更高，贴不进去。切过去按 Ctrl+V".replace("Ctrl+V", keyLabel("Ctrl+V"))
-            : hint ? copiedHint : "窗口换了，怕贴错，只复制了。按 Ctrl+V 贴上".replace("Ctrl+V", keyLabel("Ctrl+V"));
+            ? t("feedback.elevated")
+            : hint ? copiedHint : t("feedback.window_changed");
           this.clearFeedback();
           if (this.interaction !== "close_only") this.setInteraction("passive");
           this.feedback = {
-            kind: "copied", title: "复制好了，没贴上", detail,
+            kind: "copied", title: t("feedback.copied_only"), detail,
             duration: payload.hint_dwell_ms, startedAt: Date.now(),
           };
           this.message = copiedHint;
@@ -2303,15 +2301,15 @@ export class PanelState {
         this.busy = false;
         const notes: string[] = [];
         if (payload.paste_result === "copied_only") notes.push(copiedHint);
-        if (payload.paste_result === "sent" && payload.layer2?.timed_out) notes.push("贴了，但那边可能没收到");
-        if (payload.as_text?.error) notes.push("没能转成纯文字，按原样贴了");
+        if (payload.paste_result === "sent" && payload.layer2?.timed_out) notes.push(t("feedback.maybe_lost"));
+        if (payload.as_text?.error) notes.push(t("feedback.not_plain"));
         this.message = notes.join(" · ");
       });
       if (!disposed) await settingsReady;
       if (!disposed) await this.prewarm();
       if (!disposed) await this.command(() => ipc.frontendReady());
     };
-    void initialize().catch(() => { this.message = "拈来没启动好。退出后重新打开"; });
+    void initialize().catch(() => { this.message = t("err.startup"); });
     return () => {
       disposed = true; this.searchRequest += 1; this.foregroundSnapshot = null;
       this.guideHotkeyPending = null; this.guideAutostartRequest += 1; this.autostartBusy = false;

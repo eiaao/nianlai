@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte";
   import { keyLabel } from "../platform";
   // 一张牌 = 列表里的一行。行高固定，位置由 HandPanel 算好传进来；全文和大图在右边的预览里看。
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView } from "../ipc";
   import type { PanelState } from "../state.svelte";
-  import { type Box, type CardKind, colorValue, fileExt, firstLine, hitStart, imageSize, KIND_NAME, linkParts, middleCut, ROW_UNITS } from "../cards";
+  import { type Box, type CardKind, briefOf, colorValue, fileExt, firstLine, hitStart, imageSize, kindName, linkParts, middleCut, ROW_UNITS } from "../cards";
   import { sourceIcon } from "../icons";
-  import { PANEL_ACTION_COPY } from "../panelActions";
+  import { panelActionCopy } from "../panelActions";
 
   let { panel, item, index, kind, box, selected, keycap, clip, duration, inside }: {
     panel: PanelState; item: HistoryItem; index: number; kind: CardKind; box: Box; selected: boolean;
@@ -16,8 +17,8 @@
     inside: (x: number, y: number) => boolean;
   } = $props();
 
-  const text = $derived(item.preview ?? "");
-  const action = $derived(item.action ? PANEL_ACTION_COPY[item.action] : null);
+  const text = $derived(briefOf(item));
+  const action = $derived(item.action ? panelActionCopy(item.action) : null);
   const color = $derived(kind === "color" ? colorValue(text) : null);
   const icon = $derived(kind === "image" || kind === "color" || action ? null : sourceIcon(item));
   let iconFailed = $state(false);
@@ -111,7 +112,7 @@
   data-hit-target={target}
   role="option"
   aria-selected={selected}
-  aria-label={`${(!taken && keyLabel(keycap)) || index + 1}，${item.title || firstLine(text) || KIND_NAME[kind]}${taken ? `，已选第 ${order} 条` : ""}`}
+  aria-label={`${(!taken && keyLabel(keycap)) || index + 1}, ${item.title || firstLine(text) || kindName(kind)}${taken ? `, ${t("stack.order", { order })}` : ""}`}
   tabindex="-1"
   oncontextmenu={(event) => {
     event.preventDefault();
@@ -152,17 +153,17 @@
     {/if}
     <div class="r1" class:mono={kind === "code"} class:mid={!!cut && !item.title}>
       {#if action}{action.title}<span class="dim">　{action.body.replace("↵", keyLabel("↵"))}</span>
-      {:else if kind === "image"}{#if item.title}{@render marked(item.title)}{:else}图片{/if}<span class="dim">　{imageSize(item)}</span>
-      {:else if kind === "file"}{#if item.title}{@render marked(item.title)}　{/if}{@render marked(item.file_names[0] ?? "文件")}{#if item.file_names.length > 1}<span class="dim">　等 {item.file_names.length} 个文件</span>{/if}
+      {:else if kind === "image"}{#if item.title}{@render marked(item.title)}{:else}{t("kind.image")}{/if}<span class="dim">　{imageSize(item)}</span>
+      {:else if kind === "file"}{#if item.title}{@render marked(item.title)}　{/if}{@render marked(item.file_names[0] ?? t("kind.file"))}{#if item.file_names.length > 1}<span class="dim">　{t("panel.file_count", { count: item.file_names.length })}</span>{/if}
       {:else if item.title}{@render marked(item.title)}<span class="dim">　{@render marked(flat)}</span>
       {:else if cut}<span class="head">{cut.head}</span><span class="tail">{cut.tail}</span>
-      {:else}{@render marked(host)}{from ? host ? "/…" : "…" : ""}{@render marked(shown.slice(from) || (host ? "" : "（空白）"))}{/if}
+      {:else}{@render marked(host)}{from ? host ? "/…" : "…" : ""}{@render marked(shown.slice(from) || (host ? "" : t("panel.blank")))}{/if}
     </div>
-    {#if item.file_state?.state === "missing"}<span class="missing">不在了</span>{/if}
-    {#if showSeal}<i class="sl">藏</i>{/if}
+    {#if item.file_state?.state === "missing"}<span class="missing">{t("file.missing")}</span>{/if}
+    {#if showSeal}<i class="sl">{t("panel.seal")}</i>{/if}
     {#if holding}<i class="hold" style={`animation-duration:${holding.duration}ms`}></i>{/if}
   </div>
-  {#if drag}<span class="drop">{drag.out ? "松手：粘贴到原光标处" : "松手：放回"}</span>{/if}
+  {#if drag}<span class="drop">{drag.out ? t("drag.paste") : t("drag.back")}</span>{/if}
 </div>
 
 <style>

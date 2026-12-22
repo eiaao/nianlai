@@ -12,13 +12,14 @@
 | `ipc.ts` | 和后端的全部往来：命令（invoke）、事件（listen）、载荷类型。命令名、事件名只在这里出现（例外：设置窗口的 `settings:navigate` 在 `Settings.svelte` 里直接监听） |
 | `state.svelte.ts` | `PanelState`：会话、模式、最近 / 收藏标签、冻结顺序、选中项、数字对应、已选、搜索词、预览与粘贴反馈 |
 | `cards.ts` | 纯函数：九种牌面判定、网址 / 颜色 / 邮箱拆分、时间分组与相对时间、打字筛选（`suggestFilter`）、列表几何（`spreadLayout`）与避让外形（`listOutline`） |
-| `panel/Panel.svelte` | 手牌根组件：会话、激活、逐张放小指示与原生命中区域上报 |
+| `panel/Panel.svelte` | 手牌根组件：会话、激活、逐条粘贴小指示与原生命中区域上报 |
 | `panel/HandPanel.svelte` | 唯一的摆放入口：算每一行的目标位置，底板、最近 / 收藏标签、分组标题、鼠标跟随和滚轮、按键提示、回收站入口 |
 | `panel/HandCard.svelte` | 列表里的一行：数字（已选时是第几个选的）、来源图标或缩略图、单行内容 |
 | `panel/SearchBox.svelte` | 同一个真实搜索输入框，在列表顶部 |
 | `panel/PreviewPane.svelte` | 右边的预览框：来源、时间、字数，底部的操作按钮；Tab 放大到盖住列表，Tab/Esc 收回，← → 换一条，Z 切换原图 |
 | `panel/Preview.svelte` | 预览的内容：全文、图片、颜色、文件；图片先用小图再换清楚的，放大后用原图，文件逐个显示是否还在 |
 | `panel/RecordBanner.svelte`、`panel/Footer.svelte` | 记录状态横幅；轻提示条（粘贴结果、撤销删除、notice、错误），不含按键提示 |
+| `i18n.svelte.ts`、`locale.ts`、`Rich.svelte` | 界面语言：`t()` 取文案、数字和日期格式；`startLocale()` 问后端当前语言并加载 `i18n/<标签>.json`，三个入口挂载前先等它；`Rich` 显示带加粗的文案。文案规则见 [`i18n/README.md`](../../i18n/README.md) |
 | `icons.ts` | 来源程序图标的地址（asset 协议） |
 | `../settings/`、`/settings.html` | 设置窗口，见下面“设置窗口” |
 
@@ -26,7 +27,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `Settings.svelte` | 窗口外壳和导航；“通用”页（快捷键、主题、动效）；“关于”页还是占位 |
+| `Settings.svelte` | 窗口外壳和导航；“通用”页（快捷键、界面语言、主题、动效）；“关于”页还是占位 |
 | `CapturePage.svelte` | 隐私与记录：暂停和“忽略下一次复制”、排除应用、敏感内容规则、记录哪些类型、文字上限、临时内容等待时间 |
 | `StoragePage.svelte` | 数据与备份：占用统计、垃圾清理、存档（代码里叫 snapshot）、回收站、备份导出导入的入口 |
 | `SnapshotSection.svelte`、`TrashSection.svelte`、`ImagePicker.svelte` | 数据与备份页里的存档列表、回收站、图片清理 |
@@ -71,7 +72,7 @@
 - 原生窗口为 960×540（按 DPI 缩放）。前端把 `[data-hit]` 的客户区矩形通过 `set_hit_regions` 报给后端；后端只用 `SetWindowRgn` 把窗口裁成这些区域，区域以外窗口不存在，点击自然落到下层窗口。区域同时也是可见范围，所以上报时外扩 16px 盖住阴影。
 - `set_hit_regions` 还带 `avoid`（避让外形，客户区 CSS 像素 `{left, top, width, height}`）：后端只按它挪窗口避开光标行，`regions` 只管点击。外形由 `cards.ts` 的 `listOutline()` 给出，固定不变，只在变化时发；拖牌期间不带；没有手牌画面时为 `null`。横幅、新手提示这些临时件只进 `regions`，不进 `avoid`。
   - **面板 `{left: 54, top: 0, width: 852, height: 505}`**（后端呼出时的默认外形用同一组数，macOS 居中也按它算）：底板 70, 13, 820 × 476 四边各加 16px 阴影（上边裁到窗口内），在窗口里左右居中。内容区高 388，放得下 9 行加一个分组标题；数字只标前 7 行。
-- 窗口优先放光标下方，其次上方；两边都放不下时侧移，尽量避开正在输入的行。逐张放的小指示优先放光标所在行右侧。
+- 窗口优先放光标下方，其次上方；两边都放不下时侧移，尽量避开正在输入的行。逐条粘贴的小指示优先放光标所在行右侧。
 
 ## 交互规则（11-07 交互优化）
 
@@ -84,8 +85,8 @@
 - **打字筛选。** 搜索词的最后一个词是类型（文本、图片、文件…）、时间（今天、昨天、7天、30天）或来源程序名（至少两个字）时，`filterHint` 给出提示，Tab 换成搜索框里的标签；搜索框空着时 Backspace 逐个去掉。规则在 `cards.ts` 的 `suggestFilter()`，“筛选”按钮打开的面板用同一份选项。
 - **搜索和收藏。** 搜索模式即使空框也保留文本编辑语义。命中在一行后半句时从命中前面一点开始显示（`hitStart`），预览滚到第一处命中。按来源、类型和时间筛选时由存储层查询全库。最近页只冻结数字顺序，收藏页独立读取并按会话丢弃过期响应。新手提示不参与排序、计数或数字取用。
 - **渲染回归。** Windows 安装 Edge 后可运行 `node tools/readme-media.mjs regression`，设置 `PANEL_SHOT_DIR` 可留存各场景截图。测试使用内存数据，不会向其他程序发送粘贴。
-- **提示只有一处。** 按键提示在面板底部，只列当前能用的键；按住 Ctrl / Shift 超过 300 ms（`heldModifier`）换成对应组合；有已选时换成一起粘贴 / 逐张放 / 放回。粘贴成功不出声；`message`、`notice`、撤销提示占按键提示的位置。
-- **已选。** 空格多选，再按一次取消，行里标着第几个选的；最多 32 张（到上限给提示）；Enter / Ctrl+Enter 一起粘贴，Ctrl+Shift+Enter 逐张放；Shift+Enter 只复制当前一张，有已选时不执行并提示。已选跨隐藏保留，可以带进搜索里一起粘贴（不要求出现在当前结果里），只有队列确认入队、Backspace 放回或 Esc 清空才减少。`start_queue` 返回的中文原因原样显示。
+- **提示只有一处。** 按键提示在面板底部，只列当前能用的键；按住 Ctrl / Shift 超过 300 ms（`heldModifier`）换成对应组合；有已选时换成一起粘贴 / 逐条粘贴 / 放回。粘贴成功不出声；`message`、`notice`、撤销提示占按键提示的位置。
+- **已选。** 空格多选，再按一次取消，行里标着第几个选的；最多 32 张（到上限给提示）；Enter / Ctrl+Enter 一起粘贴，Ctrl+Shift+Enter 逐条粘贴；Shift+Enter 只复制当前一张，有已选时不执行并提示。已选跨隐藏保留，可以带进搜索里一起粘贴（不要求出现在当前结果里），只有队列确认入队、Backspace 放回或 Esc 清空才减少。`start_queue` 返回的中文原因原样显示。
 - **命中区域。** `Panel.svelte` 读所有 `[data-hit]` 的矩形（牌另带 `data-hit-target` 目标矩形，过渡期间取新旧并集），外扩 16px 盖住阴影，带会话号调 `set_hit_regions`；MutationObserver（DOM 一变、绘制前）、transitionend / animationend（过渡结束后收紧）、ResizeObserver、窗口缩放和 `resolution` 媒体查询都会重报，内容不变不重复上报。后端按上报的内容包围盒避让光标行。
 - **Delete 进回收站，可撤销。** 快速模式按 Delete，搜索模式按 Ctrl+Delete（Delete 留给输入框删字）。`delete_item` 直接把条目移进回收站（库里的 trash 表，保留 7 天）；常用的条目要按住：钩子在第一下按下时送 `Delete:down`、松开时送 `Delete`（页面自己收到的 Delete/Ctrl+Delete 用 keydown/keyup），按住 600 ms 才删，提前松开或移开选择就取消，条目上显示进度和提示；普通条目按下就删。`undo_delete` 不带参数：后端记着本次运行里的删除顺序，Ctrl+Z 依次恢复，跨呼出有效。页脚提供 5 秒撤销按钮。编辑搜索词后保留按钮，Ctrl+Z 交还输入框。
 - **启动预热。** `frontend_ready` 之前用真实历史隐藏渲染一次（`warming`），首帧不再付冷启动开销；呼出时 `visible` 优先。
@@ -111,4 +112,4 @@
 
 M1-U alpha.3 的普通 quick 钩子补投 Space 与 C 的左右键；v10 继续由后端补投 Tab、Backspace、Ctrl+Shift+Enter，并都在抬起时投递，避免卸钩后把配对抬起漏给目标。Esc 不再由 Rust 转发后无条件收起，而是交给前端 `navigate("Escape")` 分层：有浮层只关浮层，无浮层仍走 `hide_panel`。因此普通 quick 无浮层 Esc 的 `hide_source` 日志来源现在是 `frontend`；搜索模式、粘贴、焦点与首键补发路径不变。
 
-逐张放由 `start_queue` 建立后端队列，手牌隐藏后保留小指示与 `queue:changed`。`queue_hook` 只接管成对的 Ctrl+V / Esc，Ctrl+V 抬起后重新捕获当前目标，复用 `paste::execute` 写剪贴板并提交；其它键（包括 Tab 和呼出键）放行。普通单条 `paste_item`、前台许可、搜索选择和证据收集路径不改。
+逐条粘贴由 `start_queue` 建立后端队列，手牌隐藏后保留小指示与 `queue:changed`。`queue_hook` 只接管成对的 Ctrl+V / Esc，Ctrl+V 抬起后重新捕获当前目标，复用 `paste::execute` 写剪贴板并提交；其它键（包括 Tab 和呼出键）放行。普通单条 `paste_item`、前台许可、搜索选择和证据收集路径不改。

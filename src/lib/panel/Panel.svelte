@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte";
   import { isMac, keyLabel } from "../platform";
+  import Rich from "../Rich.svelte";
   import { onMount } from "svelte";
   import { PanelState } from "../state.svelte";
   import HandPanel from "./HandPanel.svelte";
@@ -96,48 +98,48 @@
 
 <svelte:window onkeydown={panel.keydown} onkeyup={panel.keyup} onblur={panel.windowBlur} onfocus={panel.windowFocus} oncontextmenu={(event) => event.preventDefault()} />
 
-<div bind:this={stage} class="panel-shell" class:warming={panel.warming && !panel.visible} data-mode={panel.mode} data-list={panel.handList} role="dialog" tabindex="-1" aria-label="拈来手牌">
+<div bind:this={stage} class="panel-shell" class:warming={panel.warming && !panel.visible} data-mode={panel.mode} data-list={panel.handList} role="dialog" tabindex="-1" aria-label={t("app.name")}>
   {#if panel.queue && !panel.visible}
     <div class="queue-pill" data-hit role="status" aria-live="polite">
       <span class="queue-count">{panel.queue.error ? "!" : panel.queue.remaining}</span>
       {#if panel.queue.error}
         <span class="queue-error">{panel.queue.error}</span>
       {:else if panel.queue.automatic}
-        <span>正在一起粘贴 · 还剩 <b>{panel.queue.remaining}</b> 张</span>
+        <span><Rich text={t("queue.pasting", { count: panel.queue.remaining })} /></span>
       {:else if !isMac}
-        <span>逐张放 · 还剩 <b>{panel.queue.remaining}</b> 张 · 按 <kbd>{keyLabel("Ctrl+V")}</kbd> 粘贴下一张</span>
+        <span><Rich text={t("queue.next", { count: panel.queue.remaining })} /></span>
       {/if}
-      {#if panel.queue.skipped && !panel.queue.error}<span>已跳过 {panel.queue.skipped} 张</span>{/if}
-      {#if !panel.queue.error}<small>{keyLabel("Esc")} 取消</small>{/if}<button type="button" tabindex="-1" aria-label={isMac ? "取消一起粘贴" : "取消逐张放"} onclick={panel.cancelQueue}>×</button>
+      {#if panel.queue.skipped && !panel.queue.error}<span>{t("queue.skipped", { count: panel.queue.skipped })}</span>{/if}
+      {#if !panel.queue.error}<small>{keyLabel("Esc")} {t("common.cancel")}</small>{/if}<button type="button" tabindex="-1" aria-label={t("common.cancel")} onclick={panel.cancelQueue}>×</button>
     </div>
   {:else if !panel.visible && !panel.warming}
     <!-- 隐藏期不保留旧会话手牌。 -->
   {:else if panel.interaction === "close_only"}
     <section class="terminal-feedback" class:compact={panel.manualHint} data-hit>
       {#if !panel.manualHint}<span class="terminal-mark" aria-hidden="true">△</span>{/if}
-      <p role="status">{panel.feedback?.accessibility ? `${panel.feedback.title}：${panel.feedback.detail}` : panel.message || "这次没贴。收起再呼出一次"}</p>
-      {#if panel.feedback?.accessibility}<button type="button" onpointerdown={(event) => event.preventDefault()} onclick={panel.openAccessibilitySettings}>去设置</button>{/if}
-      <button type="button" onclick={panel.close}>{panel.manualHint ? "知道了" : "关闭面板"}</button>
+      <p role="status">{panel.feedback?.accessibility ? `${panel.feedback.title} · ${panel.feedback.detail}` : panel.message || t("paste.failed")}</p>
+      {#if panel.feedback?.accessibility}<button type="button" onpointerdown={(event) => event.preventDefault()} onclick={panel.openAccessibilitySettings}>{t("feedback.open_settings")}</button>{/if}
+      <button type="button" onclick={panel.close}>{panel.manualHint ? t("common.got_it") : t("panel.close")}</button>
     </section>
   {:else if !panel.interactive && !panel.warming && panel.interaction !== "passive" && !panel.inputSurface}
-    <section class="activation" data-hit aria-label="面板激活状态">
-      <p role="status">{panel.interaction === "activation_pending" || panel.activationRetrying ? "稍等…" : "按键没反应？点一下这里"}</p>
+    <section class="activation" data-hit aria-label={t("app.name")}>
+      <p role="status">{panel.interaction === "activation_pending" || panel.activationRetrying ? t("common.wait") : t("activation.keys")}</p>
       {#if panel.interaction === "activation_failed"}
-        <button type="button" disabled={panel.activationRetrying} onclick={(event) => panel.retryActivation(event)}>点这里继续</button>
+        <button type="button" disabled={panel.activationRetrying} onclick={(event) => panel.retryActivation(event)}>{t("activation.continue")}</button>
       {/if}
-      <button type="button" onclick={panel.close}>关闭面板</button>
+      <button type="button" onclick={panel.close}>{t("panel.close")}</button>
     </section>
   {:else}
     <!-- 手牌只有一个真实输入框：激活式（管理员前台）准备焦点、进入搜索期间也保持 HandPanel 挂载，
          不能换成另一个 SearchBox，否则拿到焦点的输入框被卸载，焦点掉到 body，打字没反应。 -->
     <HandPanel {panel} />
     {#if !panel.interactive && !panel.warming && panel.inputSurface}
-      <section class="activation" data-hit aria-label="面板激活状态">
-        <p role="status">{panel.searchStartFailed ? "没能开始搜，收起再呼出一次" : panel.searchStarting ? "正在进入搜索…" : panel.domFocus === "failed" ? "打字没反应？点一下这里" : "稍等…"}</p>
+      <section class="activation" data-hit aria-label={t("app.name")}>
+        <p role="status">{panel.searchStartFailed ? t("err.search_start") : panel.searchStarting ? t("activation.search") : panel.domFocus === "failed" ? t("activation.typing") : t("common.wait")}</p>
         {#if panel.domFocus === "failed" && !panel.searchStarting && !panel.searchStartFailed}
-          <button type="button" onclick={(event) => panel.retryDomFocus(event)}>点这里继续</button>
+          <button type="button" onclick={(event) => panel.retryDomFocus(event)}>{t("activation.continue")}</button>
         {/if}
-        <button type="button" onclick={panel.close}>关闭面板</button>
+        <button type="button" onclick={panel.close}>{t("panel.close")}</button>
       </section>
     {/if}
   {/if}
@@ -155,7 +157,7 @@
   .terminal-mark { color: var(--state-critical); font-size: 20px; }
   .queue-pill { width: 100%; height: 100%; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 10px; border: 1px solid var(--hand-line); border-radius: 22px; background: var(--hand-paper); color: var(--hand-muted); box-shadow: var(--hand-pop); font-size: 12px; white-space: nowrap; }
   .queue-count { width: 24px; height: 24px; display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--hand-seal); color: var(--hand-on-seal); font-weight: 700; }
-  .queue-pill b { color: var(--hand-ink); }
+  .queue-pill :global(b) { color: var(--hand-ink); }
   .queue-pill small { margin-left: auto; flex: none; color: var(--hand-muted); }
   .queue-pill > span:not(.queue-count) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .queue-pill button { width: 24px; height: 24px; flex: none; margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--hand-muted); font-size: 20px; }

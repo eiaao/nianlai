@@ -18,6 +18,7 @@ use core_graphics::{
     event::{CGEvent, CGEventFlags, CGEventTapLocation},
     event_source::{CGEventSource, CGEventSourceStateID},
 };
+use nianlai_i18n::t;
 use objc2::MainThreadMarker;
 use serde_json::{Value, json};
 use std::{
@@ -213,7 +214,7 @@ pub fn execute(
         backend.report["reason"] = json!(reason);
         backend.report["passive_hint"] = json!(passive);
         if reason == "target_is_self" {
-            backend.report["hint_message"] = json!("已复制。点一下要贴的地方，再按 Ctrl+V");
+            backend.report["hint_message"] = json!(t!(PASTE_COPIED_CLICK));
         }
         backend.finish(None);
         return Outcome::from_report(

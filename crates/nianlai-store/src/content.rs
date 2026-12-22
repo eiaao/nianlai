@@ -170,7 +170,7 @@ impl Content {
                 })
                 .collect();
             self.preview = format!(
-                "{} 个文件 · {}",
+                "{} 个文件 · {}", // i18n:allow 入库的摘要
                 paths.len(),
                 self.file_names
                     .iter()
@@ -218,8 +218,8 @@ impl Content {
                 })
                 .filter(|(width, height)| *width != 0 && *height != 0);
             self.preview = dimensions.map_or_else(
-                || "图片（尺寸未知）".into(),
-                |(width, height)| format!("图片 {width}×{height}"),
+                || "图片（尺寸未知）".into(), // i18n:allow 入库的摘要
+                |(width, height)| format!("图片 {width}×{height}"), // i18n:allow 入库的摘要
             );
         } else {
             if self.formats.contains_key(HTML) || self.formats.contains_key(RTF) {

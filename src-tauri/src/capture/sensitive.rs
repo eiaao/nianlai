@@ -9,9 +9,8 @@ use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Serialize)]
 pub struct Rule {
+    /// 名字和例子在文案 `rules.<id>`、`rules.<id>.example` 里，由设置页显示。
     pub id: &'static str,
-    pub label: &'static str,
-    pub example: &'static str,
     /// 默认是否开启。默认开的规则被关掉时记进 `sensitive_off`，默认关的规则被打开时记进 `sensitive_on`。
     pub default_on: bool,
     #[serde(skip)]
@@ -34,85 +33,61 @@ impl Rule {
 pub const RULES: &[Rule] = &[
     Rule {
         id: "private_key",
-        label: "私钥",
-        example: "-----BEGIN … PRIVATE KEY-----（PEM、OpenSSH、PGP）、AGE-SECRET-KEY-1…",
         default_on: true,
         matches: private_key,
     },
     Rule {
         id: "github_token",
-        label: "代码平台令牌",
-        example: "GitHub ghp_…、GitLab glpat-…、npm_…、pypi-…、dckr_pat_…",
         default_on: true,
         matches: code_token,
     },
     Rule {
         id: "ai_api_key",
-        label: "AI 服务密钥",
-        example: "sk-ant-…、sk-proj-…、DeepSeek / Kimi 等 sk-…、hf_…、gsk_…",
         default_on: true,
         matches: ai_api_key,
     },
     Rule {
         id: "cloud_access_key",
-        label: "云服务访问密钥",
-        example: "AWS AKIA…、阿里云 LTAI…、腾讯云 AKID…、Google AIza… / ya29.…、Azure、DigitalOcean",
         default_on: true,
         matches: cloud_access_key,
     },
     Rule {
         id: "service_token",
-        label: "其他服务密钥",
-        example: "Slack xoxb-…、Stripe sk_live_…、Shopify shpat_…、SendGrid SG.…、Notion ntn_…",
         default_on: true,
         matches: service_token,
     },
     Rule {
         id: "jwt",
-        label: "登录凭证（JWT）",
-        example: "eyJ….eyJ….…",
         default_on: true,
         matches: jwt,
     },
     Rule {
         id: "webhook",
-        label: "机器人 Webhook 地址",
-        example: "飞书、钉钉、企业微信、Slack、Teams、Discord 的机器人地址，Telegram 机器人 token",
         default_on: true,
         matches: webhook,
     },
     Rule {
         id: "connection_string",
-        label: "带密码的连接串",
-        example: "postgres://用户:密码@主机、mongodb+srv://…、AccountKey=…",
         default_on: true,
         matches: connection_string,
     },
     Rule {
         id: "auth_header",
-        label: "请求头和命令里的凭证",
-        example: "Authorization: …、Cookie: …、X-API-Key: …、curl -u 用户:密码",
         default_on: true,
         matches: auth_header,
     },
     Rule {
         id: "labeled_secret",
-        label: "带标签的密码和密钥",
-        example: "password=…、api_key: …、client_secret=…、密码：…",
         default_on: true,
         matches: labeled_secret,
     },
     Rule {
         id: "cn_id_card",
-        label: "身份证号",
-        example: "18 位居民身份证号（按校验位识别）",
         default_on: false,
         matches: cn_id_card,
     },
     Rule {
         id: "bank_card",
-        label: "银行卡号",
-        example: "16–19 位银行卡号（按卡号校验识别）",
         default_on: false,
         matches: bank_card,
     },
@@ -466,9 +441,15 @@ fn labeled_secret(text: &str) -> bool {
             r"([^\s'\x22`,;()\[\]{}<>]{8,})",
         ))
     });
-    static CHINESE: LazyLock<Regex> =
-        LazyLock::new(|| regex(r"(?:密码|口令|密钥|秘钥)\s*[:：=]\s*([!-~]{6,})"));
-    captured(&ENGLISH, text, secret_value) || captured(&CHINESE, text, |value| !placeholder(value))
+    // 其他语言里写明是密码的标签；值只看可见的 ASCII 字符。
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            "(?i)(?:密码|口令|密钥|秘钥|密碼|金鑰|パスワード|暗証番号|비밀번호|암호", // i18n:allow 识别规则
+            "|contraseña|mot de passe|passwort|kennwort|senha|пароль)",
+            r"\s*[:：=]\s*([!-~]{6,})",
+        ))
+    });
+    captured(&ENGLISH, text, secret_value) || captured(&OTHERS, text, |value| !placeholder(value))
 }
 
 /// 英文标签后的值像不像真的密钥：排除占位符、代码里的变量引用和路径，再看字符种类够不够杂。
@@ -722,6 +703,9 @@ mod tests {
                 "labeled_secret",
             ),
             ("账号：zhangsan\n密码：abc123456", "labeled_secret"),
+            ("パスワード：abc123456", "labeled_secret"),
+            ("Passwort: abc123456", "labeled_secret"),
+            ("Пароль: abc123456", "labeled_secret"),
             ("身份证 11010519491231002X", "cn_id_card"),
             ("卡号 4111 1111 1111 1111", "bank_card"),
             ("6222021234567890123", "bank_card"),

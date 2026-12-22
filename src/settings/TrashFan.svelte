@@ -1,6 +1,7 @@
 <script lang="ts">
   // 数据主页的回收站摊开区：只展示后端顺序中的最近八张；彻底删除仍只属于完整列表。
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { HistoryItem, TrashItem } from "../lib/ipc";
   import { message } from "./format";
@@ -25,8 +26,8 @@
   const recent = $derived((items ?? []).slice(0, 8));
 
   function kindLabel(item: TrashItem) {
-    if (item.kind === "文本") return "文字";
-    if (item.kind === "富文本") return "带格式的文字";
+    if (item.kind === "文本") return t("kind.short");
+    if (item.kind === "富文本") return t("kind.formatted");
     return item.kind;
   }
   function label(item: TrashItem) {
@@ -82,10 +83,7 @@
   }
 
   function refreshWarning(listError: string, parentError: string) {
-    const parts = [];
-    if (listError) parts.push("列表没刷新");
-    if (parentError) parts.push("占用没刷新");
-    return { parts, detail: listError || parentError };
+    return listError || parentError;
   }
 
   async function restore(item: TrashItem) {
@@ -97,7 +95,7 @@
     try {
       restored = await ipc.restoreItem(item.id);
     } catch (value) {
-      if (!disposed) error = `${label(item)} 没拿回来：${message(value)}`;
+      if (!disposed) error = t("trash.recover_failed", { name: label(item), error: message(value) });
       if (!disposed) busyId = null;
       return;
     }
@@ -106,8 +104,8 @@
     if (restored === null) {
       const { list, parentError } = await refresh();
       if (disposed) return;
-      const warning = list.current ? refreshWarning(list.error, parentError) : { parts: [], detail: "" };
-      error = `这张已经不在回收站${warning.parts.length ? `；${warning.parts.join("、")}：${warning.detail}` : ""}`;
+      const warning = list.current ? refreshWarning(list.error, parentError) : "";
+      error = t("trash.gone") + (warning ? ` · ${t("trash.refresh_failed", { error: warning })}` : "");
       notice = "";
       if (!disposed) busyId = null;
       return;
@@ -120,12 +118,12 @@
     if (disposed) return;
     if (list.current) {
       const warning = refreshWarning(list.error, parentError);
-      if (warning.parts.length) {
-        error = `已拿回，但${warning.parts.join("、")}：${warning.detail}`;
+      if (warning) {
+        error = `${t("trash.recovered")} · ${t("trash.refresh_failed", { error: warning })}`;
         notice = "";
       } else {
         error = "";
-        notice = "拿回来了";
+        notice = t("trash.recovered");
       }
     }
     if (!disposed) busyId = null;
@@ -135,39 +133,39 @@
 <div class="trash-fan" data-trash-fan data-loaded={loaded ? "true" : "false"}>
   <div class="fan-head">
     <div>
-      <strong>回收站 <span data-trash-fan-count>{items?.length ?? "…"}</span> 张</strong>
-      <small>扔掉的先放这儿，7 天后清掉。这里摊开最近 8 张。</small>
+      <strong>{t("trash.title")} <span data-trash-fan-count>{items?.length ?? "…"}</span></strong>
+      <small>{t("trash.fan_hint")}</small>
     </div>
     <span class="fan-actions">
-      <button type="button" onclick={onviewall}>查看全部</button>
-      <button type="button" aria-expanded={expanded} onclick={() => { expanded = !expanded; }}>{expanded ? "收起" : "摊开"}</button>
+      <button type="button" onclick={onviewall}>{t("common.view_all")}</button>
+      <button type="button" aria-expanded={expanded} onclick={() => { expanded = !expanded; }}>{expanded ? t("common.collapse") : t("common.expand")}</button>
     </span>
   </div>
-  {#if error}<p class="fan-message error" role="alert">{error}{#if items === null}<button type="button" onclick={() => { loaded = false; void reload(); }}>重新读取</button>{/if}</p>{/if}
+  {#if error}<p class="fan-message error" role="alert">{error}{#if items === null}<button type="button" onclick={() => { loaded = false; void reload(); }}>{t("common.reload")}</button>{/if}</p>{/if}
   {#if notice}<p class="fan-message ok" role="status">{notice}</p>{/if}
   {#if expanded}
     {#if !loaded}
-      <p class="fan-empty">正在读取…</p>
+      <p class="fan-empty">{t("common.reading")}</p>
     {:else if items === null}
-      <p class="fan-empty">没读到回收站，再试一次。</p>
+      <p class="fan-empty">{t("trash.load_failed")}</p>
     {:else if items.length === 0}
-      <p class="fan-empty">回收站是空的</p>
+      <p class="fan-empty">{t("trash.empty")}</p>
     {:else}
       <div class="trash-cards">
         {#each recent as item, index (item.id)}
           <article class="trash-card" data-trash-card data-id={item.id} style={`--turn:${(index % 4 - 1.5) * 1.2}deg`}>
-            <span class="kind">{kindLabel(item)}{#if item.favorite}<span aria-label="收藏"> · 藏</span>{/if}</span>
+            <span class="kind">{kindLabel(item)}{#if item.favorite}<span aria-label={t("panel.favorites")}> · {t("panel.seal")}</span>{/if}</span>
             {#if item.kind.includes("图片") && thumbnails[item.id]}
               <img src={thumbnails[item.id]} alt={label(item)} />
             {:else}
               <span class="summary" title={label(item)}>{label(item)}</span>
             {/if}
             <span class="left">{trashTimeLeft(item.deleted_ms)}</span>
-            <button type="button" class="restore" disabled={disabled || busyId !== null} onclick={() => restore(item)}>{busyId === item.id ? "正在拿回来…" : "拿回来"}</button>
+            <button type="button" class="restore" disabled={disabled || busyId !== null} onclick={() => restore(item)}>{busyId === item.id ? t("trash.recovering") : t("trash.recover")}</button>
           </article>
         {/each}
       </div>
-      {#if items.length > 8}<p class="more">还有 {items.length - 8} 张，点“查看全部”慢慢看。</p>{/if}
+      {#if items.length > 8}<p class="more">{t("trash.fan_more", { count: items.length - 8 })}</p>{/if}
     {/if}
   {/if}
 </div>

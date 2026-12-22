@@ -11,6 +11,7 @@ use crate::{
     panel::{self, Action},
     platform,
 };
+use nianlai_i18n::t;
 use serde::Serialize;
 use serde_json::json;
 use std::sync::{
@@ -67,6 +68,7 @@ pub fn with_v(current: &str, on: bool) -> String {
 
 #[cfg(windows)]
 mod system {
+    use nianlai_i18n::t;
     use windows::Win32::System::Registry::{
         HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
     };
@@ -193,7 +195,7 @@ mod system {
             .status()
             .map_err(|error| error.to_string())?;
         if !killed.success() {
-            return Err("没能结束资源管理器".into());
+            return Err(t!(WINV_EXPLORER_FAILED).into());
         }
         for _ in 0..12 {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -210,6 +212,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
+    use nianlai_i18n::t;
     pub fn reserved() -> bool {
         false
     }
@@ -217,7 +220,7 @@ mod system {
         Ok(false)
     }
     pub fn restart_explorer() -> Result<(), String> {
-        Err("只有 Windows 有这个功能".into())
+        Err(t!(WINV_WINDOWS_ONLY).into())
     }
 }
 
@@ -264,7 +267,7 @@ pub fn apply(app: &AppHandle, enabled: bool, logger: &Logger) {
     }
     if let Err(error) = system::reserve(true) {
         logger.event("win_v", json!({"enabled":true,"error":error}));
-        runtime.set(Status::Failed, Some(format!("没改成系统设置：{error}")));
+        runtime.set(Status::Failed, Some(t!(WINV_FAILED, error = error)));
         return;
     }
     if runtime.registered.load(Ordering::Acquire) {

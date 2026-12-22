@@ -1,6 +1,7 @@
 <script lang="ts">
   // 手动挑选截图（M2-3）：存在历史库里的图片，缩略图网格，选中的移进回收站。收藏的不能选。
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { ImageItem } from "../lib/ipc";
   import { message, shortTime, size } from "./format";
@@ -87,7 +88,7 @@
     busy = true; error = ""; notice = "";
     try {
       const moved = await ipc.trashItems(picked.map((item) => item.id));
-      notice = `已移到回收站 ${moved} 张，7 天内能拿回来`;
+      notice = t("images.moved", { count: moved });
       selected = new Set();
       await load();
       onchange();
@@ -99,38 +100,38 @@
   }
 </script>
 
-<div><p class="page-intro">截图、浏览器里复制的图片没有原文件，存在拈来里。选中的移到回收站，7 天内能拿回来；收藏不能选。</p></div>
+<div><p class="page-intro">{t("images.intro")}</p></div>
 
 <div class="card picker">
   <div class="toolbar">
-    <label>排序 <select bind:value={order}><option value="size">从大到小</option><option value="time">从新到旧</option></select></label>
-    <label>范围 <select bind:value={range}><option value="all">全部时间</option><option value="30">30 天前的</option><option value="90">90 天前的</option></select></label>
+    <label>{t("images.sort")} <select bind:value={order}><option value="size">{t("images.largest")}</option><option value="time">{t("images.newest")}</option></select></label>
+    <label>{t("images.range")} <select bind:value={range}><option value="all">{t("images.any_time")}</option><option value="30">{t("storage.older", { count: 30 })}</option><option value="90">{t("storage.older", { count: 90 })}</option></select></label>
     <span class="grow"></span>
-    <button type="button" disabled={busy || !shown.length} onclick={() => { selected = new Set(shown.filter((item) => !item.favorite).map((item) => item.id)); }}>全选当前</button>
-    <button type="button" disabled={busy || !selected.size} onclick={() => { selected = new Set(); }}>清除选择</button>
+    <button type="button" disabled={busy || !shown.length} onclick={() => { selected = new Set(shown.filter((item) => !item.favorite).map((item) => item.id)); }}>{t("images.select_all")}</button>
+    <button type="button" disabled={busy || !selected.size} onclick={() => { selected = new Set(); }}>{t("stack.clear")}</button>
   </div>
   {#if error}<p class="note error">{error}</p>{/if}
   {#if items === null}
-    {#if !error}<p class="note">正在读取…</p>{/if}
+    {#if !error}<p class="note">{t("common.reading")}</p>{/if}
   {:else if !shown.length}
-    <p class="note">{items.length ? "这个范围里没有图片。" : "还没有存在拈来里的图片。"}</p>
+    <p class="note">{items.length ? t("images.none_in_range") : t("images.none")}</p>
   {:else}
-    <div class="grid" role="listbox" aria-multiselectable="true" aria-label="图片" data-settings-scroll>
+    <div class="grid" role="listbox" aria-multiselectable="true" aria-label={t("type.image")} data-settings-scroll>
       {#each shown as item (item.id)}
         <button type="button" class="thumb" class:on={selected.has(item.id)} class:fav={item.favorite} role="option" aria-selected={selected.has(item.id)}
-          disabled={busy || disabled || item.favorite} title={item.favorite ? "收藏的图片不能清理" : `${size(item.bytes)} · ${shortTime(item.copied_ms)}`}
+          disabled={busy || disabled || item.favorite} title={item.favorite ? t("images.favorite_kept") : `${size(item.bytes)} · ${shortTime(item.copied_ms)}`}
           use:lazy={item.id} onclick={(event) => toggle(item, event)}>
-          {#if thumbs[item.id]}<img src={thumbs[item.id]} alt="" />{:else if thumbs[item.id] === null}<span class="broken">无法预览</span>{/if}
+          {#if thumbs[item.id]}<img src={thumbs[item.id]} alt="" />{:else if thumbs[item.id] === null}<span class="broken">{t("images.no_preview")}</span>{/if}
           {#if !item.favorite}<b>{selected.has(item.id) ? "✓" : ""}</b>{/if}
-          <span class="label">{item.favorite ? "★ 收藏" : `${size(item.bytes)} · ${shortTime(item.copied_ms)}`}</span>
+          <span class="label">{item.favorite ? `★ ${t("panel.favorites")}` : `${size(item.bytes)} · ${shortTime(item.copied_ms)}`}</span>
         </button>
       {/each}
     </div>
   {/if}
   <div class="toolbar foot">
-    <span>{notice || (picked.length ? `已选 ${picked.length} 张 · ${size(pickedBytes)}` : `共 ${shown.length} 张`)}</span>
+    <span>{notice || (picked.length ? `${t("images.selected", { count: picked.length })} · ${size(pickedBytes)}` : t("storage.image_count", { count: shown.length }))}</span>
     <span class="grow"></span>
-    <button type="button" class="primary" disabled={busy || disabled || !picked.length} onclick={trash}>{busy ? "正在移动…" : "移到回收站"}</button>
+    <button type="button" class="primary" disabled={busy || disabled || !picked.length} onclick={trash}>{busy ? t("images.moving") : t("menu.trash")}</button>
   </div>
 </div>
 

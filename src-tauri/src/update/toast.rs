@@ -2,6 +2,7 @@
 //! 未打包的程序要先在注册表登记应用身份（AUMID）才能发通知；失败由调用方记日志，静默回退到
 //! 设置里的绿点、横幅和托盘菜单项。
 
+use nianlai_i18n::t;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -17,7 +18,6 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValue
 use windows::core::{HSTRING, Interface};
 
 pub const AUMID: &str = "io.github.eiaao.nianlai";
-const DISPLAY_NAME: &str = "拈来";
 /// 提醒类通知会一直停留，到时从屏幕收起。
 const ON_SCREEN: Duration = Duration::from_secs(60);
 /// 通知中心副本等待用户处理的检查间隔。
@@ -31,7 +31,7 @@ pub enum Choice {
 
 fn register() -> windows::core::Result<()> {
     let key = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
-    let name: Vec<u16> = DISPLAY_NAME.encode_utf16().chain([0]).collect();
+    let name: Vec<u16> = t!(APP_NAME).encode_utf16().chain([0]).collect();
     unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -54,8 +54,11 @@ fn escape(text: &str) -> String {
 
 fn xml(version: &str) -> String {
     format!(
-        r#"<toast scenario="reminder" launch="view"><visual><binding template="ToastGeneric"><text>拈来</text><text>{body}</text></binding></visual><actions><action content="查看更新" arguments="view" activationType="foreground"/><action content="忽略此版本" arguments="ignore" activationType="foreground"/></actions><audio src="ms-winsoundevent:Notification.Default"/></toast>"#,
-        body = escape(&format!("发现新版本 {version}"))
+        r#"<toast scenario="reminder" launch="view"><visual><binding template="ToastGeneric"><text>{name}</text><text>{body}</text></binding></visual><actions><action content="{view}" arguments="view" activationType="foreground"/><action content="{ignore}" arguments="ignore" activationType="foreground"/></actions><audio src="ms-winsoundevent:Notification.Default"/></toast>"#,
+        name = escape(t!(APP_NAME)),
+        view = escape(t!(UPDATE_VIEW)),
+        ignore = escape(t!(UPDATE_IGNORE)),
+        body = escape(&t!(UPDATE_FOUND, version = version))
     )
 }
 
@@ -159,6 +162,5 @@ mod tests {
     #[test]
     fn app_identity_matches_the_release_contract() {
         assert_eq!(AUMID, "io.github.eiaao.nianlai");
-        assert_eq!(DISPLAY_NAME, "拈来");
     }
 }

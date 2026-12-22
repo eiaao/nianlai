@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { HistoryItem } from "../lib/ipc";
-  import { KIND_NAME, cardKind, fileExt, imageSize, linkParts } from "../lib/cards";
+  import { kindName, cardKind, fileExt, imageSize, linkParts } from "../lib/cards";
   import { message } from "./format";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
 
@@ -39,9 +40,9 @@
 
   const kind = $derived(cardKind(item));
   const original = $derived.by(() => {
-    if (kind === "image") return `图片${imageSize(item) ? ` · ${imageSize(item)}` : ""}`;
-    if (kind === "file") return item.file_names.join("、") || item.preview || "文件";
-    return item.preview || "（空文本）";
+    if (kind === "image") return `${t("kind.image")}${imageSize(item) ? ` · ${imageSize(item)}` : ""}`;
+    if (kind === "file") return item.file_names.join(", ") || item.preview || t("kind.file");
+    return item.preview || t("panel.blank");
   });
   const link = $derived(kind === "link" ? linkParts(item.preview) : null);
 
@@ -55,7 +56,7 @@
   }
   function showSaved() {
     clearSavedTimer();
-    saveState = { phase: "saved", message: "标题和备注已保存", error: "" };
+    saveState = { phase: "saved", message: t("favorites.label_saved"), error: "" };
     savedTimer = setTimeout(() => {
       if (saveState.phase === "saved") saveState = { ...IDLE };
       savedTimer = undefined;
@@ -72,7 +73,7 @@
       if (revision === writeRevision) return true;
       const revisionAtStart = revision;
       const snapshot = { title: draft.title, note: draft.note };
-      if (!destroyed) saveState = { phase: "saving", message: "标题和备注已保存", error: "" };
+      if (!destroyed) saveState = { phase: "saving", message: t("favorites.label_saved"), error: "" };
       try {
         const updated = await ipc.setFavoriteLabel(id, snapshot.title, snapshot.note);
         writeRevision = revisionAtStart;
@@ -89,7 +90,7 @@
       } catch (value) {
         if (!destroyed) saveState = {
           phase: "failed", message: "",
-          error: `没保存上：标题没保存上，再试一次 · ${message(value)}`,
+          error: `${t("editor.save_failed")} · ${message(value)}`,
         };
         return false;
       }
@@ -168,7 +169,7 @@
       data-kind={kind}
       bind:this={frontButton}
       disabled={disabled || busy}
-      aria-label={`${item.title || original}，第 ${index + 1} 个收藏，${KIND_NAME[kind]}，点一下编辑标题和备注`}
+      aria-label={`${index + 1}, ${item.title || original}, ${kindName(kind)}, ${t("favorites.edit_label")}`}
       aria-grabbed={dragging ? "true" : "false"}
       inert={flipped}
       onpointerdown={(event) => onstartdrag(event, item.id)}
@@ -176,40 +177,40 @@
       onclick={(event) => { if (event.detail === 0) void open(); }}
     >
       <span class="favorite-position" aria-hidden="true">{index + 1}</span>
-      <span class="favorite-type">{KIND_NAME[kind]}</span>
-      <span class="favorite-seal" aria-label="收藏">藏</span>
-      <span class="favorite-title" class:untitled={!item.title}>{item.title || "没起标题"}</span>
+      <span class="favorite-type">{kindName(kind)}</span>
+      <span class="favorite-seal" aria-label={t("panel.favorites")}>{t("panel.seal")}</span>
+      <span class="favorite-title" class:untitled={!item.title}>{item.title || t("favorites.untitled")}</span>
       <span class="favorite-content" data-kind={kind}>
         {#if kind === "image"}
           <span class="image-mark" aria-hidden="true"></span><span>{original}</span>
         {:else if kind === "file"}
-          <strong>{item.file_names[0] ? fileExt(item.file_names[0]) : "文件"}</strong>
+          <strong>{item.file_names[0] ? fileExt(item.file_names[0]) : t("kind.file")}</strong>
           <span>{item.file_names[0] || item.preview}</span>
-          {#if item.file_names.length > 1}<small>等 {item.file_names.length} 项</small>{/if}
+          {#if item.file_names.length > 1}<small>{t("panel.file_count", { count: item.file_names.length })}</small>{/if}
         {:else if kind === "link" && link}
           <strong>{link.host}</strong><span>{link.prefix}{link.tail}</span>
         {:else}
-          {item.preview || "（空文本）"}
+          {item.preview || t("panel.blank")}
         {/if}
       </span>
-      <span class="favorite-foot">{item.note || "点一下写标题和备注"}</span>
+      <span class="favorite-foot">{item.note || t("favorites.edit_label")}</span>
     </button>
 
-    <section class="favorite-back" inert={!flipped} aria-busy={busy} aria-label={`${item.title || original} 的标题和备注`}>
-      <header><span class="favorite-position">{index + 1}</span><strong>写标题和备注</strong>
-        <button type="button" class="close" data-action="close-card" aria-label="返回正面" disabled={disabled || busy} onclick={() => void close()}>返回</button>
+    <section class="favorite-back" inert={!flipped} aria-busy={busy} aria-label={`${item.title || original}: ${t("favorites.label_title")}`}>
+      <header><span class="favorite-position">{index + 1}</span><strong>{t("favorites.label_title")}</strong>
+        <button type="button" class="close" data-action="close-card" aria-label={t("common.back")} disabled={disabled || busy} onclick={() => void close()}>{t("common.back")}</button>
       </header>
-      <label><span>标题</span><input bind:this={titleInput} data-favorite-field="title" type="text" value={draft.title} maxlength={TITLE_MAX}
-        placeholder="比如：家里地址" disabled={disabled || busy} oninput={(event) => edit("title", event.currentTarget.value)}
+      <label><span>{t("favorites.name")}</span><input bind:this={titleInput} data-favorite-field="title" type="text" value={draft.title} maxlength={TITLE_MAX}
+        placeholder={t("favorites.name_example")} disabled={disabled || busy} oninput={(event) => edit("title", event.currentTarget.value)}
         onfocusout={() => { void queueSave(); }} /></label>
-      <label><span>备注</span><textarea bind:this={noteInput} data-favorite-field="note" rows="2" value={draft.note} maxlength={NOTE_MAX}
-        placeholder="什么时候用、给谁用" disabled={disabled || busy} oninput={(event) => edit("note", event.currentTarget.value)}
+      <label><span>{t("favorites.note")}</span><textarea bind:this={noteInput} data-favorite-field="note" rows="2" value={draft.note} maxlength={NOTE_MAX}
+        placeholder={t("favorites.note_example")} disabled={disabled || busy} oninput={(event) => edit("note", event.currentTarget.value)}
         onfocusout={() => { void queueSave(); }}></textarea></label>
-      <p class="original" title={original}><span>原内容不能改</span><b>{original}</b></p>
+      <p class="original" title={original}><span>{t("favorites.locked")}</span><b>{original}</b></p>
       <div class="back-actions">
-        <button type="button" class="remove" data-action="remove-favorite" disabled={disabled || busy || structureDisabled} onclick={() => onremove(item.id)}>移出收藏</button>
+        <button type="button" class="remove" data-action="remove-favorite" disabled={disabled || busy || structureDisabled} onclick={() => onremove(item.id)}>{t("favorites.remove")}</button>
         {#if saveState.phase === "failed"}
-          <button type="button" class="retry" data-action="retry-label" disabled={disabled || busy} onclick={() => void queueSave()}>再试一次</button>
+          <button type="button" class="retry" data-action="retry-label" disabled={disabled || busy} onclick={() => void queueSave()}>{t("common.retry")}</button>
         {/if}
       </div>
       <div class="save"><SaveMark state={saveState} /></div>

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte";
   import type { PanelState } from "../state.svelte";
 
   let { panel }: { panel: PanelState } = $props();
-  const loading = $derived(panel.history.store_status === "正在打开");
-  const paused = $derived(!!panel.history.store_status?.includes("暂停"));
+  const loading = $derived(panel.history.store_status === "opening");
+  const paused = $derived(panel.history.store_status === "paused");
 </script>
 
 {#if panel.history.store_status || !panel.history.recording}
@@ -11,16 +12,16 @@
     <span aria-hidden="true">{paused ? "Ⅱ" : loading ? "···" : "△"}</span>
     <span class="message">
       {#if paused}
-        已暂停，现在复制的不会记下
+        {t("banner.paused")}
       {:else if loading}
-        正在打开，稍等
+        {t("banner.opening")}
       {:else if panel.history.store_status}
-        存不进去了：{panel.history.store_status}。现在复制的，关掉拈来就没了
+        {panel.history.store_status === "newer" ? t("banner.newer") : t("banner.failed")}
       {:else}
-        暂时没在记录，正在自己恢复
+        {t("banner.recovering")}
       {/if}
     </span>
-    <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => { void panel.refreshRecordingStatus(); }}>再看看</button>
+    <button type="button" tabindex="-1" onpointerdown={(event) => event.preventDefault()} onclick={() => { void panel.refreshRecordingStatus(); }}>{t("banner.recheck")}</button>
   </section>
 {/if}
 

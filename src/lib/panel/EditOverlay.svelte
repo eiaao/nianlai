@@ -2,6 +2,7 @@
   // 编辑框：盖在列表上。焦点由搜索模式提供，按键由 PanelState.editorKeydown 处理（Ctrl+Enter、Ctrl+S、Esc）。
   import { tick } from "svelte";
   import * as ipc from "../ipc";
+  import { t } from "../i18n.svelte";
   import type { TextTransform } from "../ipc";
   import { keyLabel } from "../platform";
   import type { PanelState } from "../state.svelte";
@@ -9,10 +10,10 @@
   let { panel }: { panel: PanelState } = $props();
   const editing = $derived(panel.editing);
   const dirty = $derived(!!editing && editing.text !== editing.original);
-  const TOOLS: { transform: TextTransform; label: string }[] = [
-    { transform: "flat", label: "去换行" }, { transform: "trim", label: "去首尾空格" },
-    { transform: "upper", label: "大写" }, { transform: "lower", label: "小写" },
-  ];
+  const tools = $derived<{ transform: TextTransform; label: string }[]>([
+    { transform: "flat", label: t("editor.flat") }, { transform: "trim", label: t("editor.trim") },
+    { transform: "upper", label: t("editor.upper") }, { transform: "lower", label: t("editor.lower") },
+  ]);
   let area = $state<HTMLTextAreaElement>();
   $effect(() => {
     if (editing && !editing.loading) void tick().then(() => { area?.focus({ preventScroll: true }); area?.setSelectionRange(0, 0); });
@@ -36,30 +37,30 @@
         box.setRangeText(result, start, end, "end");
         target.text = box.value;
       }
-    } catch { target.error = "没处理成，再试一次"; }
+    } catch { target.error = t("editor.transform_failed"); }
   }
   const keep = (event: PointerEvent) => event.preventDefault();
 </script>
 
 {#if editing}
   <div class="backdrop" aria-hidden="true" onpointerdown={keep}></div>
-  <div class="editor" data-hit role="dialog" tabindex="-1" aria-label="编辑">
+  <div class="editor" data-hit role="dialog" tabindex="-1" aria-label={t("editor.title")}>
     <header>
-      <span class="title">编辑</span>
-      {#each TOOLS as tool}
-        <button type="button" tabindex="-1" disabled={editing.loading || editing.busy} title="选中一段就只处理那段" onpointerdown={keep} onclick={() => void transform(tool.transform)}>{tool.label}</button>
+      <span class="title">{t("editor.title")}</span>
+      {#each tools as tool}
+        <button type="button" tabindex="-1" disabled={editing.loading || editing.busy} title={t("editor.selection_only")} onpointerdown={keep} onclick={() => void transform(tool.transform)}>{tool.label}</button>
       {/each}
     </header>
-    <textarea bind:this={area} bind:value={editing.text} readonly={editing.loading || editing.busy} spellcheck="false" aria-label="正文"
+    <textarea bind:this={area} bind:value={editing.text} readonly={editing.loading || editing.busy} spellcheck="false" aria-label={t("editor.body")}
       oninput={() => { editing.leaving = false; editing.error = ""; }}></textarea>
     {#if editing.error}<p class="note" role="status">{editing.error}</p>
-    {:else if editing.rich}<p class="note">保存后只留文字，原来的字体、颜色等格式会去掉。</p>{/if}
+    {:else if editing.rich}<p class="note">{t("editor.rich_note")}</p>{/if}
     <footer>
-      <button type="button" tabindex="-1" onpointerdown={keep} onclick={panel.cancelEdit}>{editing.leaving ? "放弃修改" : "取消"} <kbd>{keyLabel("Esc")}</kbd></button>
+      <button type="button" tabindex="-1" onpointerdown={keep} onclick={panel.cancelEdit}>{editing.leaving ? t("editor.discard") : t("common.cancel")} <kbd>{keyLabel("Esc")}</kbd></button>
       <span></span>
-      <button type="button" tabindex="-1" disabled={editing.loading || editing.busy || !dirty} onpointerdown={keep} onclick={() => void panel.saveEdit(false)}>保存 <kbd>{keyLabel("Ctrl+S")}</kbd></button>
+      <button type="button" tabindex="-1" disabled={editing.loading || editing.busy || !dirty} onpointerdown={keep} onclick={() => void panel.saveEdit(false)}>{t("common.save")} <kbd>{keyLabel("Ctrl+S")}</kbd></button>
       {#if panel.interaction !== "activated"}
-        <button type="button" class="main" tabindex="-1" disabled={editing.loading || editing.busy} onpointerdown={keep} onclick={(event) => void panel.saveEdit(true, event)}>{dirty ? "保存并" : ""}{panel.manualPaste ? "复制" : "粘贴"} <kbd>{keyLabel("Ctrl+↵")}</kbd></button>
+        <button type="button" class="main" tabindex="-1" disabled={editing.loading || editing.busy} onpointerdown={keep} onclick={(event) => void panel.saveEdit(true, event)}>{dirty ? panel.manualPaste ? t("editor.save_copy") : t("editor.save_paste") : panel.manualPaste ? t("common.copy") : t("panel.paste")} <kbd>{keyLabel("Ctrl+↵")}</kbd></button>
       {/if}
     </footer>
   </div>

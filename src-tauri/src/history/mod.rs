@@ -7,6 +7,7 @@ pub mod storage;
 
 use crate::log::{Logger, now_ms};
 use content::{Content, Fingerprint, Hash};
+use nianlai_i18n::t;
 #[cfg(any(windows, test))]
 pub use nianlai_store::older;
 pub use nianlai_store::{CopyEvent, Ingest};
@@ -89,6 +90,7 @@ pub struct Snapshot {
     total: usize,
     recording: bool,
     last_recorded_ms: Option<u64>,
+    /// 代号，文案由前端给：opening / paused / newer / failed；正常为 None。
     store_status: Option<&'static str>,
 }
 #[derive(Serialize)]
@@ -112,9 +114,9 @@ fn memory_store(hash: Hash) -> Store {
 // 把存储层的错误码翻成给用户看的话。
 fn label_error(error: nianlai_store::Error) -> String {
     match error {
-        nianlai_store::Error::Invalid("reorder_duplicate") => "收藏顺序里有重复".into(),
-        nianlai_store::Error::Invalid("reorder_mismatch") => "收藏刚变过，重新打开这页再排".into(),
-        nianlai_store::Error::Invalid("not_favorite") => "只有收藏的才能设置标题和备注".into(),
+        nianlai_store::Error::Invalid("reorder_duplicate") => t!(FAVORITES_DUPLICATE).into(),
+        nianlai_store::Error::Invalid("reorder_mismatch") => t!(FAVORITES_CHANGED).into(),
+        nianlai_store::Error::Invalid("not_favorite") => t!(FAVORITES_LABEL_ONLY).into(),
         other => user_message(&other),
     }
 }
@@ -126,35 +128,25 @@ pub(crate) fn user_message(error: &nianlai_store::Error) -> String {
     use nianlai_store::Error;
     use std::io::ErrorKind;
     match error {
-        Error::Busy => "正忙，稍后再试".into(),
-        Error::Sqlite(code) if matches!(code & 0xff, 5 | 6) => "正忙，稍后再试".into(),
-        Error::Sqlite(code) if code & 0xff == 13 => "磁盘满了，腾点地方再试".into(),
-        Error::Io(ErrorKind::StorageFull) => "磁盘满了，腾点地方再试".into(),
+        Error::Busy => t!(STORE_BUSY).into(),
+        Error::Sqlite(code) if matches!(code & 0xff, 5 | 6) => t!(STORE_BUSY).into(),
+        Error::Sqlite(code) if code & 0xff == 13 => t!(STORE_DISK_FULL).into(),
+        Error::Io(ErrorKind::StorageFull) => t!(STORE_DISK_FULL).into(),
         // 1032 = SQLITE_READONLY_DBMOVED：打开着的库文件被移走或删除了，要放在“只读”之前。
-        Error::Sqlite(1032) => "存东西的文件被挪走或删了，请重新打开拈来".into(),
-        Error::Sqlite(code) if matches!(code & 0xff, 3 | 8 | 23) => {
-            "存东西的文件夹不让写，看看是不是设成了只读".into()
-        }
+        Error::Sqlite(1032) => t!(STORE_MOVED).into(),
+        Error::Sqlite(code) if matches!(code & 0xff, 3 | 8 | 23) => t!(STORE_READ_ONLY).into(),
         Error::Io(ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem) => {
-            "存东西的文件夹不让写，看看是不是设成了只读".into()
+            t!(STORE_READ_ONLY).into()
         }
-        Error::Sqlite(code) if matches!(code & 0xff, 11 | 26) => {
-            "存东西的文件坏了，可以回到某天的存档".into()
-        }
-        Error::Sqlite(code) if code & 0xff == 14 => {
-            "打不开存东西的文件：可能被挪走、删了，或被别的程序占着".into()
-        }
-        Error::Io(ErrorKind::NotFound) => {
-            "打不开存东西的文件：可能被挪走、删了，或被别的程序占着".into()
-        }
-        Error::NewerSchema { .. } => "这些东西是新版拈来存的，请先更新拈来".into(),
-        Error::Sqlite(code) => format!("没做成，稍后再试（代码 {code}）"),
-        Error::Io(kind) => format!("没做成，稍后再试（代码 Io {kind:?}）"),
-        Error::Invalid("image_missing" | "image_damaged") => {
-            "这张图片的文件丢了或坏了，没法再用".into()
-        }
-        Error::Invalid(reason) => format!("没做成，稍后再试（代码 Invalid {reason}）"),
-        Error::Closed => "没做成，稍后再试（代码 Closed）".into(),
+        Error::Sqlite(code) if matches!(code & 0xff, 11 | 26) => t!(STORE_DAMAGED).into(),
+        Error::Sqlite(code) if code & 0xff == 14 => t!(STORE_CANNOT_OPEN).into(),
+        Error::Io(ErrorKind::NotFound) => t!(STORE_CANNOT_OPEN).into(),
+        Error::NewerSchema { .. } => t!(STORE_NEWER).into(),
+        Error::Sqlite(code) => t!(STORE_FAILED, code = code),
+        Error::Io(kind) => t!(STORE_FAILED, code = format!("Io {kind:?}")),
+        Error::Invalid("image_missing" | "image_damaged") => t!(STORE_IMAGE_LOST).into(),
+        Error::Invalid(reason) => t!(STORE_FAILED, code = format!("Invalid {reason}")),
+        Error::Closed => t!(STORE_FAILED, code = "Closed"),
     }
 }
 
@@ -245,7 +237,7 @@ impl History {
             directory: OnceLock::new(),
             store: RwLock::new(memory_store(hash)),
             retired: Mutex::new(Vec::new()),
-            status: Mutex::new(Some("正在打开")),
+            status: Mutex::new(Some("opening")),
             store_health: AtomicU8::new(0),
             recorded_today_cache: Mutex::new(None),
             recording: AtomicBool::new(false),
@@ -400,7 +392,7 @@ impl History {
             let result=store.reader().and_then(|r|r.quick_check());
             logger.event("store_check",json!({"success":result.is_ok(),"elapsed_ms":started.elapsed().as_secs_f64()*1000.0,"error_code":result.as_ref().err().map(ToString::to_string)}));
             if result.is_err() {
-                history.fall_back_to_memory("存东西的文件出了问题");
+                history.fall_back_to_memory("failed");
                 changed();return;
             }
             history.externalize_images();
@@ -489,9 +481,9 @@ impl History {
             Err(error) => {
                 *self.status.lock().unwrap() = Some(
                     if matches!(error, nianlai_store::Error::NewerSchema { .. }) {
-                        "这些东西是新版拈来存的，请先更新拈来"
+                        "newer"
                     } else {
-                        "存东西的文件出了问题"
+                        "failed"
                     },
                 );
                 self.logger.event(
@@ -514,9 +506,9 @@ impl History {
                             CopyEvent {
                                 time_ms: now_ms(),
                                 sequence: 0,
-                                source_process: "示例".into(),
+                                source_process: "示例".into(), // i18n:allow 测试数据
                                 source_path: String::new(),
-                                owner_process: "示例".into(),
+                                owner_process: "示例".into(), // i18n:allow 测试数据
                                 owner_pid: 0,
                                 observed: Instant::now(),
                             },
@@ -558,11 +550,7 @@ impl History {
             kind: item.kind,
             preview: item.preview,
             file_names: item.file_names,
-            source: if item.source.is_empty() {
-                "来源不明".into()
-            } else {
-                item.source
-            },
+            source: item.source,
             copied_ms: item.copied_ms,
             sort_order: item.sort_order,
             copy_count: item.copy_count,
@@ -597,11 +585,11 @@ impl History {
         };
         self.annotate(&mut snapshot.items);
         snapshot.recording = self.recording.load(Ordering::Acquire);
-        snapshot.store_status = self.status.lock().unwrap().or_else(|| {
-            crate::capture::rules::gate()
-                .paused()
-                .then_some("已暂停记录")
-        });
+        snapshot.store_status = self
+            .status
+            .lock()
+            .unwrap()
+            .or_else(|| crate::capture::rules::gate().paused().then_some("paused"));
         snapshot
     }
     #[cfg(test)]
@@ -898,10 +886,10 @@ impl History {
                 (item, true, removed)
             }
             Err(nianlai_store::Error::Invalid("edit_empty")) => {
-                return Err("不能存成空的。不想要这条，可以删除它".into());
+                return Err(t!(EDIT_EMPTY).into());
             }
             Err(nianlai_store::Error::Invalid("text_too_large")) => {
-                return Err("太长了，存不下（最多约 100 万字）".into());
+                return Err(t!(EDIT_TOO_LONG).into());
             }
             Err(error) => return Err(user_message(&error)),
         };
@@ -1237,10 +1225,7 @@ mod startup_tests {
         let history = History::new(nianlai_store::hash::sha256, logger);
         history.initialize();
         assert!(history.store().is_none());
-        assert_eq!(
-            history.snapshot().store_status,
-            Some("这些东西是新版拈来存的，请先更新拈来")
-        );
+        assert_eq!(history.snapshot().store_status, Some("newer"));
         assert_eq!(history.exports(), Some(directories.data.join("exports")));
         assert_eq!(fs::read(database_file).unwrap(), database);
         assert!(!directories.data.join("backups").exists());
@@ -1274,21 +1259,15 @@ mod startup_tests {
         let history = History::new(nianlai_store::hash::sha256, logger);
         history.initialize();
         assert_eq!(history.health().store, crate::health::StoreHealth::Failed);
-        assert_eq!(
-            history.snapshot().store_status,
-            Some("存东西的文件出了问题")
-        );
+        assert_eq!(history.snapshot().store_status, Some("failed"));
 
         fs::remove_file(&directories.data).unwrap();
         history.initialize();
         assert_eq!(history.health().store, crate::health::StoreHealth::Ready);
         assert_eq!(history.snapshot().store_status, None);
-        history.fall_back_to_memory("存东西的文件出了问题");
+        history.fall_back_to_memory("failed");
         assert_eq!(history.health().store, crate::health::StoreHealth::Failed);
-        assert_eq!(
-            history.snapshot().store_status,
-            Some("存东西的文件出了问题")
-        );
+        assert_eq!(history.snapshot().store_status, Some("failed"));
     }
 
     #[test]
@@ -1435,7 +1414,7 @@ mod startup_tests {
         let logger = Logger::with_settings(&directories, 20).unwrap();
         let history = History::new(nianlai_store::hash::sha256, logger);
         history.initialize();
-        history.fall_back_to_memory("存东西的文件出了问题");
+        history.fall_back_to_memory("failed");
         let health_events = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let health_counter = health_events.clone();
         history.set_health_changed(Arc::new(move || {

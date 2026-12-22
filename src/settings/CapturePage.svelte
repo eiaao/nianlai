@@ -1,6 +1,7 @@
 <script lang="ts">
   // 暂停和“下一次复制不记”只改运行状态；其余规则仍按原有设置字段保存。
   import { onMount } from "svelte";
+  import { t, tryText } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import { isMac } from "../lib/platform";
   import type { AppSettings, CaptureSettings, CaptureState, SensitiveRule, SettingsUpdate } from "../lib/ipc";
@@ -36,7 +37,7 @@
         const value = await ipc.getCaptureState();
         if (!disposed) status = value;
       } catch {
-        if (!disposed) stateError = "没读到记录状态，关掉窗口再开试试";
+        if (!disposed) stateError = t("capture.state_failed");
       }
       try {
         const history = await ipc.getHistory();
@@ -51,7 +52,7 @@
         });
         if (disposed) stop(); else unlisten = stop;
       } catch (value) {
-        if (!disposed) stateError = `记录状态变化没收到：${message(value)}`;
+        if (!disposed) stateError = t("capture.listen_failed", { error: message(value) });
       }
     })();
     return () => { disposed = true; unlisten?.(); };
@@ -64,7 +65,7 @@
       if (status) status = { ...status, paused };
     } catch (value) {
       input.checked = status?.paused ?? false;
-      stateError = `暂停状态没改成：${message(value)}`;
+      stateError = t("capture.pause_failed", { error: message(value) });
     }
   }
   async function setIgnoreNext(ignore: boolean, input: HTMLInputElement) {
@@ -74,7 +75,7 @@
       if (status) status = { ...status, ignore_next: ignore };
     } catch (value) {
       input.checked = status?.ignore_next ?? false;
-      stateError = `下一次复制不记没改成：${message(value)}`;
+      stateError = t("capture.skip_failed", { error: message(value) });
     }
   }
 
@@ -85,9 +86,9 @@
     const value = name.trim();
     draftError = "";
     if (!value) return;
-    if (/[\\/]/.test(value)) { draftError = isMac ? "只填 App 名称或 Bundle ID，比如 1Password" : "只填程序名，比如 KeePass.exe"; return; }
-    if (excluded.some((app) => same(app, value))) { draftError = `${value} 已在名单里`; return; }
-    if (await saveApps([...excluded, value], `已排除 ${value}`)) draft = "";
+    if (/[\\/]/.test(value)) { draftError = isMac ? t("capture.only_name_mac") : t("capture.only_name"); return; }
+    if (excluded.some((app) => same(app, value))) { draftError = t("capture.already", { name: value }); return; }
+    if (await saveApps([...excluded, value], t("capture.excluded", { name: value }))) draft = "";
   }
   // 默认开的规则关掉时记进 sensitive_off，默认关的规则（身份证号、银行卡号）打开时记进 sensitive_on。
   function ruleEnabled(rule: SensitiveRule) {
@@ -98,104 +99,104 @@
     const current = capture?.[key] ?? [];
     const listed = rule.default_on ? !enabled : enabled;
     const next = listed ? [...current.filter((id) => id !== rule.id), rule.id] : current.filter((id) => id !== rule.id);
-    return onsave({ capture: { [key]: next } }, enabled ? "已开启这条规则" : "已关闭这条规则");
+    return onsave({ capture: { [key]: next } }, enabled ? t("capture.rule_on") : t("capture.rule_off"));
   }
   function setType(key: "text" | "rich_text" | "images" | "files", value: boolean, label: string) {
-    return onsave({ capture: { [key]: value } }, `${value ? "记" : "不记"}${label}`);
+    return onsave({ capture: { [key]: value } }, value ? t("capture.type_on", { type: label }) : t("capture.type_off", { type: label }));
   }
 </script>
 
 <section class="page">
-  <div><h2>记录与隐私</h2><p class="page-intro">跳过的内容不会加入历史。故障诊断记录可能保留跳过原因等信息。</p></div>
+  <div><h2>{t("settings.privacy")}</h2><p class="page-intro">{t("capture.intro")}</p></div>
 
   <div class="state-grid">
     <label class="setting state-card">
-      <span class="setting-copy"><strong>暂停记录</strong><small>暂停时复制的都不记。拈来重新打开后会接着记；{isMac ? "菜单栏" : "托盘"}图标上也能点。</small></span>
+      <span class="setting-copy"><strong>{t("tray.pause")}</strong><small>{isMac ? t("capture.pause_hint_mac") : t("capture.pause_hint")}</small></span>
       <input class="switch" type="checkbox" role="switch" checked={status?.paused ?? false} disabled={!status} onchange={(event) => setPaused(event.currentTarget.checked, event.currentTarget)}>
     </label>
     <label class="setting state-card">
-      <span class="setting-copy"><strong>下一次复制不记</strong><small>只跳过一次，之后照常记。适合临时复制一次密码。</small></span>
+      <span class="setting-copy"><strong>{t("tray.ignore_next")}</strong><small>{t("capture.skip_hint")}</small></span>
       <input class="switch" type="checkbox" role="switch" checked={status?.ignore_next ?? false} disabled={!status} onchange={(event) => setIgnoreNext(event.currentTarget.checked, event.currentTarget)}>
     </label>
   </div>
   {#if stateError}<p class="state-error" role="alert">{stateError}</p>{/if}
 
-  <div class="group"><span class="group-title split">这些程序里复制的不记<em>{!status || !capture ? "正在读取名单" : missingDefaults.length ? "部分默认程序未排除" : "已包含全部默认程序"}</em></span><div class="card">
+  <div class="group"><span class="group-title split">{t("capture.apps")}<em>{!status || !capture ? t("common.reading") : missingDefaults.length ? t("capture.apps_partial") : t("capture.apps_all")}</em></span><div class="card">
     <div class="setting column">
-      <span class="setting-copy"><strong>名单里的程序，复制的内容不记</strong><small>按{isMac ? " App 名称或 Bundle ID " : "程序名"}匹配，不区分大小写。点 × 拿掉。</small></span>
-      <ul class="chips" aria-label="排除的程序">
+      <span class="setting-copy"><strong>{t("capture.apps_title")}</strong><small>{isMac ? t("capture.apps_hint_mac") : t("capture.apps_hint")}</small></span>
+      <ul class="chips" aria-label={t("capture.apps_list")}>
         {#each excluded as app (app)}
-          <li><span>{app}</span><button type="button" aria-label={`拿掉 ${app}`} disabled={off} onclick={() => saveApps(excluded.filter((name) => name !== app), `已拿掉 ${app}`)}>×</button></li>
+          <li><span>{app}</span><button type="button" aria-label={t("capture.remove", { name: app })} disabled={off} onclick={() => saveApps(excluded.filter((name) => name !== app), t("capture.removed", { name: app }))}>×</button></li>
         {:else}
-          <li class="empty">还没有，所有程序里复制的都记</li>
+          <li class="empty">{t("capture.apps_empty")}</li>
         {/each}
       </ul>
       <form class="add" onsubmit={(event) => { event.preventDefault(); void addApp(draft); }}>
-        <input type="text" aria-label="添加程序" placeholder={isMac ? "App 名称或 Bundle ID，比如 1Password" : "程序名，比如 KeePass.exe"} bind:value={draft} disabled={off} spellcheck="false" autocomplete="off">
-        <button type="submit" disabled={off || !draft.trim()}>添加程序</button>
+        <input type="text" aria-label={t("capture.add")} placeholder={isMac ? t("capture.placeholder_mac") : t("capture.placeholder")} bind:value={draft} disabled={off} spellcheck="false" autocomplete="off">
+        <button type="submit" disabled={off || !draft.trim()}>{t("capture.add")}</button>
         {#if missingDefaults.length}
-          <button type="button" class="link" disabled={off} onclick={() => saveApps([...excluded, ...missingDefaults], "已放回默认的密码管理器")}>放回默认的密码管理器</button>
+          <button type="button" class="link" disabled={off} onclick={() => saveApps([...excluded, ...missingDefaults], t("capture.defaults_restored"))}>{t("capture.restore_defaults")}</button>
         {/if}
       </form>
       {#if draftError}<p class="note error" role="alert">{draftError}</p>{/if}
       {#if suggestions.length}
-        <div class="suggest"><small>最近复制过的程序：</small>
+        <div class="suggest"><small>{t("capture.recent_apps")}</small>
           {#each suggestions as app (app)}<button type="button" disabled={off} onclick={() => addApp(app)}>+ {app}</button>{/each}
         </div>
       {/if}
     </div>
   </div></div>
 
-  <div class="group"><span class="group-title split">敏感内容识别<em>识别部分密钥和访问凭据</em></span><div class="card">
-    <p class="note">普通密码可能无法识别。复制密码前，请确认应用在排除名单中，或打开“下一次复制不记”。</p>
+  <div class="group"><span class="group-title split">{t("capture.sensitive")}<em>{t("capture.sensitive_summary")}</em></span><div class="card">
+    <p class="note">{t("capture.sensitive_note")}</p>
     <div class="rules">
       {#each status?.rules ?? [] as rule (rule.id)}
         <label class="setting compact">
-          <span class="setting-copy"><strong>{rule.label}</strong><small class="masked">{rule.example}</small></span>
+          <span class="setting-copy"><strong>{tryText(`rules.${rule.id}`, rule.id)}</strong><small class="masked">{tryText(`rules.${rule.id}.example`, "")}</small></span>
           <input class="switch" type="checkbox" role="switch" checked={ruleEnabled(rule)} disabled={off} onchange={(event) => toggleRule(rule, event.currentTarget.checked)}>
         </label>
       {/each}
     </div>
   </div></div>
 
-  <div class="group"><span class="group-title">记哪些类型</span><div class="card types">
+  <div class="group"><span class="group-title">{t("capture.types")}</span><div class="card types">
     <label class="setting compact">
-      <span class="setting-copy"><strong>文字</strong><small>关闭后带格式的文字也不记。</small></span>
-      <input class="switch" type="checkbox" role="switch" checked={capture?.text ?? true} disabled={off} onchange={(event) => setType("text", event.currentTarget.checked, "文字")}>
+      <span class="setting-copy"><strong>{t("kind.short")}</strong><small>{t("capture.text_hint")}</small></span>
+      <input class="switch" type="checkbox" role="switch" checked={capture?.text ?? true} disabled={off} onchange={(event) => setType("text", event.currentTarget.checked, t("kind.short"))}>
     </label>
     <label class="setting compact">
-      <span class="setting-copy"><strong>带格式的文字</strong><small>网页、Word 里的字体和颜色。关闭后只留纯文字。</small></span>
-      <input class="switch" type="checkbox" role="switch" checked={(capture?.text ?? true) && (capture?.rich_text ?? true)} disabled={off || !(capture?.text ?? true)} onchange={(event) => setType("rich_text", event.currentTarget.checked, "带格式的文字")}>
+      <span class="setting-copy"><strong>{t("kind.formatted")}</strong><small>{t("capture.rich_hint")}</small></span>
+      <input class="switch" type="checkbox" role="switch" checked={(capture?.text ?? true) && (capture?.rich_text ?? true)} disabled={off || !(capture?.text ?? true)} onchange={(event) => setType("rich_text", event.currentTarget.checked, t("kind.formatted"))}>
     </label>
     <label class="setting compact">
-      <span class="setting-copy"><strong>图片</strong><small>截图和复制图片，单张超过 20 MB 的不记。</small></span>
-      <input class="switch" type="checkbox" role="switch" checked={capture?.images ?? true} disabled={off} onchange={(event) => setType("images", event.currentTarget.checked, "图片")}>
+      <span class="setting-copy"><strong>{t("type.image")}</strong><small>{t("capture.image_hint")}</small></span>
+      <input class="switch" type="checkbox" role="switch" checked={capture?.images ?? true} disabled={off} onchange={(event) => setType("images", event.currentTarget.checked, t("type.image"))}>
     </label>
     <label class="setting compact">
-      <span class="setting-copy"><strong>文件</strong><small>只记文件在哪，不存文件本身。</small></span>
-      <input class="switch" type="checkbox" role="switch" checked={capture?.files ?? true} disabled={off} onchange={(event) => setType("files", event.currentTarget.checked, "文件")}>
+      <span class="setting-copy"><strong>{t("type.files")}</strong><small>{t("file.path_only")}</small></span>
+      <input class="switch" type="checkbox" role="switch" checked={capture?.files ?? true} disabled={off} onchange={(event) => setType("files", event.currentTarget.checked, t("type.files"))}>
     </label>
   </div></div>
 
   <details class="capture-more">
-    <summary>了解更多：拈来怎么判断记不记</summary>
+    <summary>{t("capture.more")}</summary>
     <div class="more-body">
-      <p>每次复制，拈来按这个顺序看：是不是暂停了 → 是不是来自上面那些程序 → 像不像密码 → 是不是要记的类型、是不是太大 → 是不是别的工具临时借用剪贴板。符合跳过规则的内容不会加入历史。</p>
+      <p>{t("capture.more_body")}</p>
       <div class="card">
         <label class="setting compact">
-          <span class="setting-copy"><strong>一条文字最长多少</strong><small>超过的整条不记。</small></span>
-          <select value={String(capture?.max_text_kb ?? 2048)} disabled={off || !(capture?.text ?? true)} onchange={(event) => onsave({ capture: { max_text_kb: Number(event.currentTarget.value) } }, "文字上限已保存")}>
-            <option value="64">64 KB</option><option value="256">256 KB</option><option value="1024">1 MB</option><option value="2048">2 MB（默认）</option>
+          <span class="setting-copy"><strong>{t("capture.max_text")}</strong><small>{t("capture.max_text_hint")}</small></span>
+          <select value={String(capture?.max_text_kb ?? 2048)} disabled={off || !(capture?.text ?? true)} onchange={(event) => onsave({ capture: { max_text_kb: Number(event.currentTarget.value) } }, t("capture.max_text_saved"))}>
+            <option value="64">64 KB</option><option value="256">256 KB</option><option value="1024">1 MB</option><option value="2048">2 MB {t("common.default_mark")}</option>
           </select>
         </label>
         <label class="setting">
-          <span class="setting-copy"><strong>别的工具临时借用剪贴板时不记</strong><small>有些工具会借剪贴板贴一下再放回，这种不记。呼出面板时会立即记下，不耽误看刚复制的内容。</small></span>
-          <input class="switch" type="checkbox" role="switch" checked={capture?.transient ?? true} disabled={off} onchange={(event) => onsave({ capture: { transient: event.currentTarget.checked } }, event.currentTarget.checked ? "已开启临时内容识别" : "已关闭临时内容识别")}>
+          <span class="setting-copy"><strong>{t("capture.transient")}</strong><small>{t("capture.transient_hint")}</small></span>
+          <input class="switch" type="checkbox" role="switch" checked={capture?.transient ?? true} disabled={off} onchange={(event) => onsave({ capture: { transient: event.currentTarget.checked } }, event.currentTarget.checked ? t("capture.transient_on") : t("capture.transient_off"))}>
         </label>
         <label class="setting compact">
-          <span class="setting-copy"><strong>等多久再记</strong><small>越久认得越准；这段时间里强行关掉拈来，最后一条会丢。</small></span>
-          <select value={String(capture?.transient_ms ?? 1000)} disabled={off || !(capture?.transient ?? true)} onchange={(event) => onsave({ capture: { transient_ms: Number(event.currentTarget.value) } }, "等待时间已保存")}>
-            <option value="500">0.5 秒</option><option value="1000">1 秒（默认）</option><option value="1500">1.5 秒</option><option value="2000">2 秒</option>
+          <span class="setting-copy"><strong>{t("capture.wait")}</strong><small>{t("capture.wait_hint")}</small></span>
+          <select value={String(capture?.transient_ms ?? 1000)} disabled={off || !(capture?.transient ?? true)} onchange={(event) => onsave({ capture: { transient_ms: Number(event.currentTarget.value) } }, t("capture.wait_saved"))}>
+            {#each [500, 1000, 1500, 2000] as ms}<option value={String(ms)}>{t("capture.seconds", { n: ms / 1000 })}{ms === 1000 ? ` ${t("common.default_mark")}` : ""}</option>{/each}
           </select>
         </label>
       </div>

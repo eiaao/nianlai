@@ -1035,7 +1035,7 @@ mod tests {
             .expect("write_for_capture 必须真的发出 WriteSample");
         assert_eq!(
             content.text_value().as_deref(),
-            Some(crate::guide_window::SAMPLE_TEXT)
+            Some(crate::guide_window::sample_text())
         );
         let stopping = AtomicBool::new(false);
         let observed = crate::platform::capture::observe_clipboard(

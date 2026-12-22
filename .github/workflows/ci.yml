@@ -57,6 +57,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: 检查前端
         run: pnpm check
+      - name: 界面里没有写死的中文
+        run: node tools/check-i18n.mjs
       - name: 面板状态机回归
         run: node tools/test-panel-key-repeat.mjs
       - name: 面板首次搜索与实际渲染回归
