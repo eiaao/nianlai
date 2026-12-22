@@ -711,8 +711,44 @@ fn local_state(c: &Connection) -> Result<HashMap<Vec<u8>, (i64, bool, bool)>> {
     .collect::<std::result::Result<_, _>>()?)
 }
 
+/// 备份里每条存活内容对应的本地内容：先按指纹认；指纹不同，但其中某次复制（event_key）在本地
+/// 已经挂在一条现存内容上，说明本地那条就是它后来的样子（重复并成一条、补齐格式、编辑过），也算已有。
+/// 不这样认的话，导入合并或编辑之前的备份会把旧样子又放回来，或者因为同一次复制分属两条而整次失败。
+fn local_matches(
+    local: &Connection,
+    backup: &Connection,
+) -> Result<HashMap<Vec<u8>, (i64, bool, bool)>> {
+    let mut known = local_state(local)?;
+    let states: HashMap<i64, (i64, bool, bool)> =
+        known.values().map(|state| (state.0, *state)).collect();
+    let mut events = backup.prepare(&format!(
+        "SELECT c.fingerprint,e.event_key,e.event_origin FROM contents c \
+         JOIN copy_events e ON e.content_id=c.id WHERE {LIVE_CONTENT} ORDER BY e.time_ms DESC,e.id DESC"
+    ))?;
+    let mut owner = local.prepare(
+        "SELECT content_id FROM copy_events WHERE event_key=?1 AND event_origin=?2 AND content_id IS NOT NULL",
+    )?;
+    let mut rows = events.query([])?;
+    while let Some(row) = rows.next()? {
+        let fingerprint: Vec<u8> = row.get(0)?;
+        if known.contains_key(&fingerprint) {
+            continue;
+        }
+        let id: Option<i64> = owner
+            .query_row(
+                params![row.get::<_, Vec<u8>>(1)?, row.get::<_, i64>(2)?],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(state) = id.and_then(|id| states.get(&id)) {
+            known.insert(fingerprint, *state);
+        }
+    }
+    Ok(known)
+}
+
 fn merge_preview(local: &Connection, backup: &Connection) -> Result<MergePreview> {
-    let known = local_state(local)?;
+    let known = local_matches(local, backup)?;
     let new_items = backup
         .prepare(&format!(
             "SELECT c.fingerprint FROM contents c WHERE {LIVE_CONTENT}"
@@ -720,6 +756,8 @@ fn merge_preview(local: &Connection, backup: &Connection) -> Result<MergePreview
         .query_map([], |r| r.get::<_, Vec<u8>>(0))?
         .filter(|fp| fp.as_ref().is_ok_and(|fp| !known.contains_key(fp)))
         .count();
+    // 备份里的几条可能对应本地同一条，收藏只算一次。
+    let mut counted = BTreeSet::new();
     let new_favorites = backup
         .prepare(&format!(
             "SELECT c.fingerprint FROM favorites fv JOIN contents c ON c.id=fv.content_id WHERE {LIVE_CONTENT}"
@@ -728,7 +766,7 @@ fn merge_preview(local: &Connection, backup: &Connection) -> Result<MergePreview
         .filter(|fp| {
             fp.as_ref().is_ok_and(|fp| match known.get(fp) {
                 None => true,
-                Some((_, trashed, favorite)) => !trashed && !favorite,
+                Some((id, trashed, favorite)) => !trashed && !favorite && counted.insert(*id),
             })
         })
         .count();
@@ -867,7 +905,7 @@ pub(crate) fn merge_into(
         return Err(Error::Invalid("schema_version"));
     }
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let mut known: HashMap<Vec<u8>, i64> = local_state(&tx)?
+    let mut known: HashMap<Vec<u8>, i64> = local_matches(&tx, &source)?
         .into_iter()
         .map(|(fingerprint, (id, _, _))| (fingerprint, id))
         .collect();

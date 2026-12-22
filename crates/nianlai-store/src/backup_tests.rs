@@ -872,13 +872,10 @@ fn task2_second_review_old_backup_keys_survive_independent_inspections() {
     let before_conflict = merge_database_state(&local);
     let before_cache = cache_state(&local);
 
-    // 无关旧库同 rowid/time/source/owner/pid/sequence 但内容不同：本地事件已关联存活正文，不能改绑，冲突回滚。
+    // 同一次复制（同键）在本地已有存活正文、内容不同：本地那条算作它后来的样子，跳过，本地数据不变。
     let other = inspect_backup(&target.0, &unrelated);
     assert!(other.ok, "{:?}", other.steps);
-    assert_eq!(
-        local.import_merge(&other.token).err(),
-        Some(Error::Invalid("event_content_conflict"))
-    );
+    assert_eq!(local.import_merge(&other.token).unwrap().added_items, 0);
     assert_eq!(merge_database_state(&local), before_conflict);
     assert_eq!(cache_state(&local), before_cache);
     assert_eq!(local.copied_since(0).unwrap(), 1);
@@ -989,7 +986,7 @@ fn merge_database_state(store: &Store) -> [DbRows; 7] {
 }
 
 #[test]
-fn task2_second_review_late_format_event_retarget_rolls_back() {
+fn task2_second_review_late_format_event_is_not_retargeted() {
     let source_directory = Temp::new();
     let source = source_directory.store();
     let at = Instant::now();
@@ -1031,11 +1028,9 @@ fn task2_second_review_late_format_event_retarget_rolls_back() {
     let new = inspect_backup(&target.0, &new_file);
     assert!(new.ok, "{:?}", new.steps);
 
-    // 本地事件仍指向 A；不能为了导入 B 而改绑并留下 A 的计数/来源失真。
-    assert_eq!(
-        local.import_merge(&new.token).err(),
-        Some(Error::Invalid("event_content_conflict"))
-    );
+    // 本地事件仍指向 A；不能为了导入 B 而改绑并留下 A 的计数/来源失真，B 算本地已有。
+    assert_eq!(new.merge.as_ref().unwrap().new_items, 0);
+    assert_eq!(local.import_merge(&new.token).unwrap().added_items, 0);
     assert_eq!(merge_database_state(&local), before);
     assert_eq!(local.cache().total, 1);
     assert_eq!(
@@ -1121,7 +1116,7 @@ fn staged_event_key(directory: &Path, token: &str) -> Vec<u8> {
         .unwrap()
 }
 
-fn assert_v3_late_format_conflict(purge_between: bool) {
+fn assert_v3_late_format_merge(purge_between: bool) {
     let archives = Temp::new();
     let (s1, s2) = v3_late_format_pair(&archives);
     let target = Temp::new();
@@ -1152,7 +1147,7 @@ fn assert_v3_late_format_conflict(purge_between: bool) {
     assert_eq!(second.upgraded_from, Some(3));
     let second_key = staged_event_key(&target.0, &second.token);
 
-    // 内容指纹在迟到格式前后可变。本地事件仍关联存活的 A：不能改绑到 B，冲突回滚。
+    // 内容指纹在迟到格式前后可变。本地事件仍关联存活的 A：不改绑到 B，B 算本地已有。
     // 本地 A 已彻底删除、只剩匿名事件：同键就是同一次复制，随 B 恢复关联，不重复计数。
     let result = local.import_merge(&second.token);
     let resulting_count = local.copied_since(0).unwrap();
@@ -1166,7 +1161,7 @@ fn assert_v3_late_format_conflict(purge_between: bool) {
             rich("v3 迟到格式").fingerprint
         );
     } else {
-        assert_eq!(result.err(), Some(Error::Invalid("event_content_conflict")));
+        assert_eq!(result.unwrap().added_items, 0);
         assert_eq!(merge_database_state(&local), before);
         assert_eq!(cache_state(&local), before_cache);
     }
@@ -1186,13 +1181,13 @@ fn assert_v3_late_format_conflict(purge_between: bool) {
 }
 
 #[test]
-fn task2_third_review_v3_late_format_merge_conflicts_without_double_count() {
-    assert_v3_late_format_conflict(false);
+fn task2_third_review_v3_late_format_merge_skips_without_double_count() {
+    assert_v3_late_format_merge(false);
 }
 
 #[test]
 fn task2_third_review_v3_late_format_merge_after_purge_restores_without_double_count() {
-    assert_v3_late_format_conflict(true);
+    assert_v3_late_format_merge(true);
 }
 
 #[test]
@@ -1320,4 +1315,50 @@ fn backups_that_point_at_outside_image_files_are_rejected() {
     let inspection = inspect_backup(&target.0, &file);
     assert!(!inspection.ok);
     assert_eq!(inspection.steps.last().unwrap().id, "database");
+}
+
+// 重复并成一条之后，再导入合并之前的备份：旧的几条都算本地已有，新内容照常进来，收藏补到现存那条上。
+#[test]
+fn backups_from_before_folding_merge_without_conflict_or_duplicates() {
+    let directory = Temp::new();
+    let store = directory.store();
+    let first = add(&store, "同一段", 1, "a.exe");
+    add(&store, "另一条", 2, "a.exe");
+    store.set_favorite(first, true).unwrap();
+    let (_out, before) = exported(&store);
+    store.set_favorite(first, false).unwrap();
+    let mut later = event(3, "b.exe");
+    later.observed = Instant::now() + std::time::Duration::from_secs(5);
+    let now = later.observed;
+    store.ingest(rich("同一段"), later, false, now).unwrap();
+    assert_eq!(store.cache().total, 2);
+    // 备份里独有的一条要能照常进来。
+    let gone = store
+        .cache()
+        .items
+        .iter()
+        .find(|item| item.preview == "另一条")
+        .unwrap()
+        .id;
+    assert!(store.delete(gone).unwrap());
+    assert_eq!(store.purge(Some(vec![gone]), u64::MAX).unwrap(), 1);
+
+    let inspection = inspect_backup(&directory.0, &before);
+    assert!(inspection.ok, "{:?}", inspection.steps);
+    let preview = inspection.merge.as_ref().unwrap();
+    assert_eq!((preview.new_items, preview.new_favorites), (1, 1));
+    let report = store.import_merge(&inspection.token).unwrap();
+    assert_eq!((report.added_items, report.added_favorites), (1, 1));
+    let cache = store.cache();
+    assert_eq!(cache.total, 2);
+    let kept = cache
+        .items
+        .iter()
+        .find(|item| item.preview == "同一段")
+        .unwrap();
+    assert_eq!(kept.kind, "富文本");
+    assert_eq!(kept.copy_count, 2);
+    assert!(store.reader().unwrap().favorites().unwrap()[0].id == kept.id);
+    assert_eq!(store.copied_since(0).unwrap(), 3);
+    check(&directory.0).unwrap();
 }
