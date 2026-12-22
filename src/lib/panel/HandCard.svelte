@@ -1,15 +1,16 @@
 <script lang="ts">
   import { keyLabel } from "../platform";
-  // 一张牌 = 列表里的一行。位置和尺寸由 HandPanel 算好传进来，换选中、滚动时同一个元素补间 translate / 高度。
+  // 一张牌 = 列表里的一行。行高固定，位置由 HandPanel 算好传进来；全文和大图在右边的预览里看。
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView } from "../ipc";
   import type { PanelState } from "../state.svelte";
-  import { type Box, type CardKind, colorValue, fileExt, firstLine, imageSize, KIND_NAME, linkParts, mailParts, relativeTime, sourceName } from "../cards";
+  import { type Box, type CardKind, colorValue, fileExt, firstLine, hitStart, imageSize, KIND_NAME, linkParts, middleCut, ROW_UNITS } from "../cards";
+  import { sourceIcon } from "../icons";
   import { PANEL_ACTION_COPY } from "../panelActions";
 
   let { panel, item, index, kind, box, selected, keycap, clip, duration, inside }: {
     panel: PanelState; item: HistoryItem; index: number; kind: CardKind; box: Box; selected: boolean;
-    /** 键帽文字："1"…"7"、"Ctrl 1"…、"↵" 或空。 */
+    /** 键帽文字："1"…"7"、"↵" 或空。已选的换成第几个选的。 */
     keycap: string; clip: string; duration: number;
     /** 松手位置是否还在列表里（在里面算取消、弹回）。 */
     inside: (x: number, y: number) => boolean;
@@ -17,16 +18,22 @@
 
   const text = $derived(item.preview ?? "");
   const action = $derived(item.action ? PANEL_ACTION_COPY[item.action] : null);
-  const link = $derived(kind === "link" ? linkParts(text) : null);
   const color = $derived(kind === "color" ? colorValue(text) : null);
-  const mail = $derived(kind === "mail" ? mailParts(text) : null);
-  const lines = $derived(text.split("\n").filter((line) => line.trim()));
-  const taken = $derived(panel.isTaken(item.id));
+  const icon = $derived(kind === "image" || kind === "color" || action ? null : sourceIcon(item));
+  let iconFailed = $state(false);
+  $effect(() => { void icon; iconFailed = false; });
+  const flat = $derived(text.split("\n").map((line) => line.trim()).filter(Boolean).join("　"));
+  const cut = $derived(panel.hitWords.length ? null : middleCut(text));
+  // 搜索结果：命中在后半句时从命中前面一点开始显示；网址始终保留开头的域名。
+  const host = $derived(kind === "link" && panel.hitWords.length ? linkParts(text)?.host ?? "" : "");
+  const shown = $derived.by(() => { const link = host ? linkParts(text) : null; return link ? link.prefix + link.tail : flat; });
+  const from = $derived(hitStart(shown, panel.hitWords, ROW_UNITS - host.length));
+  const order = $derived(panel.stack.findIndex((entry) => entry.id === item.id) + 1);
+  const taken = $derived(order > 0);
   const favorite = $derived(item.favorite);
   // 收藏列表里每张都是收藏，印记省掉；只在最近、搜索混排里出现。
   const showSeal = $derived(favorite && !(panel.handList === "favorites" && !panel.searching));
   const holding = $derived(panel.holdDelete?.id === item.id && panel.holdDelete.phase === "holding" ? panel.holdDelete : null);
-  const meta = $derived(item.title ? item.title : `${sourceName(item)}${item.copied_ms ? ` · ${relativeTime(item.copied_ms, panel.openedAt)}` : ""}`);
 
   let image = $state<ImageView | null>(null);
   let imageFor = -1;
@@ -104,14 +111,14 @@
   data-hit-target={target}
   role="option"
   aria-selected={selected}
-  aria-label={`${keyLabel(keycap) || index + 1}，${item.title || firstLine(text) || KIND_NAME[kind]}${taken ? "，已选" : ""}`}
+  aria-label={`${(!taken && keyLabel(keycap)) || index + 1}，${item.title || firstLine(text) || KIND_NAME[kind]}${taken ? `，已选第 ${order} 条` : ""}`}
   tabindex="-1"
   oncontextmenu={(event) => {
     event.preventDefault();
     if (!panel.interactive || panel.busy || action || taken || panel.imeActive || panel.searchPending || panel.editing) return;
     panel.selected = index;
     panel.filterOpen = false;
-    panel.menu = { id: item.id, x: Math.min(event.clientX, 505), y: Math.min(event.clientY, 180) };
+    panel.menu = { id: item.id, x: Math.min(event.clientX, 680), y: Math.min(event.clientY, 195) };
   }}
   onpointermove={pointerMove}
   onpointerdown={pointerDown}
@@ -123,143 +130,83 @@
   onauxclick={(event) => { if (event.button === 1 && !taken) { event.preventDefault(); panel.chooseByMouse(index, event); } }}
 >
   <div class="face">
-    <!-- 行面：单行；选中时展开 3–4 行 -->
-    <div class="row">
-      <span class="ks"></span>
-      {#if action}
-        <span class="tm t-action"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></span>
-      {:else if kind === "image"}
-        <span class="tm thumb">{#if image}<img src={image.url} alt="" draggable="false" />{/if}</span>
-      {:else if kind === "color" && color}
-        <span class="tm swatch" style={`background:${color.hex}`}></span>
-      {:else if kind === "file"}
-        <span class="tm t-file"><svg viewBox="0 0 36 26" aria-hidden="true"><path d="M1.5 1.5h27l6 6v17h-33z"/><path d="M28.5 1.5v6h6"/></svg><span>{fileExt(item.file_names[0] ?? "")}</span></span>
-      {:else if kind === "long"}
-        <span class="tm t-long"><svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><path d="M3 3.5h14M3 8h14M3 12.5h8"/></svg></span>
-      {:else if kind === "link"}
-        <span class="tm t-link"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 11.5l7-7M6 4.5h5.5V10"/></svg></span>
-      {:else if kind === "mail"}
-        <span class="tm t-mail"><svg width="22" height="15" viewBox="0 0 26 18" aria-hidden="true"><rect x="1" y="1" width="24" height="16" rx="2"/><path d="M2 2.5l11 8 11-8"/></svg></span>
-      {:else}
-        <span class="tm t-{kind}">{kind === "short" ? "Aa" : kind === "code" ? "{ }" : "#"}</span>
-      {/if}
-      <div class="rb">
-        {#if action}
-          <div class="action-row"><b>{action.title}</b><span>{action.body.replace("↵", keyLabel("↵"))}</span></div>
-        {:else}
-        {#if !selected}
-          <div class="r1">
-            {#if kind === "long"}<b>{@render marked(lines[0] ?? "")}</b>　<span class="dim">{@render marked(lines.slice(1).join("　"))}</span>
-            {:else if kind === "link" && link}<b>{@render marked(link.host)}</b><span class="dim prefix">{@render marked(link.prefix)}</span><span class="tail">{@render marked(link.tail)}</span>
-            {:else if kind === "code"}<span class="mono">{@render marked(firstLine(text).trim())}</span>
-            {:else if kind === "image"}{item.title || "图片"}　<span class="dim">{imageSize(item)}</span>
-            {:else if kind === "color" && color}<span class="mono">{@render marked(color.value)}</span>　<span class="dim">{color.format === "HEX" ? `RGB ${color.rgb.join(", ")}` : color.hex}</span>
-            {:else if kind === "file"}{@render marked(item.file_names[0] ?? "文件")}{#if item.file_names.length > 1}　<span class="dim">等 {item.file_names.length} 个文件</span>{/if}
-            {:else if kind === "mail" && mail}<b>{@render marked(mail.user)}</b><span class="dim">@{@render marked(mail.domain)}</span>
-            {:else if kind === "number"}<span class="mono">{@render marked(text.trim())}</span>
-            {:else}{@render marked(text.trim() || "（空白）")}{/if}
-          </div>
-        {:else}
-          <div class="r4">
-            {#if kind === "long"}<div class="lines">{@render marked(lines.slice(0, 4).join("\n"))}</div>
-            {:else if kind === "code"}<pre>{@render marked(text.split("\n").slice(0, 4).join("\n"))}</pre>
-            {:else if kind === "link" && link}<div><b>{@render marked(link.host)}</b></div><div class="dim small">{@render marked(link.prefix)}<span class="tail">{@render marked(link.tail)}</span></div>
-            {:else if kind === "image"}<div>{item.title || "图片"}　<span class="dim">{imageSize(item)}</span></div><div class="thumb4">{#if image}<img src={image.url} alt="" draggable="false" />{/if}</div>
-            {:else if kind === "color" && color}<div><span class="mono">{@render marked(color.value)}</span></div>
-              <div class="c4"><i style={`background:${color.hex}`}></i><span>HEX {color.hex}<br>RGB {color.rgb.join(", ")}<br>HSL {color.hsl[0]}°, {color.hsl[1]}%, {color.hsl[2]}%</span></div>
-            {:else if kind === "file"}{#each item.file_names.slice(0, 4) as name}<div>{@render marked(name)}</div>{/each}
-            {:else if kind === "mail" && mail}<b>{@render marked(mail.user)}</b><span class="dim">@{@render marked(mail.domain)}</span>
-            {:else if kind === "number"}<span class="mono">{@render marked(text.trim())}</span>
-            {:else}{@render marked(text.trim() || "（空白）")}{/if}
-          </div>
-        {/if}
-        {/if}
-      </div>
-      <span class="mt">{#if action}<span class="src">操作 · {keyLabel("↵")} 执行</span>{:else}{#if showSeal}<i class="sl">藏</i>{/if}<span class="src">{meta}</span>{/if}</span>
+    <span class="kc" class:pick={taken}>{taken ? order : keyLabel(keycap)}</span>
+    {#if action}
+      <span class="tm t-action"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></span>
+    {:else if kind === "image"}
+      <span class="tm thumb">{#if image}<img src={image.url} alt="" draggable="false" />{/if}</span>
+    {:else if kind === "color" && color}
+      <span class="tm swatch" style={`background:${color.hex}`}></span>
+    {:else if icon && !iconFailed}
+      <span class="tm app"><img src={icon} alt="" draggable="false" onerror={() => { iconFailed = true; }} /></span>
+    {:else if kind === "file"}
+      <span class="tm t-file"><svg viewBox="0 0 36 26" aria-hidden="true"><path d="M1.5 1.5h27l6 6v17h-33z"/><path d="M28.5 1.5v6h6"/></svg><span>{fileExt(item.file_names[0] ?? "")}</span></span>
+    {:else if kind === "long"}
+      <span class="tm t-long"><svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><path d="M3 3.5h14M3 8h14M3 12.5h8"/></svg></span>
+    {:else if kind === "link"}
+      <span class="tm t-link"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 11.5l7-7M6 4.5h5.5V10"/></svg></span>
+    {:else if kind === "mail"}
+      <span class="tm t-mail"><svg width="22" height="15" viewBox="0 0 26 18" aria-hidden="true"><rect x="1" y="1" width="24" height="16" rx="2"/><path d="M2 2.5l11 8 11-8"/></svg></span>
+    {:else}
+      <span class="tm t-{kind}">{kind === "short" ? "Aa" : kind === "code" ? "{ }" : "#"}</span>
+    {/if}
+    <div class="r1" class:mono={kind === "code"} class:mid={!!cut && !item.title}>
+      {#if action}{action.title}<span class="dim">　{action.body.replace("↵", keyLabel("↵"))}</span>
+      {:else if kind === "image"}{#if item.title}{@render marked(item.title)}{:else}图片{/if}<span class="dim">　{imageSize(item)}</span>
+      {:else if kind === "file"}{#if item.title}{@render marked(item.title)}　{/if}{@render marked(item.file_names[0] ?? "文件")}{#if item.file_names.length > 1}<span class="dim">　等 {item.file_names.length} 个文件</span>{/if}
+      {:else if item.title}{@render marked(item.title)}<span class="dim">　{@render marked(flat)}</span>
+      {:else if cut}<span class="head">{cut.head}</span><span class="tail">{cut.tail}</span>
+      {:else}{@render marked(host)}{from ? host ? "/…" : "…" : ""}{@render marked(shown.slice(from) || (host ? "" : "（空白）"))}{/if}
     </div>
-
+    {#if item.file_state?.state === "missing"}<span class="missing">不在了</span>{/if}
+    {#if showSeal}<i class="sl">藏</i>{/if}
     {#if holding}<i class="hold" style={`animation-duration:${holding.duration}ms`}></i>{/if}
   </div>
-  <span class="kc" class:wide={keycap.startsWith("Ctrl")}>{#if keycap.startsWith("Ctrl")}<small>{keyLabel("Ctrl")}</small>{keycap.slice(5)}{:else}{keyLabel(keycap)}{/if}</span>
-  {#if taken}<span class="tk">已选</span>{/if}
-  {#if item.file_state?.state === "missing"}<span class="missing">不在了</span>{/if}
   {#if drag}<span class="drop">{drag.out ? "松手：粘贴到原光标处" : "松手：放回"}</span>{/if}
 </div>
 
 <style>
-  .card { position: absolute; left: 0; top: 0; cursor: pointer; user-select: none;
-    transition: translate var(--d) cubic-bezier(.2,.8,.2,1), width var(--d) cubic-bezier(.2,.8,.2,1), height var(--d) cubic-bezier(.2,.8,.2,1); }
+  .card { position: absolute; left: 0; top: 0; cursor: pointer; user-select: none; transition: translate var(--d) cubic-bezier(.2,.8,.2,1); }
   .card.dragging { transition: none; cursor: grabbing; }
-  .face { position: absolute; inset: 0; overflow: hidden; border-radius: 8px; background: var(--hand-card); box-shadow: var(--hand-row-shadow); transition: box-shadow 160ms; }
-  .on .face { box-shadow: var(--hand-pop); }
+  /* 平时只是一行字，只有选中的那条有底色和描边。 */
+  .face { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 8px; border-radius: 8px; }
+  .on .face { background: var(--hand-card); box-shadow: inset 0 0 0 1px var(--hand-line-strong); }
   .dragging .face { box-shadow: var(--hand-selected-shadow); }
-  .face::after { content: ""; position: absolute; inset: 0; z-index: 5; background: var(--hand-card-back); opacity: 0; transition: opacity 160ms; pointer-events: none; }
-  .card:not(.on):not(.taken):hover .face::after { opacity: .5; }
-  .row { position: absolute; inset: 0; z-index: 1; display: flex; align-items: flex-start; gap: 8px; padding: 7px 12px 0 8px; }
 
-  .kc { position: absolute; left: 8px; top: 7px; z-index: 6; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--hand-key); color: var(--hand-ink);
-    box-shadow: inset 0 0 0 1px var(--hand-key-line), inset 0 -2px 0 var(--hand-key-line); font: 700 15px/26px var(--font-ui); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .kc { flex: none; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 5px; background: var(--hand-key); color: var(--hand-ink-2); box-shadow: inset 0 0 0 1px var(--hand-key-line); font: 600 13px/22px var(--font-ui); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .kc:empty { visibility: hidden; }
-  .kc small { margin-right: 4px; font-size: 12px; font-weight: 500; }
-  .on .kc { background: var(--hand-seal); color: var(--hand-on-seal); box-shadow: inset 0 -2px 0 rgba(0,0,0,.22); }
-  .taken .kc { opacity: .5; }
+  /* 已选的：圆形，写着第几个选的。 */
+  .kc.pick { border-radius: 11px; background: var(--hand-ink); color: var(--hand-paper); box-shadow: none; }
+  .on .kc { background: var(--hand-seal); color: var(--hand-on-seal); box-shadow: none; }
 
-  .action-row { display: flex; align-items: center; gap: 10px; min-width: 0; line-height: 26px; }
-  .action-row b { flex: none; }
-  .action-row span { min-width: 0; overflow: hidden; color: var(--hand-ink-2); text-overflow: ellipsis; white-space: nowrap; }
-
-  .ks { flex: none; width: 26px; height: 26px; }
-  :global(.searching) .ks { width: 52px; }
-  .kc.wide { min-width: 52px; }
-  /* 行的类型标记：二级墨色，靠外形区分，不用朱砂。 */
-  .tm { position: relative; flex: none; width: 36px; height: 26px; display: grid; place-items: center; overflow: hidden; border-radius: 5px; color: var(--hand-ink-2); font: 600 12px/1 var(--font-mono); }
+  .tm { position: relative; flex: none; width: 32px; height: 26px; display: grid; place-items: center; overflow: hidden; border-radius: 5px; color: var(--hand-ink-2); font: 600 12px/1 var(--font-mono); }
+  .app img { width: 20px; height: 20px; }
   .t-action { background: var(--hand-card-back); color: var(--hand-seal); }
   .tm svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .t-short { background: var(--hand-card-back); box-shadow: inset 0 0 0 1px var(--hand-line); font: 600 13px/1 var(--font-ui); }
   .t-long { background: var(--hand-card-back); box-shadow: inset 0 0 0 1px var(--hand-line); }
   .t-link { border-radius: 13px; box-shadow: inset 0 0 0 1.5px var(--hand-ink-2); }
   .t-code { background: var(--hand-ink-2); color: var(--hand-card); }
-  .t-file { overflow: visible; border-radius: 0; }
-  .t-file svg { position: absolute; inset: 0; width: 36px; height: 26px; }
+  .t-file { overflow: visible; border-radius: 0; font-size: 10px; }
+  .t-file svg { position: absolute; inset: 0; width: 32px; height: 26px; }
   .t-file span { position: relative; top: 1px; }
   .t-number { border-radius: 0; box-shadow: inset 0 -1.5px 0 var(--hand-ink-2); font-size: 13px; }
-  .swatch, .thumb { box-shadow: inset 0 0 0 1px var(--hand-line-strong); }
-  .thumb img, .thumb4 img { width: 100%; height: 100%; display: block; object-fit: cover; }
-  .rb { flex: 1; min-width: 0; color: var(--hand-ink); font-size: 13px; line-height: 26px; }
-  .k-short .rb { font-size: 15px; }
-  .r1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .k-link .r1 { display: flex; min-width: 0; }
-  .k-link .r1 b { flex: none; }
-  .tail { display: inline-block; color: var(--hand-ink); font-weight: 600; white-space: nowrap; }
-  .prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .r4 { line-height: 20px; padding-top: 3px; }
-  .lines { max-height: 84px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .lines::first-line { font-weight: 600; }
-  .r4 pre { margin: 0; font: 12px/20px var(--font-mono); white-space: pre; max-height: 84px; overflow: hidden; }
-  .r4 > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .r4 .lines { white-space: pre-wrap; }
-  .small { font-size: 12px; }
-  .thumb4 { width: 144px; height: 81px; margin-top: 4px; overflow: hidden; border-radius: 4px; background: var(--hand-card-back); }
-  .c4 { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
-  .c4 i { width: 56px; height: 56px; flex: none; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--hand-line-strong); }
-  .c4 span { color: var(--hand-ink-2); font: 12px/18px var(--font-mono); }
-  .dim { color: var(--hand-ink-3); }
-  .mono { font-family: var(--font-mono); }
-  .k-code .r1 .mono { font-size: 12px; }
-  .mt { flex: none; max-width: 160px; display: flex; align-items: center; gap: 6px; color: var(--hand-ink-3); font-size: 12px; line-height: 26px; white-space: nowrap; }
-  .src { overflow: hidden; text-overflow: ellipsis; }
-  .sl { width: 18px; height: 18px; flex: none; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 12px/18px var(--font-display); font-style: normal; text-align: center; }
+  .swatch, .thumb { box-shadow: 0 0 0 1px var(--hand-line-strong); }
+  .thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
 
-  .taken { cursor: default; }
-  .taken .face { background: var(--hand-card-back); box-shadow: none; outline: 1.5px dashed var(--hand-line-strong); outline-offset: -1.5px; }
-  .taken .face > :not(.hold) { opacity: .18; }
-  .taken .mt { visibility: hidden; }
-  .tk { position: absolute; z-index: 7; right: 12px; top: 9px; height: 22px; padding: 0 8px; border-radius: 4px; background: var(--hand-paper); box-shadow: inset 0 0 0 1px var(--hand-line-strong); color: var(--hand-ink-2); font-size: 12px; line-height: 22px; }
-  .missing { position: absolute; z-index: 7; right: 170px; top: 11px; padding: 0 6px; border-radius: 3px; background: var(--state-critical-bg); color: var(--state-critical); font-size: 12px; line-height: 18px; }
+  .r1 { flex: 1; min-width: 0; overflow: hidden; color: var(--hand-ink); font-size: 14px; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
+  .r1.mono { font-family: var(--font-mono); font-size: 13px; }
+  /* 网址、路径：中间省略，头尾都留着。 */
+  .r1.mid { display: flex; }
+  .head { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tail { flex: none; }
+  .dim { color: var(--hand-ink-3); }
+  .sl { width: 18px; height: 18px; flex: none; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 12px/18px var(--font-display); font-style: normal; text-align: center; }
+  .missing { flex: none; padding: 0 6px; border-radius: 3px; background: var(--state-critical-bg); color: var(--state-critical); font-size: 12px; line-height: 18px; }
   .drop { position: absolute; z-index: 8; left: 50%; bottom: -30px; translate: -50% 0; padding: 0 10px; border-radius: 12px; background: var(--hand-paper); box-shadow: var(--hand-pop); color: var(--hand-ink-2); font-size: 12px; line-height: 24px; white-space: nowrap; }
   .hold { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: 3px; background: var(--state-critical); transform-origin: left; animation: hold linear forwards; }
   @keyframes hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
   mark { padding: 0 1px; border-radius: 2px; background: var(--hand-mark); box-shadow: inset 0 -1.5px 0 var(--hand-line-strong); color: inherit; }
-  /* 减少动画：位置尺寸直接到位，只留 100ms 淡入淡出。 */
+  /* 减少动画：位置直接到位。 */
   :global(html[data-motion="none"]) .card, :global(html[data-reduce-motion="true"]) .card { transition-duration: 0ms; }
 </style>

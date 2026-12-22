@@ -1,39 +1,20 @@
 <script lang="ts">
   import { keyLabel } from "../platform";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView, PathCheck, TextChunk } from "../ipc";
   import { count } from "../format";
-  import { formatTime, type PanelState } from "../state.svelte";
-  import { cardKind, colorValue, linkParts, relativeTime, sourceName } from "../cards";
-  import { SpringValue } from "./motion";
+  import type { PanelState } from "../state.svelte";
+  import { cardKind, colorValue, isMono } from "../cards";
   import { PANEL_ACTION_COPY } from "../panelActions";
 
-  let { panel, item, expanded = false, compact = false }: { panel: PanelState; item: HistoryItem | null; expanded?: boolean; compact?: boolean } = $props();
+  // 预览的内容：全文、图片、颜色、文件。wide 是放大后的样子（图片用原图、可切原尺寸，文字可以选）；
+  // compact 是只读提示里的小样子，只用列表里的摘要，不另外读库。
+  let { panel, item, wide = false, compact = false }: { panel: PanelState; item: HistoryItem | null; wide?: boolean; compact?: boolean } = $props();
   let root: HTMLDivElement;
-  let previousId: number | null | undefined;
   const kind = $derived(item ? cardKind(item) : "short");
   const rich = $derived(item?.kind === "富文本");
-  const link = $derived(item ? linkParts(item.preview ?? "") : null);
   const color = $derived(item ? colorValue(item.preview ?? "") : null);
-  const y = new SpringValue(0, (value) => { if (root) root.style.transform = `translate3d(0, ${value}px, 0)`; }, () => panel.motion);
-  const opacity = new SpringValue(1, (value) => { if (root) root.style.opacity = String(Math.max(0, Math.min(1, value))); }, () => panel.motion, 0.22);
-
-  $effect(() => {
-    const id = item?.id ?? null;
-    panel.motion;
-    void tick().then(() => {
-      if (!root) return;
-      if (previousId === undefined || previousId === id || panel.motion === "none") {
-        y.reset(0); opacity.reset(1);
-      } else {
-        y.nudge(previousId !== null && id !== null && id > previousId ? 7 : -7);
-        opacity.nudge(0.68);
-        y.to(0); opacity.to(1);
-      }
-      previousId = id;
-    });
-  });
 
   // 文件条目：现查每个路径还在不在（M2-3）。切换条目时旧的结果作废。
   let paths = $state<PathCheck[] | null>(null);
@@ -49,21 +30,32 @@
   });
   const mark = $derived(item?.file_state ?? null);
 
-  // 图片（M2-7）：常驻预览用长边 480 的缩略图；完整预览（expanded）用原图。切换条目时旧的结果作废。
+  // 图片：先用列表已经取过的小图顶上，停一下再换清楚的；放大后用原图。切换条目时旧的结果作废。
+  const THUMB = 320, CLEAR = 820, SETTLE_MS = 90;
   let image = $state<ImageView | null>(null);
   let imageFailed = $state(false);
   let imageFor = "";
+  let imageId = -1;
+  // 计时器只在换图时清：小图加载好也会让下面的副作用重跑，不能因此取消清楚的那张。
+  let clearer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(clearer));
   $effect(() => {
-    const key = item && kind === "image" ? `${item.id}:${expanded ? "full" : "thumb"}` : "";
+    const id = item && kind === "image" ? item.id : -1;
+    const key = id < 0 ? "" : `${id}:${wide}`;
     if (key === imageFor) return;
     imageFor = key;
-    image = null; imageFailed = false;
-    if (!key || !item) return;
-    void ipc.getImage(item.id, expanded ? null : 480)
-      .then((result) => { if (imageFor === key) { image = result; imageFailed = !result; } })
-      .catch(() => { if (imageFor === key) imageFailed = true; });
+    clearTimeout(clearer);
+    if (id !== imageId) image = null;
+    imageId = id;
+    imageFailed = false;
+    if (!key) return;
+    const load = (max: number | null) => ipc.getImage(id, max)
+      .then((result) => { if (imageFor === key) { if (result) image = result; else imageFailed = !image; } })
+      .catch(() => { if (imageFor === key) imageFailed = !image; });
+    if (untrack(() => !image)) void load(THUMB);
+    if (!compact) clearer = setTimeout(() => void load(wide ? null : CLEAR), wide ? 0 : SETTLE_MS);
   });
-  const fit = $derived(panel.previewZoom === "fit");
+  const fit = $derived(!wide || panel.previewZoom === "fit");
   let stage = $state<HTMLDivElement>();
   let stageSize = $state({ width: 0, height: 0 });
   const scale = $derived(image && stageSize.width ? Math.min(1, stageSize.width / image.width, stageSize.height / image.height) : 1);
@@ -94,23 +86,43 @@
     return { destroy: () => { node.removeEventListener("pointerdown", down); node.removeEventListener("pointermove", move); node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up); } };
   }
 
-  // 全文（M2-7）：完整预览里先取前 2,000 字，滚到底再取其余。列表里的预览只有前 300 字。
-  const FIRST_CHUNK = 2000;
+  // 全文（M2-7）：先取前 2,000 字，滚到底再取其余。列表里的摘要只有前 300 字，全文到之前先显示它。
+  // 搜到的词不在前面时多取一些，好让它显示出来；再长就不找了。
+  const FIRST_CHUNK = 2000, HIT_CHUNK = 20_000;
   let full = $state<TextChunk | null>(null);
   let fullFor = -1;
   let loadingRest = false;
   const textual = $derived(kind !== "image" && kind !== "file");
   $effect(() => {
-    const id = expanded && item && textual && !item.guide_id ? item.id : -1;
+    const id = !compact && item && textual && !item.guide_id && !item.action ? item.id : -1;
     if (id === fullFor) return;
     fullFor = id; full = null; loadingRest = false;
     if (id < 0) return;
     void ipc.getFullText(id, FIRST_CHUNK).then((chunk) => { if (fullFor === id) full = chunk; }).catch(() => {});
   });
-  // 完整预览的头部按全文的字数显示（列表里的字数只算了摘要）。
+  const hasHit = (text: string) => panel.hitWords.some((word) => text.toLowerCase().includes(word.toLowerCase()));
   $effect(() => {
-    if (!expanded) return;
-    panel.fullChars = full?.total ?? null;
+    const id = fullFor;
+    if (!full || !panel.hitWords.length || full.shown >= full.total || full.shown >= HIT_CHUNK || hasHit(full.text)) return;
+    void ipc.getFullText(id, HIT_CHUNK).then((chunk) => { if (fullFor === id && chunk && hasHit(chunk.text)) full = chunk; }).catch(() => {});
+  });
+  // 头部按全文的字数显示（摘要的字数不准）。
+  $effect(() => { if (!compact) panel.fullChars = full?.total ?? null; });
+  const body = $derived(full?.text ?? item?.preview ?? "");
+  // 特别长的文字不标命中：逐字拆开太慢。
+  const parts = $derived(panel.hitWords.length && body.length <= HIT_CHUNK ? panel.highlights(body) : null);
+  // 换了条目或搜索词：回到开头；第一次出现命中时滚过去。之后接着加载后文不再动滚动位置。
+  let opened = "", placed = "";
+  $effect(() => {
+    const key = `${item?.id}|${panel.hitWords.join(" ")}`;
+    void parts;
+    void tick().then(() => {
+      const box = root?.parentElement;
+      if (!box || compact) return;
+      if (opened !== key) { opened = key; placed = ""; box.scrollTop = 0; }
+      const hit = placed === key ? null : root.querySelector<HTMLElement>("mark");
+      if (hit) { placed = key; box.scrollTop = Math.max(0, hit.offsetTop - box.clientHeight / 3); }
+    });
   });
   function loadRest(node: HTMLElement) {
     const observer = new IntersectionObserver((entries) => {
@@ -122,72 +134,33 @@
     observer.observe(node);
     return { destroy: () => observer.disconnect() };
   }
-  function size(bytes: number) {
-    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
   const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-
-  onDestroy(() => { y.destroy(); opacity.destroy(); });
 </script>
 
-<div bind:this={root} class="preview-swap" class:expanded class:compact>
+{#snippet content()}{#if parts}{#each parts as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{:else}{body || "（空白）"}{/if}{/snippet}
+
+<div bind:this={root} class="preview-swap" class:compact class:wide class:picture={kind === "image" && !item?.action}>
   {#if !item}
     <div class="empty-preview">
       <strong>{panel.query ? `没找到“${panel.query}”` : "还没复制过东西"}</strong>
       <p>{panel.query ? "换个短点的词试试。按 Esc 回到全部。".replace("Esc", keyLabel("Esc")) : "复制点什么，它就出现在这里。"}</p>
     </div>
   {:else}
-    <div class="preview-eyebrow">
-      <span>{item.action ? `操作 · ${keyLabel("↵")} 执行` : `${sourceName(item)} · ${relativeTime(item.copied_ms)}`}</span>
-    </div>
-    {#if item.favorite && (item.title || item.note)}
-      <!-- M2-6：常用的标题和备注在设置“整理”页里编辑，这里只显示。 -->
-      <div class="label-block">
-        {#if item.title}<strong>{item.title}</strong>{/if}
-        {#if item.note}<p>{item.note}</p>{/if}
-      </div>
-    {/if}
-
+    {#if item.favorite && item.note}<p class="favorite-note">{item.note}</p>{/if}
     {#if item.action}
-      <h2 class="preview-title">{item.title}</h2>
       <p class="preview-text">{PANEL_ACTION_COPY[item.action].body.replace("↵", keyLabel("↵"))}</p>
     {:else if kind === "image"}
-      {#if expanded}
-        <div class="image-stage" class:original={!fit} bind:this={stage} use:measure use:pan role="img" aria-label={item.preview || "图片记录"}>
-          {#if image}
-            <img src={image.url} alt="" draggable="false" style={fit ? `width:${image.width * scale}px;height:${image.height * scale}px` : `width:${image.width}px;height:${image.height}px`} />
-          {:else if imageFailed}
-            <span class="image-missing">这张图片没法显示</span>
-          {/if}
-        </div>
-        {#if image}<div class="image-meta"><span>{image.width} × {image.height} · {size(image.bytes)}</span><span>{fit ? `适应 · ${Math.round(scale * 100)}%` : "原图 · 100%"}</span></div>{/if}
-      {:else}
-        <div class="image-frame" role="img" aria-label={item.preview || "图片记录"}>
-          {#if image}<img src={image.url} alt="" draggable="false" />{:else if imageFailed}<span class="image-missing">这张图片没法显示</span>{/if}
-        </div>
-        <div class="image-meta"><span>{image ? `${image.width} × ${image.height} · ${size(image.bytes)}` : item.preview}</span><span>{formatTime(item.copied_ms)}</span></div>
-      {/if}
+      <div class="image-stage" class:original={!fit} bind:this={stage} use:measure use:pan role="img" aria-label={item.preview || "图片记录"}>
+        {#if image}
+          <img src={image.url} alt="" draggable="false" style={fit ? `width:${image.width * scale}px;height:${image.height * scale}px` : `width:${image.width}px;height:${image.height}px`} />
+        {:else if imageFailed}
+          <span class="image-missing">这张图片没法显示</span>
+        {/if}
+      </div>
     {:else if kind === "color" && color}
       <div class="color-block" role="img" style={`background-color: ${color.hex}`} aria-label={`颜色 ${color.value}`}></div>
-      <div class="color-value">{color.value}</div>
       <div class="color-channels">HEX　{color.hex}<br>RGB　{color.rgb.join(", ")}<br>HSL　{color.hsl[0]}°, {color.hsl[1]}%, {color.hsl[2]}%</div>
-      <p class="preview-note">贴出去的是原来的色值</p>
-    {:else if kind === "link" && link}
-      <div class="link-host">{link.host}</div>
-      <div class="link-url">{link.href}</div>
-      <div class="link-rule"></div>
-      <p class="preview-note">不会打开这个链接，贴出去的就是原网址</p>
-    {:else if expanded && full && kind !== "link"}
-      {#if kind === "code"}<pre class="code-sheet selectable">{full.text}</pre>{:else}<p class="preview-text selectable">{full.text}</p>{/if}
-      {#if full.shown < full.total}
-        <div class="cut" use:loadRest>先显示 {count(full.shown)} 字，往下滚看剩下的 {count(full.total - full.shown)} 字</div>
-      {/if}
-      {#if rich}<p class="preview-note">这里只显示文字，不显示原来的格式</p>{/if}
-    {:else if kind === "code"}
-      <pre class="code-sheet">{item.preview || "（空白）"}</pre>
     {:else if kind === "file"}
-      <h2 class="preview-title">{item.file_names.length === 1 ? item.file_names[0] : `${item.file_names.length} 个文件`}</h2>
       <ul class="file-list">
         {#if paths}
           {#each paths as entry}
@@ -214,10 +187,11 @@
       {:else}
         <p class="preview-note">只记文件在哪，不存文件本身</p>
       {/if}
-    {:else if kind === "short"}
-      <h2 class="preview-title">{item.preview || "（空白）"}</h2>
     {:else}
-      <p class="preview-text" class:muted={kind === "long" || rich}>{item.preview || "（空白）"}</p>
+      <p class="preview-text" class:mono={isMono(item.preview ?? "", kind)} class:selectable={wide}>{@render content()}</p>
+      {#if full && full.shown < full.total}
+        <div class="cut" use:loadRest>先显示 {count(full.shown)} 字，往下滚看剩下的 {count(full.total - full.shown)} 字</div>
+      {/if}
       {#if rich}<p class="preview-note">这里只显示文字，不显示原来的格式</p>{/if}
     {/if}
     {#if item.partial}<p class="partial">有些格式没记下，这里只显示记下的部分</p>{/if}
@@ -225,24 +199,15 @@
 </div>
 
 <style>
-  .label-block { display: grid; gap: 4px; margin: 0 0 12px; padding: 0 0 10px 10px; border-left: 2px solid var(--accent); border-bottom: 1px solid var(--line-soft); }
-  .label-block strong { color: var(--text); font-size: 13px; font-weight: 650; }
-  .label-block p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
-  .preview-swap { min-height: 100%; will-change: transform, opacity; }
-  .preview-eyebrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); margin-bottom: 13px; color: var(--faint); font: 12px/1.5 var(--font-mono); }
-  .preview-eyebrow span:last-child { text-align: right; white-space: nowrap; }
-  .preview-title { margin: 0 0 15px; color: var(--text); font: 600 20px/1.4 var(--font-ui); overflow-wrap: anywhere; white-space: pre-wrap; }
-  .preview-text { margin: 0; color: var(--text); font-size: 13px; line-height: 1.85; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .preview-text.muted, .preview-note { color: var(--muted); }
-  .preview-note { margin: var(--space-4) 0 0; font-size: 12px; line-height: 1.75; }
-  .code-sheet { margin: 0; padding: 17px; overflow: auto; border: 1px solid var(--line); border-left: 3px solid var(--accent); background: var(--panel); color: var(--text); font: 12px/1.75 var(--font-mono); white-space: pre; }
-  .link-host { margin: 8px 0 12px; color: var(--accent); font: 600 20px/1.3 var(--font-ui); overflow-wrap: anywhere; }
-  .link-url { color: var(--muted); font: 12px/1.7 var(--font-mono); overflow-wrap: anywhere; }
-  .link-rule { width: 46px; height: 3px; margin: 23px 0; background: var(--accent); }
-  .image-frame { height: 210px; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); background: repeating-conic-gradient(color-mix(in srgb, var(--line) 22%, transparent) 0 25%, transparent 0 50%) 0 0 / 14px 14px; }
-  .image-frame img { max-width: 100%; max-height: 100%; display: block; object-fit: contain; }
-  /* 留出头部、底栏和尺寸那一行，外层不再出现第二条滚动条。 */
-  .image-stage { height: max(160px, calc(100vh - 264px)); display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line-soft); background: repeating-conic-gradient(color-mix(in srgb, var(--line) 22%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+  .preview-swap { position: relative; min-height: 100%; }
+  .picture { height: 100%; display: flex; flex-direction: column; }
+  .favorite-note { margin: 0 0 12px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+  .picture .favorite-note { margin: 10px 16px; }
+  .preview-text { margin: 0; color: var(--text); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .preview-text.mono { font: 13px/1.65 var(--font-mono); }
+  .preview-note { margin: var(--space-4) 0 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
+  mark { padding: 0 1px; border-radius: 2px; background: var(--hand-mark); box-shadow: inset 0 -1.5px 0 var(--hand-line-strong); color: inherit; }
+  .image-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; background: repeating-conic-gradient(color-mix(in srgb, var(--line) 22%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
   .image-stage img { display: block; max-width: none; user-select: none; }
   /* 原尺寸：可以拖动或用方向键平移，不显示滚动条。 */
   .image-stage.original { display: block; overflow: auto; cursor: grab; scrollbar-width: none; }
@@ -251,14 +216,13 @@
   .image-missing { color: var(--faint); font-size: 12px; }
   .selectable { user-select: text; cursor: text; }
   .selectable::selection, .selectable *::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
-  .cut { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; color: var(--faint); font: 12px var(--font-mono); white-space: nowrap; }
+  .cut { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; color: var(--faint); font-size: 12px; white-space: nowrap; }
   .cut::before, .cut::after { content: ""; flex: 1; height: 1px; background: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px); }
-  .image-meta { display: flex; justify-content: space-between; gap: var(--space-2); margin-top: 10px; color: var(--muted); font: 12px var(--font-mono); }
-  .color-block { height: 154px; border: 1px solid var(--line); }
-  .color-value { margin-top: 13px; font: 600 20px var(--font-mono); overflow-wrap: anywhere; }
-  .color-channels { margin-top: 7px; color: var(--muted); font: 12px/1.8 var(--font-mono); }
-  .file-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-  .file-list li { display: flex; align-items: flex-start; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); font-size: 12px; overflow-wrap: anywhere; }
+  .color-block { height: 120px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+  .color-channels { margin-top: 14px; color: var(--text); font: 13px/1.9 var(--font-mono); }
+  .file-list { margin: 0; padding: 0; list-style: none; }
+  .file-list li { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; overflow-wrap: anywhere; }
+  .file-list li:first-child { padding-top: 0; }
   .file-list svg { width: 18px; height: 18px; flex: none; }
   .file-state { width: 18px; flex: none; text-align: center; font: 600 12px/18px var(--font-mono); }
   .file-list li.missing .file-state, .file-list li.missing small { color: var(--state-caution); }
@@ -270,33 +234,10 @@
   .file-note { margin: var(--space-4) 0 0; padding: 8px 10px; border-left: 2px solid var(--state-caution); background: color-mix(in srgb, var(--state-caution) 8%, transparent); color: var(--muted); font-size: 12px; line-height: 1.7; }
   .file-note.neutral { border-left-color: var(--line); background: color-mix(in srgb, var(--line) 12%, transparent); }
   .partial { margin: var(--space-4) 0 0; color: var(--state-caution); font-size: 12px; line-height: 1.6; }
-  .empty-preview { padding: var(--space-6) 0; color: var(--muted); line-height: 1.8; }
+  .picture .partial { margin: 8px 16px; }
+  .empty-preview { color: var(--muted); line-height: 1.8; }
   .empty-preview strong { color: var(--text); font-size: 15px; }
   .empty-preview p { margin: var(--space-2) 0 0; font-size: 12px; }
-  .expanded .preview-title { font-size: 20px; }
-  .expanded .preview-text { font-size: 15px; }
-  .compact .preview-eyebrow { display: none; }
-  .compact .preview-title { margin-bottom: 8px; font-size: 15px; }
-  .compact .preview-text { font-size: 13px; line-height: 1.72; }
-  .compact .preview-note { margin-top: 8px; font-size: 12px; }
-  .compact .code-sheet { padding: 9px 11px; font-size: 12px; line-height: 1.65; }
-  .compact .link-host { margin: 0 0 6px; font-size: 15px; }
-  .compact .link-url { font-size: 12px; }
-  .compact .link-rule { margin: 10px 0; }
-  .compact .image-frame { height: 82px; }
-  .compact .image-meta { margin-top: 6px; font-size: 12px; }
+  .compact .image-stage { height: 82px; flex: none; }
   .compact .color-block { height: 52px; }
-  .compact .color-value { margin-top: 8px; font-size: 15px; }
-  .compact .color-channels { margin-top: 3px; font-size: 12px; }
-  .compact .file-list li { padding: 6px 0; }
-  .compact .file-note { margin-top: 8px; font-size: 12px; }
-  .compact .empty-preview { padding: 8px 0; }
-  .compact .partial { margin-top: 8px; }
-  @media (max-width: 599px) {
-    .preview-eyebrow span:last-child { display: none; }
-    .preview-title { font-size: 15px; }
-    .preview-text { font-size: 13px; }
-    .code-sheet { padding: var(--space-3); font-size: 12px; }
-    .link-host { font-size: 15px; }
-  }
 </style>

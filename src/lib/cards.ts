@@ -1,6 +1,6 @@
 // 牌面与摆放的纯函数：类型判定、内容拆分、时间分组、列表几何。
 // 不依赖 DOM 和 Svelte，state.svelte.ts 与组件共用，tools/test-panel-key-repeat.mjs 直接测试。
-import type { HistoryItem } from "./ipc";
+import type { HistoryItem, SearchFilter } from "./ipc";
 
 /** 九种牌面。判定只用后端已有字段（kind、preview、file_names），文本类按内容推断。 */
 export type CardKind = "short" | "long" | "link" | "code" | "image" | "color" | "file" | "mail" | "number";
@@ -124,6 +124,40 @@ export const sourceName = (item: HistoryItem) => item.source_name?.trim() || ite
 export const imageSize = (item: HistoryItem) => (/(\d+)\s*[×x]\s*(\d+)/.exec(item.preview ?? "") ?? []).slice(1, 3).join(" × ");
 export const cardLabel = (item: HistoryItem) => item.title || firstLine(item.preview ?? "") || item.file_names[0] || "图片";
 
+/** 一行大约放得下这么宽（半角 1、全角 2），再往后的命中在行里看不见。 */
+export const ROW_UNITS = 36;
+/**
+ * 搜到的词在后半句时，一行该从第几个字符开始显示，才看得见命中；0 表示从头显示就行。
+ * 命中前面留几个字，看得出上下文。room 是这一行放得下的宽度。
+ */
+export function hitStart(text: string, words: readonly string[], room = ROW_UNITS) {
+  const lower = text.toLowerCase();
+  const found = words.map((word) => [lower.indexOf(word.toLowerCase()), word.length]).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0])[0];
+  if (!found) return 0;
+  let units = 0;
+  for (const character of text.slice(0, found[0] + found[1])) units += character > "\u2e80" ? 2 : 1;
+  if (units <= room) return 0;
+  // 从整个字符开始，不切开代理对。
+  return [...text.slice(0, found[0])].slice(0, -6).join("").length;
+}
+
+/** 网址和单行路径从中间省略：末尾这几个字符总是显示，相似的几条差别几乎都在这里。其他内容返回 null。 */
+const TAIL_CHARS = 18;
+export function middleCut(text: string): { head: string; tail: string } | null {
+  const value = text.trim();
+  if (value.includes("\n")) return null;
+  const link = linkParts(value);
+  if (!link && !/^(?:[a-z]:[\\/]|\\\\|~?\/[^/\s]+\/)/i.test(value)) return null;
+  const shown = link ? link.host + link.prefix + link.tail : value;
+  const cut = Math.max(0, shown.length - TAIL_CHARS);
+  return { head: shown.slice(0, cut), tail: shown.slice(cut) };
+}
+
+/** 预览用等宽字体的内容：代码、网址、路径，以及靠空格缩进对齐的多行文字（终端输出、报错、表格）。 */
+export function isMono(text: string, kind: CardKind) {
+  return kind === "code" || middleCut(text) !== null || text.split("\n").filter((line) => /^(?:\t| {2,})\S/.test(line)).length >= 2;
+}
+
 const pad = (value: number) => String(value).padStart(2, "0");
 const clock = (date: Date) => `${date.getHours()}:${pad(date.getMinutes())}`;
 const dayStart = (millis: number) => { const date = new Date(millis); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
@@ -155,32 +189,71 @@ export function timeGroup(millis: number, now = Date.now()): TimeGroup {
   return "更早";
 }
 
-// ---------------- 列表几何（窗口 960 × 540，CSS 像素） ----------------
+// ---------------- 用打字筛选 ----------------
+export type FilterOption = { label: string; words: string[]; patch: SearchFilter };
+
+/** 后端认的四种类型；words 是打字时认的说法。 */
+export const KIND_OPTIONS: FilterOption[] = [
+  { label: "文本", words: ["文本"], patch: { kind: "文本" } },
+  { label: "富文本", words: ["富文本"], patch: { kind: "富文本" } },
+  { label: "图片", words: ["图片", "截图"], patch: { kind: "图片" } },
+  { label: "文件", words: ["文件"], patch: { kind: "文件" } },
+];
+
+/** 按本地日历日计算，跨夏令时也保持当地午夜的边界。 */
+export function dateOptions(now: number): FilterOption[] {
+  const day = (offset: number) => {
+    const date = new Date(now);
+    date.setHours(0, 0, 0, 0);
+    return date.setDate(date.getDate() + offset);
+  };
+  return [
+    { label: "今天", words: ["今天"], patch: { since_ms: day(0), before_ms: undefined } },
+    { label: "昨天", words: ["昨天"], patch: { since_ms: day(-1), before_ms: day(0) } },
+    { label: "近 7 天", words: ["近7天", "7天"], patch: { since_ms: day(-6), before_ms: undefined } },
+    { label: "近 30 天", words: ["近30天", "30天"], patch: { since_ms: day(-29), before_ms: undefined } },
+  ];
+}
+
+/** 来源程序：按进程名去重，“来源不明”是显示文案，不能拿去查询。 */
+export function sourceOptions(items: readonly HistoryItem[]): FilterOption[] {
+  const names = new Map<string, string>();
+  for (const item of items) if (item.source && item.source !== "来源不明" && !names.has(item.source)) names.set(item.source, sourceName(item));
+  return [...names].map(([source, name]) => ({ label: name, words: [name.toLowerCase(), source.toLowerCase()], patch: { source } }));
+}
+
+/**
+ * 搜索词的最后一个词正好是某个类型、时间或来源程序的说法（至少两个字）时，给出对应的筛选。
+ * 已经设过的那一类不再提示。来源名从任意一个单词开头算起，“chrome”认得出 Google Chrome。
+ */
+export function suggestFilter(query: string, filter: SearchFilter, now: number, sources: readonly FilterOption[]): FilterOption | null {
+  const word = query.trim().toLowerCase().split(/\s+/).at(-1) ?? "";
+  if ([...word].length < 2) return null;
+  const starts = (option: FilterOption) => option.words.some((name) => name.startsWith(word));
+  return (!filter.kind && KIND_OPTIONS.find(starts))
+    || (filter.since_ms === undefined && dateOptions(now).find(starts))
+    || (!filter.source && sources.find((option) => option.words.some((name) => name.startsWith(word) || name.includes(` ${word}`))))
+    || null;
+}
+
+// ---------------- 面板几何（窗口 960 × 540，CSS 像素） ----------------
 /** 数字键 1–7 对应列表里看得见的前 7 条。 */
 export const FAN = 7;
-export const ORIGIN_X = 112, ORIGIN_Y = 13;
-export const COMP_H = 460;
+/** 面板底板：左边列表，右边预览，在窗口里左右居中。 */
+export const PANEL_W = 820, PANEL_H = 476;
+export const ORIGIN_X = 70, ORIGIN_Y = 13;
 
-export type Box = { x: number; y: number; w: number; h: number; r: number };
+export type Box = { x: number; y: number; w: number; h: number };
 
-export const SPREAD_W = 616, ROW_X = 8, ROW_W = 600, ROW_H = 40, ROW_GAP = 4, HEAD_H = 28, SPREAD_TOP = 48, SPREAD_BOTTOM = 48;
-export const SPREAD_VIEW = COMP_H - SPREAD_TOP - SPREAD_BOTTOM;
+/** 列表：行高固定，换选中时没有一行会移动。x 从底板左边算。 */
+export const ROW_X = 12, ROW_W = 376, ROW_H = 40, HEAD_H = 24;
+/** 顶栏和底栏之间的内容区，列表和预览同高。 */
+export const SPREAD_TOP = 48, SPREAD_BOTTOM = 40;
+export const SPREAD_VIEW = PANEL_H - SPREAD_TOP - SPREAD_BOTTOM;
+/** 预览：平时在右边，放大时占满内容区。 */
+export const VIEW_X = 398, VIEW_W = PANEL_W - VIEW_X - ROW_X, WIDE_W = PANEL_W - ROW_X * 2;
 /** 只为可视区上下这么远的行建元素。 */
 export const SPREAD_MARGIN = 160;
-
-/** 选中行展开后的高度（承担预览）；已经看全的类型不展开。 */
-export function expandedHeight(item: HistoryItem, kind = cardKind(item)) {
-  const lines = (item.preview ?? "").split("\n").filter((line) => line.trim()).length;
-  switch (kind) {
-    case "long": return Math.max(ROW_H, 28 + 20 * Math.min(4, lines));
-    case "code": return Math.max(ROW_H, 28 + 20 * Math.min(4, lines));
-    case "link": return linkParts(item.preview ?? "")?.prefix || linkParts(item.preview ?? "")?.tail ? 64 : ROW_H;
-    case "image": return 124;
-    case "color": return 100;
-    case "file": return item.file_names.length > 1 ? Math.min(4, item.file_names.length) * 20 + 22 : ROW_H;
-    default: return ROW_H;
-  }
-}
 
 export type SpreadRow = { y: number; h: number };
 export type SpreadHead = { name: string; y: number; index: number; count: number };
@@ -197,7 +270,7 @@ export type SpreadLayout = {
  * 选中项始终在可视区内；可视区顶边不切半截行（推到行边界），底边保留半截提示下面还有。
  */
 export function spreadLayout(items: readonly HistoryItem[], selected: number, previousScroll: number,
-  groupOf: ((item: HistoryItem) => string) | null, kinds?: readonly CardKind[]): SpreadLayout {
+  groupOf: ((item: HistoryItem) => string) | null): SpreadLayout {
   const rows: SpreadRow[] = [];
   const heads: SpreadHead[] = [];
   let y = 0;
@@ -208,11 +281,10 @@ export function spreadLayout(items: readonly HistoryItem[], selected: number, pr
       if (name !== last) { heads.push({ name, y, index, count: 0 }); y += HEAD_H; last = name; }
       heads[heads.length - 1].count += 1;
     }
-    const h = index === selected ? expandedHeight(item, kinds?.[index]) : ROW_H;
-    rows.push({ y, h });
-    y += h + ROW_GAP;
+    rows.push({ y, h: ROW_H });
+    y += ROW_H;
   });
-  const total = Math.max(0, y - ROW_GAP);
+  const total = y;
   let scroll = Math.max(0, previousScroll);
   const current = rows[selected];
   if (current) {
@@ -239,12 +311,36 @@ export function spreadLayout(items: readonly HistoryItem[], selected: number, pr
   return { rows, heads, total, scroll, visible, rendered };
 }
 
+/**
+ * 滚轮：从现在的滚动位置翻 rows 行，停在行边界上（那一行带着分组标题就连标题一起露出来）。
+ * 返回新的滚动位置；已经到头时不变。
+ */
+export function scrollRows(layout: SpreadLayout, rows: number) {
+  const first = layout.visible[0] ?? 0;
+  const target = Math.max(0, Math.min(layout.rows.length - 1, first + rows));
+  const head = layout.heads.find((entry) => entry.index === target);
+  const wanted = head?.y ?? layout.rows[target]?.y ?? 0;
+  // 末尾停在最后一行完整露出的第一个行边界。
+  const last = Math.max(0, layout.total - SPREAD_VIEW);
+  if (wanted <= last) return wanted;
+  const edges = [...layout.heads.map((entry) => entry.y), ...layout.rows.map((row) => row.y)].filter((y) => y >= last - 0.5);
+  return Math.min(...edges, wanted);
+}
+
+/** 离内容坐标 y 最近的可见行（指针落在分组标题或列表末尾的空白上时用）。 */
+export const nearestRow = (layout: SpreadLayout, y: number) => layout.visible.reduce((best, index) => {
+  const away = (at: number) => Math.abs(layout.rows[at].y + layout.rows[at].h / 2 - y);
+  return best < 0 || away(index) < away(best) ? index : best;
+}, -1);
+
+/** 内容坐标 y 处是哪一行；落在分组标题或空白处返回 -1。 */
+export const rowAt = (layout: SpreadLayout, y: number) => layout.visible.find((index) => y >= layout.rows[index].y && y < layout.rows[index].y + layout.rows[index].h) ?? -1;
+
 /** 一屏的步长（可见条数 − 1）。 */
 export const pageStep = (layout: SpreadLayout | null) => Math.max(1, (layout?.visible.length ?? 1) - 1);
 
 // ---------------- 避让外形（set_hit_regions 的 avoid） ----------------
-// 后端只按这个外形挪窗口避开光标行；它固定不变，不随选中哪条、选中行展开多高变化。
-// 按键提示、看全、横幅、通知、已选清单这些临时件不算在内（它们照常进点击区域）。
+// 后端只按这个外形挪窗口避开光标行；它固定不变。新手提示、横幅这些临时件不算在内（它们照常进点击区域）。
 export const WINDOW_W = 960, WINDOW_H = 540;
 /** 阴影外扩，与 Panel.svelte 上报点击区域时的外扩一致。 */
 export const SHADOW_PAD = 16;
@@ -256,7 +352,7 @@ const outline = (left: number, top: number, right: number, bottom: number): Outl
   return { left: l, top: t, width: r - l, height: b - t };
 };
 
-/** 列表的固定外形：底板 616 × 460 加阴影外扩（裁到窗口内）。 */
+/** 面板的固定外形：底板 820 × 476 加阴影外扩（裁到窗口内）。 */
 export function listOutline(): Outline {
-  return outline(ORIGIN_X - SHADOW_PAD, ORIGIN_Y - SHADOW_PAD, ORIGIN_X + SPREAD_W + SHADOW_PAD, ORIGIN_Y + COMP_H + SHADOW_PAD);
+  return outline(ORIGIN_X - SHADOW_PAD, ORIGIN_Y - SHADOW_PAD, ORIGIN_X + PANEL_W + SHADOW_PAD, ORIGIN_Y + PANEL_H + SHADOW_PAD);
 }

@@ -4,7 +4,7 @@ import { tick, untrack } from "svelte";
 import * as ipc from "./ipc";
 import type { GuideSettings, HistoryItem, HistorySnapshot, HitRegion, Outline, PanelInteraction, PasteMode, QueueState, SearchSelection, Timing, UnlistenFn } from "./ipc";
 import { applyPreferences, DEFAULT_PREFERENCES, normalizePreferences, type Preferences } from "./preferences";
-import { cardKind, FAN, listOutline, pageStep, spreadLayout, timeGroup, type SpreadLayout } from "./cards";
+import { cardKind, dateOptions, FAN, listOutline, nearestRow, pageStep, scrollRows, sourceOptions, spreadLayout, suggestFilter, timeGroup, type SpreadLayout } from "./cards";
 import { dealtGuideItems, defaultGuideSettings, GUIDE_CARD_IDS, normalizePanelGuide } from "./guideCards";
 import { matchedActionItems } from "./panelActions";
 import { isMac, keyLabel, normalizePanelKey, primary, queueErrorMessage, secondary } from "./platform";
@@ -132,6 +132,22 @@ export class PanelState {
   filterOpen = $state(false);
   filterCount = $derived(Number(!!this.filter.kind) + Number(!!this.filter.source) + Number(this.filter.since_ms !== undefined));
   searching = $derived(this.mode === "search" && (!!this.query.trim() || this.filterCount > 0));
+  // 搜索框里的筛选标签；顺序就是 Backspace 去掉的倒序。
+  filterChips = $derived.by((): { label: string; clear: ipc.SearchFilter }[] => {
+    const { kind, since_ms, before_ms, source } = this.filter;
+    const chips: { label: string; clear: ipc.SearchFilter }[] = [];
+    if (kind) chips.push({ label: kind, clear: { kind: undefined } });
+    if (since_ms !== undefined) chips.push({
+      label: dateOptions(this.openedAt).find(({ patch }) => patch.since_ms === since_ms && patch.before_ms === before_ms)?.label ?? "时间",
+      clear: { since_ms: undefined, before_ms: undefined },
+    });
+    if (source) chips.push({ label: this.sources.find((option) => option.patch.source === source)?.label ?? source, clear: { source: undefined } });
+    return chips;
+  });
+  sources = $derived.by(() => sourceOptions([...this.history.items, ...this.favorites]));
+  /** 正在输入的最后一个词能当筛选用：按 Tab 换成筛选。 */
+  filterHint = $derived.by(() => this.mode === "search" && !this.imeActive && !this.filterOpen
+    ? suggestFilter(this.query, this.filter, this.openedAt, this.sources) : null);
   searchPending = $state(false);
   searchFailed = $state(false);
   hasMore = $state(false);
@@ -163,8 +179,10 @@ export class PanelState {
   openedAt = $state(Date.now());
   // 拖动一张牌期间为 true：Panel 把命中区域临时扩到整个窗口，牌不会被窗口区域裁掉。
   dragging = $state(false);
-  // 列表的滚动位置只由选中项推动（逐条、翻屏），不是独立滚动条；见 spread。
+  // 列表的滚动位置：选中项走出可视区时跟着走（见 spread），滚轮直接翻（见 scrollList）。
   private spreadScroll = 0;
+  // 滚轮翻动后让 spread 按新的滚动位置重算。
+  private scrollRevision = $state(0);
   queue = $state<QueueState | null>(null);
   // 等后端用 queue:changed 确认本次提交已入队，再清理仍与提交快照相同的 stack。
   private queueSubmission: QueueSubmission | null = null;
@@ -257,12 +275,13 @@ export class PanelState {
   groupOf = (item: HistoryItem): string => item.action ? "操作"
     : this.searching && item.favorite ? "收藏" : timeGroup(item.copied_ms, this.openedAt);
   /**
-   * 列表的版面（行位置、分组标题、滚动、看得见的行）。滚动只由选中项推动，
-   * 所以这里顺手记下新的滚动量；同样的输入重复计算结果不变。
+   * 列表的版面（行位置、分组标题、滚动、看得见的行）。选中项总在可视区里，
+   * 这里顺手记下调整后的滚动量；同样的输入重复计算结果不变。
    */
   spread = $derived.by((): SpreadLayout => {
+    void this.scrollRevision;
     const groups = this.searching || this.handList === "recent" ? this.groupOf : null;
-    const layout = spreadLayout(this.handSource, this.selected, this.spreadScroll, groups, this.kinds);
+    const layout = spreadLayout(this.handSource, this.selected, this.spreadScroll, groups);
     this.spreadScroll = layout.scroll;
     return layout;
   });
@@ -1038,11 +1057,12 @@ export class PanelState {
   };
 
   // 搜索结果高亮按 searchedQuery（已经拿到回复的那次搜索词）算，不按正在输入的 query。
+  hitWords = $derived(this.searching && !this.imeActive ? this.searchedQuery.split(/\s+/).filter(Boolean) : []);
   highlights(text: string) {
     const lower = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
     const normalized = lower(text);
     const hits = new Set<number>();
-    if (this.searching && !this.imeActive) for (const word of this.searchedQuery.split(/\s+/).filter(Boolean).map(lower)) {
+    for (const word of this.hitWords.map(lower)) {
       let at = normalized.indexOf(word);
       while (at >= 0) {
         for (let i = at; i < at + word.length; i++) hits.add(i);
@@ -1345,7 +1365,7 @@ export class PanelState {
     }
   }
 
-  /** ↑ ↓：上一条 / 下一条（看全打开时 ← → 也是）；到头不动。 */
+  /** ↑ ↓：上一条 / 下一条（放大预览时 ← → 也是）；到头不动。 */
   move = (offset: number) => {
     if (this.holdDelete) this.clearHold();
     const count = this.handSource.length;
@@ -1375,11 +1395,47 @@ export class PanelState {
     if (target !== this.selected) { if (this.holdDelete) this.clearHold(); this.selected = target; }
   };
 
-  /** 滚轮：逐条。 */
-  wheel = (direction: 1 | -1) => {
-    if (!this.visible || !this.interactive || this.busy || this.pendingDom || this.previewOpen || this.dragging) return;
-    this.move(direction);
+  private get pointerReady() {
+    return this.visible && this.interactive && !this.busy && !this.pendingDom && !this.previewOpen && !this.dragging
+      && !this.menu && !this.filterOpen && !this.editing;
+  }
+
+  /** 滚轮：列表翻 rows 行，选中离指针最近的那条（y 是指针在列表可视区里的纵坐标）。 */
+  scrollList = (rows: number, y: number) => {
+    if (!this.pointerReady || !this.handSource.length) return;
+    const from = this.spread.scroll;
+    this.spreadScroll = scrollRows(this.spread, rows);
+    if (this.holdDelete) this.clearHold();
+    // 已经到头：继续滚就让选中项走到头。
+    if (this.spreadScroll === from) { this.move(rows); return; }
+    const layout = spreadLayout(this.handSource, -1, this.spreadScroll, this.searching || this.handList === "recent" ? this.groupOf : null);
+    this.selected = Math.max(0, nearestRow(layout, y + layout.scroll));
+    this.scrollRevision += 1;
   };
+
+  /** 鼠标移到一条上：选中它，右边跟着显示。只认完整露出来的行，免得列表自己滚起来。 */
+  hover = (index: number) => {
+    if (!this.pointerReady || index === this.selected || !this.spread.visible.includes(index)) return;
+    if (this.holdDelete) this.clearHold();
+    this.selected = index;
+  };
+
+  /** 点“最近 / 收藏”：搜索中先清空搜索。 */
+  openTab = async (list: "recent" | "favorites") => {
+    if (this.searching) { this.clearSearch(); await tick(); }
+    this.switchHandList(list);
+  };
+
+  /** 把正在输入的最后一个词换成筛选。 */
+  applyFilterHint = () => {
+    const hint = this.filterHint;
+    if (!hint) return false;
+    this.query = this.query.trim().split(/\s+/).slice(0, -1).join(" ");
+    this.filter = { ...this.filter, ...hint.patch };
+    return true;
+  };
+
+  removeFilter = (clear: ipc.SearchFilter) => { this.filter = { ...this.filter, ...clear }; };
 
   // 鼠标取用入口：按设置把左键 / 中键换成粘贴模式，再走与键盘相同的 choose；“不做额外操作”只选中该条。
   chooseByMouse = (index: number, event: MouseEvent) => {
@@ -1459,7 +1515,12 @@ export class PanelState {
     const item = this.currentItem;
     if (!this.visible || !this.interactive || this.busy || this.awaitingRelease || this.previewOpen || !item) return;
     if (this.guideNotice(item)) return;
-    if (this.isTaken(item.id)) return;
+    // 已经选了的再按一次空格就不选了。
+    if (this.isTaken(item.id)) {
+      this.dropStackUndo();
+      this.stack = this.stack.filter((entry) => entry.id !== item.id);
+      return;
+    }
     if (this.stack.length >= STACK_LIMIT) {
       this.showNotice(`最多选 ${STACK_LIMIT} 张：先按 ${keyLabel("↵")} 一起粘贴，或 ${keyLabel("Backspace")} 放回`, 3600);
       return;
@@ -1480,7 +1541,7 @@ export class PanelState {
   };
 
   /** Esc 清空已选：留 5 秒可用 Ctrl+Z 恢复。 */
-  private clearStack() {
+  clearStack() {
     const items = this.stack;
     if (!items.length) return;
     this.dropStackUndo();
@@ -1507,7 +1568,7 @@ export class PanelState {
   }
 
   /** Ctrl+Shift+Enter 只负责逐张放；Shift+Enter 永远只复制当前一张，不再按上下文换义。 */
-  startStackQueue = async (automatic: boolean, pasteMode: "paste" | "text" | "flat", event?: KeyboardEvent) => {
+  startStackQueue = async (automatic: boolean, pasteMode: "paste" | "text" | "flat", event?: KeyboardEvent | MouseEvent) => {
     if (this.imeActive || this.searchPending || this.searchFailed || this.menu || this.filterOpen) return;
     if (isMac && !automatic) { this.message = "macOS 版暂不支持逐张粘贴"; return; }
     const guarded = this.stack.find((item) => item.guide_id || item.action);
@@ -1524,13 +1585,19 @@ export class PanelState {
       return;
     }
     if (this.interaction === "activated") {
-      if (!event || event.isTrusted !== true || event.type !== "keydown" || !this.inputHasFocus()
-        || event.repeat || event.isComposing || this.composing || event.keyCode === 229
+      if (!event || event.isTrusted !== true || !this.inputHasFocus() || this.composing
         || performance.now() - this.compositionEnded < 50 || event.timeStamp - this.compositionEnded < 50) return;
-      this.observeModifiers(event);
-      this.heldDomKeys.set(this.domCode(event), event.timeStamp);
-      this.armDomChoice({ session, panelMode: this.mode, id: ids[0], mode: pasteMode, queueIds: ids, automatic,
-        selection, code: this.domCode(event), downAt: event.timeStamp, released: false });
+      const choice = { session, panelMode: this.mode, id: ids[0], mode: pasteMode, queueIds: ids, automatic, selection, downAt: event.timeStamp };
+      if (event.type === "click" && (event as MouseEvent).detail > 0) {
+        this.observeModifiers(event);
+        this.armDomChoice({ ...choice, code: null, released: true });
+        return;
+      }
+      const key = event as KeyboardEvent;
+      if (key.type !== "keydown" || key.repeat || key.isComposing || key.keyCode === 229) return;
+      this.observeModifiers(key);
+      this.heldDomKeys.set(this.domCode(key), key.timeStamp);
+      this.armDomChoice({ ...choice, code: this.domCode(key), released: false });
       return;
     }
     this.busy = true;
@@ -1544,8 +1611,8 @@ export class PanelState {
     if (!this.previewOpen || !keys.includes(key)) return false;
     if (typeof document === "undefined" || typeof document.querySelector !== "function") return true;
     // 看原尺寸图片时滚动的是图片区，其余滚动整个预览。
-    const box = document.querySelector<HTMLElement>(".preview-overlay .image-stage.original")
-      ?? document.querySelector<HTMLElement>(".preview-overlay .overlay-scroll");
+    const box = document.querySelector<HTMLElement>(".view .image-stage.original")
+      ?? document.querySelector<HTMLElement>(".view .view-body");
     if (!box) return true;
     const line = 56, page = Math.max(line, box.clientHeight * 0.85);
     const behavior: ScrollBehavior = this.motion === "none" ? "auto" : "smooth";
@@ -1574,7 +1641,7 @@ export class PanelState {
     return true;
   };
 
-  /** Esc 逐层退出：看全 → 搜索（清空，回到“最近”）→ 已选（清空，可撤销）。返回是否消耗了这次 Esc；没消耗就收起面板。 */
+  /** Esc 逐层退出：放大预览 → 搜索（清空，回到“最近”）→ 已选（清空，可撤销）。返回是否消耗了这次 Esc；没消耗就收起面板。 */
   private escapeLayer() {
     if (this.previewOpen) { this.previewOpen = false; return true; }
     if (this.mode === "search" && (this.query || this.filterCount)) return this.clearSearch();
@@ -1591,7 +1658,7 @@ export class PanelState {
       this.filterOpen = false;
       if (!run && !key.startsWith("Arrow")) return;
     }
-    if (key === "Tab") { this.togglePreview(); return; }
+    if (key === "Tab") { if (!this.applyFilterHint()) this.togglePreview(); return; }
     if (this.previewOpen && (key === "ArrowLeft" || key === "ArrowRight")) { this.move(key === "ArrowLeft" ? -1 : 1); return; }
     if (this.scrollPreview(key)) return;
     switch (key) {
@@ -1721,7 +1788,7 @@ export class PanelState {
     const ctrlOnly = primary(event) && !event.altKey && !secondary(event) && !event.shiftKey;
     const unmodified = !primary(event) && !event.altKey && !secondary(event) && !event.shiftKey;
     const navigation = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
-    // 看全开着：Z 切换原图、Ctrl+C 复制选中文字，方向和翻页键用于看全，不进输入框。
+    // 预览放大着：Z 切换原图、Ctrl+C 复制选中文字，方向和翻页键用于预览，不进输入框。
     if (this.previewOpen) {
       if (unmodified && event.key.toLowerCase() === "z") { event.preventDefault(); if (!event.repeat) this.navigate("Z", event); return; }
       if (ctrlOnly && event.key.toLowerCase() === "c") { event.preventDefault(); if (!event.repeat) this.navigate("Ctrl+C", event); return; }
@@ -1772,7 +1839,13 @@ export class PanelState {
       if (event.key.toLowerCase() === "f") this.input?.focus({ preventScroll: true });
       return;
     }
-    // Tab 是看全，不移动焦点。
+    // 搜索框空着时 Backspace 去掉最后一个筛选。
+    if (event.key === "Backspace" && unmodified && !this.query && this.filterChips.length) {
+      event.preventDefault();
+      if (!event.repeat && settled) this.removeFilter(this.filterChips.at(-1)!.clear);
+      return;
+    }
+    // Tab 是放大预览（或采用筛选提示），不移动焦点。
     if (event.key === "Tab" && !primary(event) && !event.altKey && !secondary(event)) {
       event.preventDefault();
       if (!event.repeat && settled) this.navigate("Tab", event);

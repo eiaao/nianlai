@@ -1922,12 +1922,10 @@ test("v10 手牌：分页、拈一叠、逐张放和数字搜索", async (suite)
     assert.deepEqual(ipc.calls.at(-1), { command: "startQueue", session: 37, ids: [102, 103], automatic: true, mode: "text" });
   });
 
-  await suite.test("Backspace 放回最后一张，已拈条目不会重复进叠", async (context) => {
+  await suite.test("Backspace 放回最后一张，选中回到那一条", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick";
     panel.selected = 0;
-    ipc.emit("key", { session: 37, key: "Space" });
-    ipc.emit("key", { session: 37, key: "ArrowUp" });
     ipc.emit("key", { session: 37, key: "Space" });
     assert.deepEqual(panel.stack.map((item) => item.id), [101]);
     ipc.emit("key", { session: 37, key: "Backspace" });
@@ -2047,11 +2045,12 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     context.mock.timers.enable({ apis: ["setTimeout"] });
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.stack = items().slice(0, 2);
+    panel.query = "周报";
     panel.navigate("Tab");
-    assert.equal(panel.previewOpen, true, "搜索中 Tab 也能看全");
+    assert.equal(panel.previewOpen, true, "搜索中 Tab 也能放大预览");
     keydown(panel, { key: "Escape" });
     assert.equal(panel.previewOpen, false);
-    assert.equal(panel.query, "合成");
+    assert.equal(panel.query, "周报");
     keydown(panel, { key: "Escape" });
     assert.equal(panel.query, "", "第二下清空搜索");
     assert.equal(panel.handList, "recent", "并回到“最近”");
@@ -2111,19 +2110,101 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     }
   });
 
-  await suite.test("滚轮逐条，到头不动", async (context) => {
-    const { panel } = await createPanel(context, PanelState, ipc);
-    panel.mode = "quick"; panel.selected = 2;
-    panel.wheel(1);
-    assert.equal(panel.selected, 3);
-    panel.wheel(-1);
+  await suite.test("滚轮翻列表并选中指针底下那条；短列表和到头后只换选中；放大预览时不动", async (context) => {
+    const many = Array.from({ length: 40 }, (_, index) => ({ ...items()[0], id: 101 + index }));
+    const { panel } = await createPanel(context, PanelState, ipc, { history: { items: many, total: 40, recording: true, last_recorded_ms: null, store_status: null } });
+    panel.mode = "quick"; panel.selected = 0;
+    // 指针停在可视区第三行的位置（分组标题 24，行高 40）。
+    const pointer = 24 + 40 * 2 + 10;
+    panel.scrollList(3, pointer);
+    assert.equal(panel.spread.visible[0], 3, "翻了三行");
+    const under = panel.spread.rows[panel.selected];
+    assert.ok(under.y - panel.spread.scroll <= pointer && pointer < under.y - panel.spread.scroll + under.h, "选中的就在指针底下");
+    panel.scrollList(-3, pointer);
+    assert.equal(panel.spread.scroll, 0, "翻回顶上，分组标题也露出来");
     assert.equal(panel.selected, 2);
-    panel.selected = 0;
-    panel.wheel(-1);
-    assert.equal(panel.selected, 0);
+    panel.scrollList(100, pointer);
+    assert.ok(panel.spread.visible.includes(39), "翻到底");
+    panel.scrollList(100, pointer);
+    assert.equal(panel.selected, 39, "已经到底就把选中项走到头");
     panel.previewOpen = true;
-    panel.wheel(1);
-    assert.equal(panel.selected, 0, "看全打开时滚轮不换牌");
+    panel.scrollList(-3, pointer);
+    assert.equal(panel.selected, 39, "放大预览时滚轮留给预览");
+  });
+
+  await suite.test("放得下的短列表：滚轮只换选中", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc, { history: { items: items().slice(0, 4), total: 4, recording: true, last_recorded_ms: null, store_status: null } });
+    panel.mode = "quick"; panel.selected = 1;
+    panel.scrollList(2, 100);
+    assert.equal(panel.selected, 3);
+    panel.scrollList(-9, 100);
+    assert.equal(panel.selected, 0);
+  });
+
+  await suite.test("鼠标指到哪条选中哪条，列表不跟着滚；菜单开着、忙时和没完整露出的行不换", async (context) => {
+    const many = Array.from({ length: 40 }, (_, index) => ({ ...items()[0], id: 101 + index }));
+    const { panel } = await createPanel(context, PanelState, ipc, { history: { items: many, total: 40, recording: true, last_recorded_ms: null, store_status: null } });
+    panel.mode = "quick"; panel.selected = 0;
+    const last = panel.spread.visible.at(-1);
+    panel.hover(last);
+    assert.equal(panel.selected, last);
+    assert.equal(panel.spread.scroll, 0);
+    panel.hover(last + 1);
+    assert.equal(panel.selected, last, "半露的行不选，免得列表自己滚起来");
+    panel.menu = { id: 101, x: 0, y: 0 };
+    panel.hover(1);
+    panel.menu = null; panel.busy = true;
+    panel.hover(1);
+    assert.equal(panel.selected, last);
+    panel.busy = false;
+    panel.hover(1);
+    assert.equal(panel.selected, 1);
+    assert.deepEqual(ipc.calls, [], "只换选中，不取用");
+  });
+
+  await suite.test("空格再按一次就不选了，其余已选的顺序不变", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    panel.mode = "quick"; panel.selected = 0;
+    for (let i = 0; i < 3; i++) ipc.emit("key", { session: 37, key: "Space" });
+    panel.selected = 1;
+    ipc.emit("key", { session: 37, key: "Space" });
+    assert.deepEqual(panel.stack.map((item) => item.id), [101, 103]);
+    assert.equal(panel.selected, 1, "取消时留在这一条");
+  });
+
+  await suite.test("搜索里最后一个词是类型、时间或程序名：Tab 换成筛选，Backspace 逐个去掉", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    panel.history = { ...panel.history, items: items().map((item, index) => index ? item : { ...item, source: "chrome.exe", source_name: "Google Chrome" }) };
+    panel.query = "周报 昨天";
+    assert.equal(panel.filterHint.label, "昨天");
+    keydown(panel, { key: "Tab" });
+    assert.equal(panel.query, "周报");
+    assert.equal(panel.previewOpen, false, "采用筛选时不放大预览");
+    assert.deepEqual(panel.filterChips.map((chip) => chip.label), ["昨天"]);
+    panel.query = "周报 今天";
+    assert.equal(panel.filterHint, null, "时间已经筛过，不再提示");
+    panel.query = "chr";
+    keydown(panel, { key: "Tab" });
+    assert.equal(panel.filter.source, "chrome.exe");
+    assert.deepEqual(panel.filterChips.map((chip) => chip.label), ["昨天", "Google Chrome"]);
+    assert.equal(panel.searching, true, "搜索框空着，只有筛选也算搜索");
+    keydown(panel, { key: "Backspace" });
+    assert.equal(panel.filter.source, undefined);
+    keydown(panel, { key: "Backspace" });
+    assert.equal(panel.filterCount, 0);
+    panel.query = "普通内容";
+    keydown(panel, { key: "Tab" });
+    assert.equal(panel.previewOpen, true, "没有筛选提示时 Tab 放大预览");
+  });
+
+  await suite.test("搜索中点“收藏”：清空搜索并切过去", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    panel.favorites = [{ ...items()[0], id: 200, favorite: true, favorite_position: 1 }];
+    panel.query = "找点什么";
+    assert.equal(panel.searching, true);
+    await panel.openTab("favorites");
+    assert.equal(panel.query, "");
+    assert.equal(panel.handList, "favorites");
   });
 
   await suite.test("新复制和复用置顶不重排冻结手牌，下次呼出才采用新顺序", async (context) => {
@@ -2390,7 +2471,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
   await suite.test("避让外形：列表固定，不随选中变化；拖牌时不带；没有手牌画面时为 null", async (context) => {
     const { panel } = await createPanel(context, PanelState, ipc);
     panel.mode = "quick"; panel.selected = 0;
-    const list = { left: 96, top: 0, width: 648, height: 489 };
+    const list = { left: 54, top: 0, width: 852, height: 505 };
     assert.deepEqual({ ...panel.avoidOutline }, list);
     for (const index of [3, 8]) { panel.selected = index; assert.deepEqual({ ...panel.avoidOutline }, list, `选中第 ${index + 1} 条时外形不变`); }
     panel.switchHandList("favorites");
@@ -2530,16 +2611,65 @@ test("九种牌面判定与网址拆分（纯函数）", async (suite) => {
     assert.deepEqual(cards.linkParts("https://www.figma.com/"), { href: "https://www.figma.com/", host: "figma.com", prefix: "", tail: "" });
     assert.equal(cards.linkParts("https://a.com/x?q=1 y"), null);
   });
+  await suite.test("搜索命中在一行后半句时，从命中前面一点开始显示", () => {
+    assert.equal(cards.hitStart("会议地点改到三楼", ["地点"]), 0, "看得见就从头显示");
+    assert.equal(cards.hitStart("没有这个词", ["会议"]), 0);
+    const text = `cmd.exe /c "pnpm tauri build --no-bundle" && cp target/release/nianlai.exe`;
+    const from = cards.hitStart(text, ["NIANLAI"]);
+    assert.equal(text.slice(from), "lease/nianlai.exe");
+    assert.equal(cards.hitStart(`${"长".repeat(30)}😀一二三四五目标`, ["目标"]), 30, "不切开代理对");
+    assert.equal(cards.hitStart(`前面 ${"a".repeat(80)}b`, ["b", "前面"]), 0, "多个词以最靠前的为准");
+  });
   await suite.test("避让外形的数值与推导", () => {
-    // 底板 112, 13, 616 × 460，四边各加 16px 阴影；上边裁到窗口内。
-    assert.deepEqual(cards.listOutline(), { left: 112 - 16, top: 0, width: 616 + 32, height: 13 + 460 + 16 });
-    assert.deepEqual(cards.listOutline(), { left: 96, top: 0, width: 648, height: 489 });
+    // 底板 70, 13, 820 × 476，四边各加 16px 阴影；上边裁到窗口内。左右居中。
+    assert.deepEqual(cards.listOutline(), { left: 70 - 16, top: 0, width: 820 + 32, height: 13 + 476 + 16 });
+    assert.deepEqual(cards.listOutline(), { left: 54, top: 0, width: 852, height: 505 });
+    assert.equal(cards.ORIGIN_X * 2 + cards.PANEL_W, cards.WINDOW_W);
   });
   await suite.test("颜色值换算：rgb 输入附 HEX，HSL 正确", () => {
     const color = cards.colorValue("rgb(200, 67, 43)");
     assert.equal(color.hex, "#C8432B");
     assert.deepEqual(color.hsl, [9, 65, 48]);
     assert.deepEqual(cards.colorValue("#fff").rgb, [255, 255, 255]);
+  });
+  await suite.test("换选中时没有一行移动，一组里数字 1–7 都有对应的行", () => {
+    const many = ["短", "长".repeat(400), "一\n二\n三\n四\n五", "https://example.com/a/b/c"].flatMap((preview, index) => [0, 1, 2].map((n) => ({ ...text(preview), id: index * 3 + n, copied_ms: 0 })));
+    const first = cards.spreadLayout(many, 0, 0, () => "刚才");
+    assert.ok(first.visible.length >= cards.FAN);
+    for (const selected of first.visible) assert.deepEqual(cards.spreadLayout(many, selected, 0, () => "刚才"), first, `选中 ${selected}`);
+  });
+  await suite.test("网址和路径从中间省略，别的内容不拆", () => {
+    assert.deepEqual(cards.middleCut("https://github.com/eiaao/nianlai/pull/81/files"), { head: "github.com/eiaao/nia", tail: "nlai/pull/81/files" });
+    assert.equal(cards.middleCut("D:\\project\\nianlai\\release\\0.1.4\\nianlai.exe").tail, "\\0.1.4\\nianlai.exe".slice(-18));
+    assert.equal(cards.middleCut("/usr/local/bin/node").tail, "usr/local/bin/node".slice(-18));
+    for (const value of ["今天 1/2 完成", "/help", "第一行\nD:\\a", "and/or"]) assert.equal(cards.middleCut(value), null, value);
+  });
+  await suite.test("预览用等宽字体的内容", () => {
+    const mono = (value) => cards.isMono(value, cards.cardKind(text(value)));
+    for (const value of ["git log --oneline", "D:\\project\\nianlai\\a.exe", "https://example.com/x", "error[E0308]\n  --> a.rs:1\n   |\n   | ^^^"]) assert.equal(mono(value), true, value);
+    for (const value of ["今天开会", "第一段\n\n第二段", "　　全角缩进\n　　也是正文"]) assert.equal(mono(value), false, value);
+  });
+  await suite.test("打字筛选：至少两个字，认类型、时间和程序名的任意单词开头", () => {
+    const now = new Date(2026, 11, 22, 1).getTime();
+    const sources = cards.sourceOptions([
+      { source: "chrome.exe", source_name: "Google Chrome" }, { source: "GameViewer.exe", source_name: "网易UU远程" },
+      { source: "来源不明", source_name: null }, { source: "chrome.exe", source_name: null },
+    ]);
+    assert.deepEqual(sources.map((option) => option.label), ["Google Chrome", "网易UU远程"]);
+    const hint = (query, filter = {}) => cards.suggestFilter(query, filter, now, sources)?.label ?? null;
+    assert.equal(hint("图片"), "图片");
+    assert.equal(hint("截图"), "图片");
+    assert.equal(hint("会议 昨天"), "昨天");
+    assert.equal(hint("7天"), "近 7 天");
+    assert.equal(hint("Chrome"), "Google Chrome");
+    assert.equal(hint("gamev"), "网易UU远程");
+    assert.equal(hint("图"), null, "一个字不提示");
+    assert.equal(hint("昨天 会议"), null, "只看最后一个词");
+    assert.equal(hint("图片", { kind: "文件" }), null);
+    assert.equal(hint(""), null);
+    const yesterday = cards.suggestFilter("昨天", {}, now, sources).patch;
+    assert.equal(yesterday.since_ms, new Date(2026, 11, 21).getTime());
+    assert.equal(yesterday.before_ms, new Date(2026, 11, 22).getTime());
   });
   await suite.test("列表版面：选中项总在可视区，顶边不切半截，看得见的行连续", () => {
     const many = Array.from({ length: 40 }, (_, index) => ({ ...text(`第 ${index} 条`), id: index, copied_ms: 0 }));
@@ -2726,8 +2856,8 @@ const v11CopySources = {
   "src/lib/panel/SearchBox.svelte": ['输入关键词或数字', '>拼完再搜</span>'],
   "src/lib/panel/HandPanel.svelte": [
     '正在搜索…', '正在加载更早的…', '<b>{panel.filtered.length}</b>{panel.hasMore ? "+" : ""} 条结果', '"打开设置"', '快捷操作',
-    '第 <b>{panel.selected + 1}</b> 条，{panel.recentMore ? "已显示" : "共"} {panel.handSource.length} 条', '{head.count} 条', '往下翻会接着加载更早的',
-    '没有匹配的内容', '清空搜索', '取用对应条目', '"选择"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
+    '往下翻会接着加载更早的', '新来 {panel.arrivals} 条，下次呼出时显示',
+    '没有匹配的内容', '清空搜索', '取用对应条目', '"选 / 不选"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
   ],
   "src/lib/panel/Footer.svelte": [
     '>知道了</button>', '收藏的要按住 {panel.holdDelete.keys} 才删',
@@ -2739,8 +2869,7 @@ const v11CopySources = {
   ],
   "src/lib/panel/Preview.svelte": [
     '没找到“${panel.query}”', '还没复制过东西', '复制点什么，它就出现在这里。',
-    '换个短点的词试试。按 Esc 回到全部。', '贴出去的是原来的色值',
-    '不会打开这个链接，贴出去的就是原网址', '先显示 {count(full.shown)} 字，往下滚看剩下的 {count(full.total - full.shown)} 字',
+    '换个短点的词试试。按 Esc 回到全部。', '先显示 {count(full.shown)} 字，往下滚看剩下的 {count(full.total - full.shown)} 字',
     '这里只显示文字，不显示原来的格式', '（空白）', 'aria-label="连不上"', '>连不上</small>',
     '原文件不在了，贴不了', '个不在了，只贴剩下的', '网络位置连不上，暂时不知道还在不在',
     '只记文件在哪，不存文件本身', '有些格式没记下，这里只显示记下的部分',

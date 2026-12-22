@@ -1,10 +1,15 @@
 <script lang="ts">
   // 手牌只有一个真实输入框；首键、输入法与焦点握手仍由 PanelState 独占。它在列表顶部。
   import type { PanelState } from "../state.svelte";
+  import { keyLabel } from "../platform";
   let { panel }: { panel: PanelState } = $props();
+  const keep = (event: PointerEvent) => event.preventDefault();
 </script>
 
 <div class="search-box" class:active={panel.mode === "search"}>
+  {#each panel.filterChips as chip (chip.label)}
+    <span class="chip">{chip.label}<button type="button" tabindex="-1" aria-label={`去掉筛选：${chip.label}`} onpointerdown={keep} onclick={() => panel.removeFilter(chip.clear)}>×</button></span>
+  {/each}
   <input
     bind:this={panel.input}
     bind:value={panel.query}
@@ -22,10 +27,11 @@
     oncompositionend={panel.endComposition}
   />
   {#if panel.imeActive}<span class="label">拼完再搜</span>
+  {:else if panel.filterHint}<button class="label tab" type="button" tabindex="-1" onpointerdown={keep} onclick={panel.applyFilterHint}>{keyLabel("Tab")} 只看“{panel.filterHint.label}”</button>
   {:else}
     <button class="filters" type="button" tabindex="-1" class:enabled={panel.filterCount > 0 || panel.filterOpen}
       aria-expanded={panel.filterOpen} onpointerdown={(e) => { e.preventDefault(); if (panel.mode === "quick") panel.searchPointer(e); }}
-      onclick={() => { panel.filterOpen = !panel.filterOpen; panel.menu = null; }}>筛选{panel.filterCount || ""}</button>
+      onclick={() => { panel.filterOpen = !panel.filterOpen; panel.menu = null; }}>筛选</button>
   {/if}
 </div>
 
@@ -33,6 +39,10 @@
   .search-box { width: 100%; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; background: var(--hand-card); box-shadow: inset 0 0 0 1px var(--hand-line-strong); color: var(--hand-ink-3); }
   .filters { flex: none; padding: 3px 0 3px 9px; border: 0; border-left: 1px solid var(--hand-line); color: var(--hand-ink-2); background: transparent; font-size: 12px; }
   .filters:hover, .filters.enabled { color: var(--hand-seal); font-weight: 600; }
+  .chip { flex: none; max-width: 120px; display: inline-flex; align-items: center; height: 22px; padding-left: 8px; overflow: hidden; border-radius: 5px; background: var(--hand-card-back); color: var(--hand-ink); font-size: 12px; white-space: nowrap; }
+  .chip button { flex: none; width: 20px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--hand-ink-3); }
+  .chip button:hover { color: var(--hand-seal); }
+  .tab { max-width: 170px; padding: 0; overflow: hidden; border: 0; background: transparent; text-overflow: ellipsis; }
   .label { flex: none; color: var(--hand-ink-3); font-size: 12px; white-space: nowrap; }
   input { width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--hand-ink); caret-color: transparent; font-size: 15px; }
   .active input { caret-color: var(--hand-ink); }
