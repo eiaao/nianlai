@@ -69,7 +69,6 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
 
   await fresh();
   await focus();
-  assert.ok(await read('[...document.querySelectorAll(".card")].every(el => el.querySelector(".kc").getBoundingClientRect().right <= el.querySelector(".tm").getBoundingClientRect().left)'), "空搜索框的组合键提示不遮挡内容类型");
   await press("1", "Digit1", 49, 0, "1");
   await press("2", "Numpad2", 98, 0, "2");
   assert.equal(await read('document.querySelector("input").value'), "12");
@@ -100,6 +99,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await input("https://example.invalid/" + "a".repeat(140));
   assert.equal(await content(".position"), "0 条结果");
   assert.ok(await read('document.querySelector(".position").getBoundingClientRect().left > document.querySelector(".search-float").getBoundingClientRect().right'));
+  assert.equal(await content(".view"), "", "没有结果时预览空着");
   await capture("long-search");
   await click(".blank-row button");
   assert.equal(await selected(), 1);
@@ -129,9 +129,9 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await input("set");
   assert.deepEqual(await rows(), [2], "不抢占代码前缀");
   await press("Tab", "Tab", 9);
-  assert.ok(await content(".preview-overlay"));
+  assert.ok(await read('!!document.querySelector(".view.wide")'));
   await input("Timeout");
-  assert.equal(await content(".preview-overlay"), "", "继续编辑时退出看全");
+  assert.equal(await read('!!document.querySelector(".view.wide")'), false, "继续编辑时收回预览");
   await esc();
   await input("config");
   assert.deepEqual(await rows(), [2], "完整指令也让内容优先");
@@ -139,6 +139,16 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await input("设置");
   assert.equal(await content(".position"), "快捷操作");
   assert.match(await content(".card.on"), /打开设置/);
+
+  // 命中在后半句也看得见；长网址保留域名，命中前省略的部分有省略号。
+  await fresh("long-hits");
+  await focus();
+  await input("needle");
+  assert.deepEqual(await rows(), [1, 2, 3]);
+  await press("End", "End", 35, 2);
+  for (const id of [2, 3]) assert.ok(await read(`(() => { const row = document.querySelector('[data-card-id="${id}"] .r1'), hit = row.querySelector("mark"); return hit.getBoundingClientRect().right <= row.getBoundingClientRect().right; })()`), `第 ${id} 条看得见命中`);
+  assert.match(await content('[data-card-id="3"] .r1'), /^github\.com\/….*needle/);
+  await capture("long-hits");
 
   await fresh("empty-favorites");
   await key("Ctrl+D", 100);
@@ -165,8 +175,8 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await key("Space", 90);
   await key("Space", 90);
   await key("Tab", 140);
-  assert.match(await content(".preview-overlay footer"), /当前预览未加入/);
-  assert.match(await content(".preview-overlay footer"), /粘贴已选 2 条/);
+  assert.match(await content(".view.wide header"), /这条没选/);
+  assert.match(await content(".hint"), /已选\s*2\s*条[\s\S]*一起粘贴/);
   await capture("stack-preview");
   await key("Enter", 100);
   assert.deepEqual((await calls()).at(-1)?.ids, [1, 2]);
@@ -188,7 +198,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   // 右键菜单：标出快捷键；菜单开着时按快捷键作用于这一条。
   await fresh();
   await click('[data-card-id="1"]', "right");
-  assert.ok(await read('document.querySelector(".actions").getBoundingClientRect().bottom <= 473'), "菜单不超出面板");
+  assert.ok(await read('document.querySelector(".actions").getBoundingClientRect().bottom <= 489'), "菜单不超出面板");
   assert.match(await content(".actions"), /编辑\s*Ctrl\+E/);
   await capture("text-menu");
   await key("Ctrl+J", 120);
@@ -223,11 +233,75 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await key("Space", 90);
   await capture("batch");
   const before = await rows();
-  assert.match(await content(".stack p"), /Ctrl\+D[\s\S]*Delete/);
-  await click(".stack p button:nth-child(2)");
+  assert.match(await content(".acts"), /Ctrl\+D[\s\S]*Delete/);
+  assert.deepEqual(await read('[...document.querySelectorAll(".kc.pick")].map(el => el.textContent)'), ["1", "2"], "行里标着第几个选的");
+  assert.equal(await read('getComputedStyle(document.querySelector(\'[data-card-id="1"] .r1\')).opacity'), "1", "已选的文字不变淡");
+  await click(".acts button:nth-child(3)");
   assert.equal((await calls()).at(-1)?.command, "delete_items");
   assert.equal((await rows()).some((id) => before.slice(0, 2).includes(id)), false);
   assert.match(await content(".undo"), /2 条已放进回收站/);
+
+  // 分栏：换选中时没有一行移动，右边总是显示选中的那条。
+  await fresh();
+  const tops = () => read('[...document.querySelectorAll(".card")].map(el => Math.round(el.getBoundingClientRect().y))');
+  const still = await tops();
+  assert.match(await content(".view-body"), /投影转接头/);
+  for (const [id, expected] of [[2, /render\(item\)/], [3, /releases/]]) {
+    await key("ArrowDown", 220);
+    assert.equal(await selected(), id);
+    assert.match(await content(".view-body"), expected);
+    assert.deepEqual(await tops(), still);
+  }
+  await key("ArrowDown", 300);
+  assert.ok(await read('document.querySelector(".view .image-stage img")?.getBoundingClientRect().width > 380'), "图片占满预览");
+  const shownImage = () => read('document.querySelector(".view .image-stage img").src.split("#")[1]');
+  assert.equal(await shownImage(), "820", "停下来后换成清楚的图");
+  await key("Tab", 200);
+  assert.equal(await shownImage(), "original", "放大后用原图");
+  await key("Tab", 200);
+
+  // 鼠标：呼出时停在原地的指针不抢选中，明确移动之后指到哪条选中哪条；滚轮翻列表。
+  await fresh();
+  const move = async (x, y) => { await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }); await sleep(60); };
+  const at = await read('(() => { const r = document.querySelector(\'[data-card-id="3"]\').getBoundingClientRect(); return { x: r.x + 200, y: r.y + 20 }; })()');
+  await move(at.x, at.y);
+  assert.equal(await selected(), 1);
+  await move(at.x + 3, at.y);
+  assert.equal(await selected(), 1, "轻微抖动不换");
+  await move(at.x + 30, at.y);
+  assert.equal(await selected(), 3);
+  await key("ArrowDown", 120);
+  await move(at.x + 34, at.y);
+  assert.equal(await selected(), 4, "键盘选过之后，碰一下鼠标不抢");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: 120 });
+  await sleep(260);
+  assert.ok((await selected()) > 4, "翻过去之后选中指针底下那条");
+  assert.ok(await read(`(() => { const r = document.querySelector(".card.on").getBoundingClientRect(); return r.y - 24 <= ${at.y} && r.bottom + 24 >= ${at.y}; })()`), "选中的就在指针旁边");
+  assert.deepEqual(await calls(), [], "移动和滚动都不取用");
+
+  // 打字筛选：最后一个词换成标签，搜索框空着时 Backspace 去掉。
+  await fresh();
+  await focus();
+  await input("截图");
+  assert.match(await content(".search-box"), /Tab 只看“图片”/);
+  await press("Tab", "Tab", 9);
+  await sleep(120);
+  assert.deepEqual(await rows(), [4, 20]);
+  assert.equal(await read('document.querySelector("input").value'), "");
+  assert.match(await content(".chip"), /图片/);
+  await capture("filter-chip");
+  await press("Backspace", "Backspace", 8);
+  await sleep(120);
+  assert.equal(await content(".chip"), "");
+  assert.ok((await rows()).length > 5);
+
+  // 搜到的词在长文后半段：预览滚到第一处命中。
+  await fresh("long-hits");
+  await focus();
+  await input("farword");
+  await sleep(250);
+  assert.ok(await read('(() => { const box = document.querySelector(".view-body"), hit = box.querySelector("mark"); const b = box.getBoundingClientRect(), h = hit.getBoundingClientRect(); return box.scrollTop > 0 && h.top >= b.top && h.bottom <= b.bottom; })()'), "预览里看得见命中");
+  await capture("long-hit-preview");
   assert.deepEqual(cdp.errors, []);
-  console.log("通过面板渲染回归，搜索、拼音、数字、撤销、手动粘贴、收藏、引导、多选、筛选与右键操作均符合预期");
+  console.log("通过面板渲染回归，搜索、拼音、数字、撤销、手动粘贴、收藏、引导、多选、分栏预览、鼠标、筛选与右键操作均符合预期");
 }

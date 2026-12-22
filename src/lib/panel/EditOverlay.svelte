@@ -67,8 +67,8 @@
 
 <style>
   .backdrop { position: absolute; inset: 0; z-index: 205; pointer-events: auto; }
-  /* 和看全同一个位置和尺寸。 */
-  .editor { position: absolute; z-index: 210; left: 420px; top: 23px; width: 480px; height: 440px; display: flex; flex-direction: column; transform: translateX(-50%); overflow: hidden; border-radius: 12px; background: var(--hand-card); color: var(--hand-ink); box-shadow: var(--hand-lift); }
+  /* 和放大后的预览同一个位置和尺寸。 */
+  .editor { position: absolute; z-index: 210; left: 82px; top: 61px; width: 796px; height: 388px; display: flex; flex-direction: column; overflow: hidden; border-radius: 10px; background: var(--hand-card); color: var(--hand-ink); box-shadow: var(--hand-lift); }
   header, footer { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px; }
   header { border-bottom: 1px solid var(--hand-line); }
   footer { border-top: 1px solid var(--hand-line); }

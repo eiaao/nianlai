@@ -156,9 +156,11 @@ fn layout(anchor: [f64; 4], work: NSRect, scale: f64, mode: PlacementMode) -> La
     let width = 960.0_f64.min(work.size.width);
     let height = 540.0_f64.min(work.size.height);
     let (x, y, fit) = if mode == PlacementMode::Center {
+        // 居中的是看得见的列表：窗口四周的透明边不对称（与 cards.ts 的 listOutline 一致）。
+        const LIST_CENTER: (f64, f64) = (480.0, 252.5);
         (
-            work.origin.x + (work.size.width - width) / 2.0,
-            work.origin.y + (work.size.height - height) / 2.0,
+            work.origin.x + work.size.width / 2.0 - LIST_CENTER.0,
+            work.origin.y + work.size.height / 2.0 - LIST_CENTER.1,
             Fit("center"),
         )
     } else {
@@ -378,7 +380,7 @@ mod tests {
             1.0,
             PlacementMode::Center,
         );
-        assert_eq!((placed.x, placed.y), (480, -822));
+        assert_eq!((placed.x, placed.y), (480, -805));
     }
 
     #[test]

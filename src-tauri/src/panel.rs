@@ -1781,7 +1781,8 @@ impl Panel {
                     "guide":guide,
                     "interaction":self.interaction,
                     "terminal_feedback":self.interaction == Interaction::CloseOnly,
-                    "manualPaste":cfg!(windows) && !reliable_control(&self.target),
+                    // 搜索会让面板拿到前台；不知道原来的输入控件时，搜到的只能复制。
+                    "manualPaste":cfg!(windows) && self.target.focus == 0,
                     // 光标行在窗口客户区里的位置（CSS 像素，可能在窗口外）；前端可选用来避让。
                     "caret":self.layout.as_ref().and_then(window::Layout::caret),
                     "placement":self.layout.as_ref().map(|layout| layout.fit.name()),
@@ -2611,11 +2612,17 @@ impl Panel {
         let restricted = self.interaction == Interaction::Activated;
         #[cfg(target_os = "macos")]
         let restricted = false;
+        // 面板开着时有别的窗口抢过前台（弹窗、通知，或用户切出去又切回来）：
+        // 选中时前台已经回到原来的窗口、输入控件也没变就照常粘贴，否则只复制。
         let external_switch = !search
             && self
                 .hooks
                 .as_ref()
-                .is_some_and(|hooks| hooks.switched_to() != 0);
+                .is_some_and(|hooks| hooks.switched_to() != 0)
+            && {
+                let focus = window::confirm(&self.target);
+                !focus.foreground.success || !focus.focus_restored || focus.focus_unknown
+            };
         let permits = self.permits.as_mut().ok_or("前台监控尚未建立")?;
         let permit = if search {
             match selection {
@@ -2643,7 +2650,7 @@ impl Panel {
         };
         let mut copy_only_reason = None;
         #[cfg(windows)]
-        if search && !reliable_control(&self.target) && copy_only_reason.is_none() {
+        if search && self.target.focus == 0 {
             copy_only_reason = Some("target_control_unverified");
         }
         if restricted && mode != PasteMode::Copy {

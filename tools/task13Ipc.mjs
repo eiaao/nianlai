@@ -138,6 +138,7 @@ export async function invoke(command, args = {}) {
     default: return null;
   }
 }
+export const convertFileSrc = (path) => path;
 export function listen(name, handler) {
   const handlers = listeners.get(name) ?? new Set();
   handlers.add(handler);

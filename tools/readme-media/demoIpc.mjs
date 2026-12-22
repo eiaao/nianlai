@@ -12,7 +12,13 @@ const item = (ago, preview, extra = {}) => ({
   id: nextId++, kind: "文本", preview, file_names: [], source: "", copied_ms: now - ago,
   copy_count: 1, partial: false, favorite: false, favorite_position: null, source_name: null, source_icon: null, ...extra,
 });
-const from = (source, source_name) => ({ source, source_name });
+// 演示用的来源图标：简单的字母块，不用真实程序的图标。
+const ICONS = { "WeChat.exe": ["微", "#2BA245"], "Code.exe": ["‹›", "#2C7FC0"], "msedge.exe": ["e", "#1B7F8C"], "SnippingTool.exe": ["截", "#8A5BC7"], "Figma.exe": ["F", "#D9583B"], "WINWORD.EXE": ["W", "#2B579A"], "OUTLOOK.EXE": ["O", "#0F6CBD"], "WindowsTerminal.exe": ["›_", "#3A3A3A"], "explorer.exe": ["夹", "#C98A12"] };
+const icon = (source) => {
+  const [text, color] = ICONS[source] ?? ["?", "#777777"];
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" rx="9" fill="${color}"/><text x="20" y="27" text-anchor="middle" font-family="Segoe UI, Microsoft YaHei UI" font-size="19" font-weight="600" fill="#fff">${text.replace("‹", "&lt;").replace("›", "&gt;")}</text></svg>`)}`;
+};
+const from = (source, source_name) => ({ source, source_name, source_icon: icon(source) });
 
 const recent = [
   item(40_000, "周五下午三点，三楼小会议室，记得带投影转接头", from("WeChat.exe", "微信")),
@@ -45,6 +51,12 @@ const favorites = [
 const scenario = query.get("scenario");
 if (scenario === "empty-favorites") favorites.length = 0;
 if (scenario === "code") recent[1].preview = "setTimeout(() => loadConfig(), 200)";
+if (scenario === "long-hits") {
+  recent[0].preview = "needle 在开头";
+  recent[1].preview = `cmd.exe /c "pnpm tauri build --no-bundle" && cp target/release/needle.exe release/`;
+  recent[2].preview = "https://github.com/eiaao/nianlai/pull/81/files?short_path=abcdef0123456789&name=needle#diff-3fa1d0a7";
+  recent[3] = { ...recent[3], kind: "文本", preview: `${"这一段写得很长。\n".repeat(60)}farword 在这里\n${"后面还有。\n".repeat(30)}` };
+}
 const all = [...recent, ...favorites];
 const calls = [];
 const deleted = [];
@@ -135,7 +147,8 @@ export async function invoke(command, args = {}) {
       const found = all.find((entry) => entry.id === args.id);
       if (!found || found.kind !== "图片") return null;
       const [width, height] = (/(\d+)\s*×\s*(\d+)/.exec(found.preview) ?? [0, 1920, 1080]).slice(1).map(Number);
-      return { url: picture(found.id), width, height, bytes: 412_000 };
+      // 地址后面带上要的尺寸，测试据此认出显示的是小图还是清楚的那张。
+      return { url: `${picture(found.id)}#${args.max ?? "original"}`, width, height, bytes: 412_000 };
     }
     case "get_thumbnail": return null;
     case "get_full_text": {
@@ -151,6 +164,8 @@ export async function invoke(command, args = {}) {
     default: return null;
   }
 }
+/** 演示图标直接是 data 地址，不经过 asset 协议。 */
+export const convertFileSrc = (path) => path;
 export function listen(name, handler) {
   const handlers = listeners.get(name) ?? new Set();
   handlers.add(handler);
