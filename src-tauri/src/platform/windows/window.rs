@@ -312,7 +312,7 @@ impl Placement {
 /// src/lib/README.md），96 DPI 逻辑像素、窗口客户区坐标 (left, top, right, bottom)。
 /// 前端首次上报列表外形时与此相同，avoid_update 判为无变化，窗口不滑动。
 /// 已选清单、提示等临时元素按契约不计入外形。
-const DEFAULT_AVOID: (f64, f64, f64, f64) = (96.0, 0.0, 744.0, 489.0);
+const DEFAULT_AVOID: (f64, f64, f64, f64) = (54.0, 0.0, 906.0, 505.0);
 
 /// 内容相对光标行最后落在哪里（日志和前端用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -803,11 +803,15 @@ pub struct Shown {
     pub layout: Layout,
 }
 
-/// 屏幕中央：在工作区内水平垂直居中。
-fn place_center(work: &RECT, width: i32, height: i32) -> Placement {
+/// 屏幕中央：让看得见的内容居中（窗口四周的透明边不对称），窗口本身仍收在工作区里。
+fn place_center(work: &RECT, width: i32, height: i32, content: NativeRegion) -> Placement {
+    let content = clamp_content(content, width, height);
+    let axis = |low: i32, high: i32, size: i32, start: i32, end: i32| {
+        ((low + high - start - end) / 2).clamp(low, (high - size).max(low))
+    };
     Placement {
-        x: work.left + ((work.right - work.left - width) / 2).max(0),
-        y: work.top + ((work.bottom - work.top - height) / 2).max(0),
+        x: axis(work.left, work.right, width, content.left, content.right),
+        y: axis(work.top, work.bottom, height, content.top, content.bottom),
         width,
         height,
     }
@@ -852,7 +856,7 @@ fn place(
         Anchor::Rect { x, top, bottom } => {
             place_content(work, Row { x, top, bottom }, gap, width, height, content)
         }
-        Anchor::Center => (place_center(work, width, height), Fit::Center),
+        Anchor::Center => (place_center(work, width, height, content), Fit::Center),
     }
 }
 
@@ -1636,14 +1640,35 @@ mod tests {
     #[test]
     fn center_mode_shrunk_panel_stays_inside_small_work_area() {
         let small = work(0, 0, 500, 400);
-        let p = place_center(&small, 500, 400);
+        let p = place_center(&small, 500, 400, full(500, 400));
         assert_eq!((p.x, p.y), (0, 0));
         assert!(p.within_work(&small));
         // 负坐标的左侧副屏。
         let left = work(-1920, 0, 0, 1080);
-        let p = place_center(&left, 680, 520);
+        let p = place_center(&left, 680, 520, full(680, 520));
         assert_eq!((p.x, p.y), (-1920 + 620, 280));
         assert!(p.within_work(&left));
+    }
+
+    #[test]
+    fn center_mode_centers_the_visible_list_not_the_transparent_window() {
+        // 列表两侧的透明边不一样宽：居中的是列表，左右、上下留白相差不超过取整的 1 像素。
+        for (area, dpi) in [
+            (work(0, 0, 1920, 1040), 96),
+            (work(0, 0, 2160, 1368), 144),
+            (work(-2560, 0, 0, 1400), 120),
+        ] {
+            let (width, height) = panel_size(&area, dpi, dpi);
+            let content = default_content(width, height, dpi);
+            let p = place_center(&area, width, height, content);
+            assert!(p.within_work(&area));
+            let left = p.x + content.left - area.left;
+            let right = area.right - p.x - content.right;
+            assert!((left - right).abs() <= 1, "{left} {right}");
+            let top = p.y + content.top - area.top;
+            let bottom = area.bottom - p.y - content.bottom;
+            assert!((top - bottom).abs() <= 1, "{top} {bottom}");
+        }
     }
 
     #[test]
@@ -1833,22 +1858,22 @@ mod tests {
     // 默认避让外形 = 列表底板加阴影的真实外形，按 DPI 缩放。
     #[test]
     fn default_avoid_is_the_list() {
-        // 与 cards.ts listOutline() 相同：{left 96, top 0, width 648, height 489}。
+        // 与 cards.ts listOutline() 相同：{left 54, top 0, width 852, height 505}。
         assert_eq!(
             default_content(960, 540, 96),
             NativeRegion {
-                left: 96,
+                left: 54,
                 top: 0,
-                right: 744,
-                bottom: 489
+                right: 906,
+                bottom: 505
             }
         );
         // 任何缩放下都与前端上报同一外形的换算结果相同，呼出后首次上报不会被判为变化。
         let list = Avoid {
-            left: 96.0,
+            left: 54.0,
             top: 0.0,
-            width: 648.0,
-            height: 489.0,
+            width: 852.0,
+            height: 505.0,
         };
         for dpi in [96u32, 120, 144, 168, 192] {
             let scale = dpi as f64 / 96.0;
@@ -1863,7 +1888,7 @@ mod tests {
         assert_eq!(
             default_content(700, 450, 96),
             NativeRegion {
-                left: 96,
+                left: 54,
                 top: 0,
                 right: 700,
                 bottom: 450
@@ -1892,7 +1917,8 @@ mod tests {
                     assert_eq!(rank, Some(2), "{} {name}: {fit:?} {p:?}", screen.name);
                 }
                 if name == "middle" && screen.name == "1920x1080@100%" {
-                    assert_eq!(fit, Fit::Below);
+                    assert_eq!(fit, Fit::Above, "正中时下方差几像素，放到上方");
+                    assert_eq!(rank, Some(2));
                 }
             }
         }

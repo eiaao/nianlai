@@ -32,7 +32,8 @@ impl From<&Target> for Identity {
     }
 }
 
-// 只保证独立原生编辑 HWND 的身份；共享浏览器宿主不能证明标签或输入对象仍相同。
+// 独立的原生编辑框：可以直接给它发粘贴消息，也能确定“按 Ctrl+V 贴上”就是贴到这里。
+// 其他控件（浏览器、终端、自绘编辑器）走发键，发之前由 can_send 和 confirm_strict 核对。
 pub fn reliable_control(target: &Target) -> bool {
     let class = target.focus_class.to_ascii_lowercase();
     target.window != 0
@@ -316,7 +317,8 @@ impl Permit {
             return false;
         }
         #[cfg(windows)]
-        if self.search() && !reliable_control(target) {
+        // 搜索时面板拿过前台：不知道原来的输入控件是哪个，归还后就没法核对，不发键。
+        if self.search() && target.focus == 0 {
             return false;
         }
         let state = self.monitor.state.lock().unwrap();
@@ -1217,18 +1219,46 @@ mod tests {
     }
 
     #[test]
-    fn native_edit_identity_is_required_only_for_new_search_permissions() {
-        for class in ["Chrome_RenderWidgetHostHWND", "WebView", "", "Scintilla"] {
+    fn search_paste_reaches_any_known_control_but_never_an_unknown_one() {
+        for (class, focus, allowed) in [
+            ("Chrome_RenderWidgetHostHWND", 21, true),
+            ("Windows.UI.Input.InputSite.WindowClass", 21, true),
+            ("RichEditD2DPT", 21, true),
+            ("Scintilla", 21, true),
+            ("Edit", 21, true),
+            ("Edit", 0, false),
+            ("", 0, false),
+        ] {
             let (monitor, mut session) = state();
             session.target.focus_class = class.into();
+            session.target.focus = focus;
             let target = session.target.clone();
             let permit = select(&mut session, 0, 1).unwrap();
             assert!(permit.arm_return(10, 100));
+            assert!(
+                !permit.can_send(7, 9, Mode::Paste, &target, 20),
+                "还没收到归还事件：{class}"
+            );
             monitor.observe(20, 101, 20);
+            assert_eq!(
+                permit.can_send(7, 9, Mode::Paste, &target, 20),
+                allowed,
+                "{class}"
+            );
+            // 归还之后又切走过，不管什么控件都不发。
+            monitor.observe(30, 102, 30);
+            monitor.observe(20, 103, 20);
             assert!(!permit.can_send(7, 9, Mode::Paste, &target, 20), "{class}");
         }
+    }
+
+    #[test]
+    fn only_standalone_edit_controls_count_as_reliable() {
         let (_, mut session) = state();
         session.target.focus = 0;
+        assert!(!reliable_control(&session.target));
+        session.target.focus = 21;
+        session.target.focus_class = "Chrome_RenderWidgetHostHWND".into();
         assert!(!reliable_control(&session.target));
         for class in [
             "Edit",
@@ -1238,7 +1268,7 @@ mod tests {
         ] {
             let (_, mut session) = state();
             session.target.focus_class = class.into();
-            assert!(select(&mut session, 0, 1).is_ok(), "{class}");
+            assert!(reliable_control(&session.target), "{class}");
         }
     }
 }

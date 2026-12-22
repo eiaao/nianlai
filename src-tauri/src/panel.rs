@@ -1781,7 +1781,8 @@ impl Panel {
                     "guide":guide,
                     "interaction":self.interaction,
                     "terminal_feedback":self.interaction == Interaction::CloseOnly,
-                    "manualPaste":cfg!(windows) && !reliable_control(&self.target),
+                    // 搜索会让面板拿到前台；不知道原来的输入控件时，搜到的只能复制。
+                    "manualPaste":cfg!(windows) && self.target.focus == 0,
                     // 光标行在窗口客户区里的位置（CSS 像素，可能在窗口外）；前端可选用来避让。
                     "caret":self.layout.as_ref().and_then(window::Layout::caret),
                     "placement":self.layout.as_ref().map(|layout| layout.fit.name()),
@@ -2643,7 +2644,7 @@ impl Panel {
         };
         let mut copy_only_reason = None;
         #[cfg(windows)]
-        if search && !reliable_control(&self.target) && copy_only_reason.is_none() {
+        if search && self.target.focus == 0 {
             copy_only_reason = Some("target_control_unverified");
         }
         if restricted && mode != PasteMode::Copy {
