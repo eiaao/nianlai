@@ -55,12 +55,12 @@ struct Return {
 struct State {
     alive: bool,
     revision: u64,
-    first_external: usize,
+    /// 别的窗口抢过前台、或前台顺序说不清的次数。快速取用按选中那一刻的次数比较，之后变了就不发键。
+    disturbed: u64,
     #[cfg(windows)]
     last_event: Option<u32>,
     #[cfg(windows)]
     returning: Option<Return>,
-    quick_uncertain: bool,
     target_lost: bool,
     selection_nonce: u64,
 }
@@ -90,10 +90,6 @@ impl Monitor {
     pub fn revision(&self) -> u64 {
         self.state.lock().unwrap().revision
     }
-    #[cfg(all(test, windows))]
-    pub fn first_external(&self) -> usize {
-        self.state.lock().unwrap().first_external
-    }
     #[cfg(windows)]
     pub fn target_destroyed(&self) -> u64 {
         let mut state = self.state.lock().unwrap();
@@ -105,11 +101,11 @@ impl Monitor {
     pub fn uncertain(&self) -> u64 {
         let mut state = self.state.lock().unwrap();
         state.revision = state.revision.saturating_add(1);
-        state.quick_uncertain = true;
+        state.disturbed += 1;
         state.revision
     }
 
-    // 既保留首次外部锁存，又对每次后续事件计数；目标窗口也只有武装归还的一次转换能豁免。
+    // 每次前台事件都计数；目标窗口也只有武装归还的一次转换能豁免。
     #[cfg(windows)]
     pub fn observe(&self, window: usize, time: u32, current: usize) -> Option<u64> {
         let mut state = self.state.lock().unwrap();
@@ -125,7 +121,7 @@ impl Monitor {
         if window == 0 || current != window || out_of_order || stale_return {
             // 迟到事件撤销已存在许可，不冒充监听线程死亡；下一次主动选择可使用已通知的新 revision。
             state.revision = state.revision.saturating_add(1);
-            state.quick_uncertain = true;
+            state.disturbed += 1;
         } else {
             let expected =
                 window == self.target && state.returning.as_ref().is_some_and(|ret| !ret.observed);
@@ -137,9 +133,8 @@ impl Monitor {
                 state.revision = state.revision.saturating_add(1);
             }
         }
-        if window != 0 && window != self.panel && window != self.target && state.first_external == 0
-        {
-            state.first_external = window;
+        if window != 0 && window != self.panel && window != self.target {
+            state.disturbed += 1;
         }
         (before != state.revision).then_some(state.revision)
     }
@@ -205,13 +200,15 @@ impl Session {
             monitor: self.monitor.clone(),
         })
     }
+    /// 快速取用的许可从选中这一刻算起：之前有别的窗口抢过前台不影响（调用方先确认前台已经回到目标）。
     pub fn quick(&self, record: usize, mode: Mode) -> Permit {
+        let disturbed = self.monitor.state.lock().unwrap().disturbed;
         Permit {
             session: self.session,
             record,
             mode,
             target: Identity::from(&self.target),
-            source: Source::Quick,
+            source: Source::Quick(disturbed),
             nonce: 0,
             monitor: self.monitor.clone(),
         }
@@ -220,7 +217,7 @@ impl Session {
 
 #[derive(Clone, Copy)]
 enum Source {
-    Quick,
+    Quick(u64),
     Selection(u64),
 }
 #[derive(Clone)]
@@ -246,7 +243,7 @@ impl Permit {
         state.alive
             && !state.target_lost
             && match self.source {
-                Source::Quick => state.first_external == 0 && !state.quick_uncertain,
+                Source::Quick(disturbed) => disturbed == state.disturbed,
                 Source::Selection(revision) => revision == state.revision,
             }
     }
@@ -277,7 +274,7 @@ impl Permit {
                     foreground == self.monitor.target
                 } else {
                     foreground == self.monitor.panel
-                        || (matches!(self.source, Source::Quick)
+                        || (matches!(self.source, Source::Quick(_))
                             && foreground == self.monitor.target)
                 }
         }
@@ -288,7 +285,7 @@ impl Permit {
         if !self.valid_state(&state) || state.returning.is_some() {
             return false;
         }
-        if foreground == self.monitor.target && matches!(self.source, Source::Quick) {
+        if foreground == self.monitor.target && matches!(self.source, Source::Quick(_)) {
             return true;
         }
         if foreground != self.monitor.panel {
@@ -330,7 +327,7 @@ impl Permit {
         #[cfg(windows)]
         {
             self.valid_state(&state)
-                && (matches!(self.source, Source::Quick)
+                && (matches!(self.source, Source::Quick(_))
                     || state.returning.as_ref().is_some_and(|ret| ret.observed))
         }
     }
@@ -1000,18 +997,51 @@ mod tests {
     }
 
     #[test]
-    fn a_new_selection_after_historical_external_events_keeps_the_old_latch() {
+    fn a_new_selection_after_historical_external_events_is_allowed() {
         let (monitor, mut session) = state();
         monitor.observe(30, 100, 30);
         monitor.observe(10, 101, 10);
-        assert_eq!(monitor.first_external(), 30);
         let permit = select(&mut session, 1, 1).unwrap();
         assert!(permit.check(7, 9, Mode::Paste, &target(), 10));
-        assert_eq!(monitor.first_external(), 30);
     }
 
     #[test]
-    fn every_later_external_event_invalidates_even_after_an_ime_latch() {
+    fn quick_paste_counts_only_what_happens_after_the_choice() {
+        let can_send = |permit: &Permit| permit.can_send(7, 9, Mode::Paste, &target(), 20);
+        // 面板开着时弹窗抢过一下前台，又回到目标：这时选中的照常发。
+        let (monitor, session) = state();
+        let before = session.quick(9, Mode::Paste);
+        monitor.observe(30, 100, 30);
+        monitor.observe(20, 101, 20);
+        assert!(!can_send(&before), "选中之后被抢过前台，不发");
+        let after = session.quick(9, Mode::Paste);
+        assert!(can_send(&after));
+        assert!(
+            !after.can_send(7, 9, Mode::Paste, &target(), 30),
+            "前台不是目标就不发"
+        );
+        // 目标自己的前台事件不算打扰。
+        monitor.observe(20, 102, 20);
+        assert!(can_send(&after));
+        // 一闪而过的弹窗：事件到时前台已经回来了，同样算打扰。
+        monitor.observe(30, 103, 20);
+        assert!(!can_send(&after));
+        // 前台顺序说不清、主动撤销、目标没了、监听停了，都不发。
+        let uncertain = session.quick(9, Mode::Paste);
+        monitor.uncertain();
+        assert!(!can_send(&uncertain));
+        let revoked = session.quick(9, Mode::Paste);
+        revoked.revoke();
+        assert!(!can_send(&revoked));
+        monitor.target_destroyed();
+        assert!(!can_send(&session.quick(9, Mode::Paste)));
+        let (monitor, session) = state();
+        monitor.stopped();
+        assert!(!can_send(&session.quick(9, Mode::Paste)));
+    }
+
+    #[test]
+    fn every_later_external_event_invalidates_the_selection() {
         let (monitor, mut session) = state();
         monitor.observe(30, 100, 30);
         monitor.observe(10, 101, 10);
@@ -1019,7 +1049,6 @@ mod tests {
         monitor.observe(40, 102, 40);
         monitor.observe(10, 103, 10);
         assert_eq!(monitor.revision(), 2);
-        assert_eq!(monitor.first_external(), 30);
         assert!(!permit.check(7, 9, Mode::Paste, &target(), 10));
         assert!(
             select(&mut session, 1, 2).is_err(),
@@ -1129,11 +1158,6 @@ mod tests {
         monitor.observe(20, 101, 20);
         assert!(!permit.can_send(7, 9, Mode::Paste, &target(), 20));
         assert_eq!(monitor.state.lock().unwrap().last_event, Some(101));
-        assert!(
-            !session
-                .quick(9, Mode::Paste)
-                .can_send(7, 9, Mode::Paste, &target(), 20)
-        );
     }
 
     #[test]
@@ -1154,15 +1178,6 @@ mod tests {
         assert!(!permit.return_pending(&target(), 20));
         permit.revoke();
         assert!(!permit.can_send(7, 9, Mode::Paste, &target(), 20));
-        let (monitor, session) = state();
-        let quick = session.quick(9, Mode::Paste);
-        quick.revoke();
-        assert!(!quick.can_send(7, 9, Mode::Paste, &target(), 20));
-        assert_eq!(
-            monitor.first_external(),
-            0,
-            "主动撤销不清除或伪造旧外部锁存"
-        );
     }
 
     #[test]
