@@ -1,4 +1,5 @@
 pub use super::outcome::PasteResult;
+use super::transform::Transform;
 use crate::{history::content::Content, platform::Target};
 use serde::Deserialize;
 use std::{
@@ -16,6 +17,70 @@ pub enum Mode {
     Copy,
     // Ctrl+Enter：先把文件、图片、富文本转成文字，再照常粘贴。
     Text,
+    // 去换行粘贴：转成文字、接成一行，再照常粘贴。
+    Flat,
+    // 逐字键入：转成文字，照常写剪贴板，但把内容一个字一个字打进去，不发粘贴键。
+    Type,
+}
+
+impl Mode {
+    /// 用户明确要文字：对任何目标都先转成文字。
+    pub fn wants_text(self) -> bool {
+        !matches!(self, Self::Paste | Self::Copy)
+    }
+    pub fn transform(self) -> Option<Transform> {
+        match self {
+            Self::Flat => Some(Transform::Flat),
+            Self::Paste | Self::Copy | Self::Text | Self::Type => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Paste => "paste",
+            Self::Copy => "copy",
+            Self::Text => "text",
+            Self::Flat => "flat",
+            Self::Type => "type",
+        }
+    }
+}
+
+/// 逐字键入最多打多少个 UTF-16 单元；更长的只复制，免得长时间占着键盘。
+pub const TYPE_LIMIT: usize = 5000;
+
+/// 键入的一步：一小段文字，或一次回车、Tab。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stroke {
+    Text(Vec<u16>),
+    Enter,
+    Tab,
+}
+
+/// 把文字拆成键入步骤，每段至多 `chunk` 个 UTF-16 单元，不拆开代理对；其它控制字符不打。
+pub fn strokes(text: &str, chunk: usize) -> Vec<Stroke> {
+    let mut steps = Vec::new();
+    let mut run: Vec<u16> = Vec::new();
+    let mut buffer = [0; 2];
+    for character in text.replace("\r\n", "\n").chars() {
+        let key = match character {
+            '\n' | '\r' => Some(Stroke::Enter),
+            '\t' => Some(Stroke::Tab),
+            other if other.is_control() => continue,
+            _ => None,
+        };
+        let units = character.encode_utf16(&mut buffer);
+        if !run.is_empty() && (key.is_some() || run.len() + units.len() > chunk) {
+            steps.push(Stroke::Text(std::mem::take(&mut run)));
+        }
+        match key {
+            Some(key) => steps.push(key),
+            None => run.extend_from_slice(units),
+        }
+    }
+    if !run.is_empty() {
+        steps.push(Stroke::Text(run));
+    }
+    steps
 }
 
 // 通用提交已开始后，任何未发送/写入错误都终止旧请求，不能承诺仍可手动 Ctrl+V。
@@ -124,6 +189,22 @@ pub struct Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typing_splits_text_without_breaking_characters_and_presses_enter_and_tab() {
+        let units = |text: &str| Stroke::Text(text.encode_utf16().collect());
+        assert_eq!(
+            strokes("ab😀c\r\n\t中\u{7}\n", 3),
+            [
+                units("ab"),
+                units("😀c"),
+                Stroke::Enter,
+                Stroke::Tab,
+                units("中"),
+                Stroke::Enter
+            ]
+        );
+        assert!(strokes("", 3).is_empty());
+    }
     #[test]
     fn only_content_evidence_confirms_a_successfully_sent_paste() {
         assert_eq!(

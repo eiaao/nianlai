@@ -1362,3 +1362,23 @@ fn backups_from_before_folding_merge_without_conflict_or_duplicates() {
     assert_eq!(store.copied_since(0).unwrap(), 3);
     check(&directory.0).unwrap();
 }
+
+#[test]
+fn backups_from_before_an_edit_do_not_bring_the_old_text_back() {
+    let directory = Temp::new();
+    let store = directory.store();
+    let id = add(&store, "改之前", 1, "a.exe");
+    let (_out, before) = exported(&store);
+    assert!(matches!(
+        store.edit(id, "改之后").unwrap(),
+        Edited::Changed(..)
+    ));
+    let inspection = inspect_backup(&directory.0, &before);
+    assert_eq!(inspection.merge.as_ref().unwrap().new_items, 0);
+    assert_eq!(
+        store.import_merge(&inspection.token).unwrap().added_items,
+        0
+    );
+    assert_eq!(store.cache().items[0].preview, "改之后");
+    assert_eq!(store.cache().total, 1);
+}

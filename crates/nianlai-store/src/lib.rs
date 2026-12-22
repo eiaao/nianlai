@@ -21,7 +21,7 @@ pub use snapshot::{
     Reason, Retention, SNAPSHOT_KEEP, SnapshotInfo, SnapshotReport, check, list_snapshots, restore,
     snapshot, snapshot_due, snapshot_file, snapshot_reason, snapshot_with, validate_snapshot,
 };
-pub use write::{MemoryOptions, Store, clean_note, clean_title};
+pub use write::{EditUndo, Edited, MemoryOptions, Store, clean_note, clean_title};
 
 use content::{Fingerprint, Hash};
 use rusqlite::{Connection, OpenFlags};

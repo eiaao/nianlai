@@ -151,6 +151,8 @@ async function runScenario(baseline) {
     panel.navigate("Enter"); await flush();
     ipc.emit("queue", { session, remaining: 0, total: 2, automatic: true, busy: false, stopped: "done" }); await flush();
     ipc.emit("hidden", { session }); show(); await flush();
+    // 有已选时 Delete 改为删全部已选；这里对照的是没有已选时删当前条。
+    panel.stack = [];
     panel.navigate("Home");
     panel.navigate("Delete:down"); await flush();
     panel.navigate("Delete");

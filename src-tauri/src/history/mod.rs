@@ -10,7 +10,7 @@ use content::{Content, Fingerprint, Hash};
 #[cfg(any(windows, test))]
 pub use nianlai_store::older;
 pub use nianlai_store::{CopyEvent, Ingest};
-use nianlai_store::{MemoryOptions, Metadata, Store};
+use nianlai_store::{EditUndo, Edited, MemoryOptions, Metadata, Store};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -158,6 +158,39 @@ pub(crate) fn user_message(error: &nianlai_store::Error) -> String {
     }
 }
 
+// 一次可以撤销的操作：一起删掉的几条，或一次编辑。
+enum UndoStep {
+    Trash(Vec<usize>),
+    Edit(EditUndo),
+}
+
+// 这些条目的删除已经了结（恢复了，或又删了一次）：从以前的撤销步骤里去掉。
+fn forget_trashed(stack: &mut Vec<UndoStep>, ids: &[usize]) {
+    stack.retain_mut(|step| match step {
+        UndoStep::Trash(old) => {
+            old.retain(|id| !ids.contains(id));
+            !old.is_empty()
+        }
+        UndoStep::Edit(_) => true,
+    });
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct EditedItem {
+    pub item: Preview,
+    /// 改成和它们一样而并进来的条目，已经不在列表里。
+    pub removed: Vec<usize>,
+    pub changed: bool,
+}
+
+/// 撤销的结果：恢复的条目（一起删掉的取第一条）、恢复了几条、撤销的是不是编辑。
+#[derive(Clone, serde::Serialize)]
+pub struct Undone {
+    pub item: Preview,
+    pub count: usize,
+    pub edited: bool,
+}
+
 // 全部可变状态聚在 Inner 里；对外只有 History（内部是 Arc<Inner>，可 Clone），各处拿到的是同一份。
 pub struct Inner {
     application_guard: Mutex<Option<std::fs::File>>,
@@ -180,8 +213,8 @@ pub struct Inner {
     last_write: Mutex<Option<Instant>>,
     refresh: Mutex<Option<crate::platform::apps::Refresher>>,
     // 待删除（撤销窗口内）的那一条；同一时间只挂一条，新的删除会先提交上一条。
-    // 本次运行里删除过的条目，最近的在最后；Ctrl+Z 跨呼出依次恢复。
-    undo_stack: Mutex<Vec<usize>>,
+    // 本次运行里的删除和编辑，最近的在最后；Ctrl+Z 跨呼出依次撤销。
+    undo_stack: Mutex<Vec<UndoStep>>,
     deferred: Mutex<Option<Deferred>>,
     generation: AtomicU64,
     // 最近一次出现在剪贴板上的内容（含我们自己写回的）。
@@ -817,12 +850,7 @@ impl History {
     pub fn delete(&self, id: usize) -> Result<bool, String> {
         let result = self.db().delete(id);
         if let Ok(true) = result {
-            let mut stack = self.undo_stack.lock().unwrap();
-            stack.retain(|old| *old != id);
-            stack.push(id);
-            if stack.len() > UNDO_DEPTH {
-                stack.remove(0);
-            }
+            self.remember(UndoStep::Trash(vec![id]));
         }
         self.logger.event(
             "history_deleted",
@@ -830,26 +858,114 @@ impl History {
         );
         result.map_err(|e| user_message(&e))
     }
-    /// Ctrl+Z：恢复本次运行里最近删除、还在回收站的一条；跨呼出有效。返回恢复的条目。
-    pub fn undo_delete(&self) -> Result<Option<Preview>, String> {
+    /// 面板里多选后一起删：收藏的跳过。返回移进回收站的编号，撤销一次全部恢复。
+    pub fn delete_many(&self, ids: Vec<usize>) -> Result<Vec<usize>, String> {
+        let result = self.db().trash_many(ids);
+        if let Ok(moved) = &result
+            && !moved.is_empty()
+        {
+            self.files.forget(moved);
+            self.remember(UndoStep::Trash(moved.clone()));
+        }
+        self.logger.event(
+            "history_deleted_many",
+            json!({"count":result.as_ref().ok().map(Vec::len),"error_code":result.as_ref().err().map(ToString::to_string)}),
+        );
+        result.map_err(|e| user_message(&e))
+    }
+    /// 面板里多选后一起收藏 / 取消收藏；已经不在了的跳过。返回改过的条目。
+    pub fn set_favorites(&self, ids: &[usize], favorite: bool) -> Result<Vec<Preview>, String> {
+        let mut items = Vec::new();
+        for id in ids {
+            items.extend(self.set_favorite(*id, favorite)?);
+        }
+        Ok(items)
+    }
+    /// 编辑一条文字。条目不在了或不是文字返回 None；没有改动时原样返回，`changed` 为假。
+    pub fn edit(&self, id: usize, text: &str) -> Result<Option<EditedItem>, String> {
+        let result = self.db().edit(id, text);
+        self.logger.event(
+            "history_edited",
+            json!({"record_id":id,"changed":matches!(result, Ok(Edited::Changed(..))),
+                "error_code":result.as_ref().err().map(ToString::to_string)}),
+        );
+        let (item, changed, removed) = match result {
+            Ok(Edited::Missing) => return Ok(None),
+            Ok(Edited::Unchanged(item)) => (item, false, Vec::new()),
+            Ok(Edited::Changed(item, undo)) => {
+                let removed = undo.removed().to_vec();
+                self.remember(UndoStep::Edit(undo));
+                (item, true, removed)
+            }
+            Err(nianlai_store::Error::Invalid("edit_empty")) => {
+                return Err("不能存成空的。不想要这条，可以删除它".into());
+            }
+            Err(nianlai_store::Error::Invalid("text_too_large")) => {
+                return Err("太长了，存不下（最多约 100 万字）".into());
+            }
+            Err(error) => return Err(user_message(&error)),
+        };
+        Ok(Some(EditedItem {
+            item: self.preview(item),
+            removed,
+            changed,
+        }))
+    }
+    fn remember(&self, step: UndoStep) {
+        let mut stack = self.undo_stack.lock().unwrap();
+        if let UndoStep::Trash(ids) = &step {
+            forget_trashed(&mut stack, ids);
+        }
+        stack.push(step);
+        if stack.len() > UNDO_DEPTH {
+            stack.remove(0);
+        }
+    }
+    /// Ctrl+Z：撤销本次运行里最近的一次删除（可能是几条）或编辑；跨呼出有效。
+    pub fn undo(&self) -> Result<Option<Undone>, String> {
         loop {
-            let Some(id) = self.undo_stack.lock().unwrap().pop() else {
-                self.logger
-                    .event("history_delete_undo", json!({"success":false}));
+            let Some(step) = self.undo_stack.lock().unwrap().pop() else {
+                self.logger.event("history_undo", json!({"success":false}));
                 return Ok(None);
             };
-            // 已经从回收站恢复、清掉或又被复制回来的跳过，继续找上一条。
-            if let Some(item) = self.restore_trashed(id)? {
-                self.logger
-                    .event("history_delete_undo", json!({"success":true}));
-                return Ok(Some(item));
+            let (items, edited) = match step {
+                UndoStep::Trash(ids) => {
+                    let mut items = Vec::new();
+                    // 已经从回收站恢复、清掉或又被复制回来的跳过。
+                    for id in ids {
+                        items.extend(self.restore_trashed(id)?);
+                    }
+                    (items, false)
+                }
+                UndoStep::Edit(undo) => (
+                    self.db()
+                        .undo_edit(undo)
+                        .map_err(|e| user_message(&e))?
+                        .map(|item| self.preview(item))
+                        .into_iter()
+                        .collect(),
+                    true,
+                ),
+            };
+            let count = items.len();
+            // 这一步已经没有可恢复的，继续找上一步。
+            if let Some(item) = items.into_iter().next() {
+                self.logger.event(
+                    "history_undo",
+                    json!({"success":true,"edited":edited,"count":count}),
+                );
+                return Ok(Some(Undone {
+                    item,
+                    count,
+                    edited,
+                }));
             }
         }
     }
     /// 回收站里恢复指定条目；不在回收站返回 None。
     pub fn restore(&self, id: usize) -> Result<Option<Preview>, String> {
         let restored = self.restore_trashed(id)?;
-        self.undo_stack.lock().unwrap().retain(|old| *old != id);
+        forget_trashed(&mut self.undo_stack.lock().unwrap(), &[id]);
         self.logger
             .event("trash_restored", json!({"success":restored.is_some()}));
         Ok(restored)
@@ -1512,6 +1628,53 @@ mod startup_tests {
         }
     }
 
+    // 多选一起删、一起收藏，和编辑：按操作先后撤销，一次撤销一步。
+    #[test]
+    fn batch_delete_favorite_and_edit_undo_in_order() {
+        let directory = Directory::new();
+        let logger = Logger::with_settings(&directories(&directory), 20).unwrap();
+        let history = History::new(nianlai_store::hash::sha256, logger);
+        let now = Instant::now();
+        let save = |text: &str, sequence: u32| {
+            history
+                .ingest(
+                    Content::text(text, nianlai_store::hash::sha256).unwrap(),
+                    CopyEvent {
+                        time_ms: u64::from(sequence),
+                        sequence,
+                        source_process: "batch-test.exe".into(),
+                        source_path: String::new(),
+                        owner_process: "batch-test.exe".into(),
+                        owner_pid: sequence,
+                        observed: now,
+                    },
+                    false,
+                    now,
+                )
+                .unwrap()
+                .record_id
+                .unwrap()
+        };
+        let ids: Vec<usize> = (1..=4).map(|n| save(&format!("条目{n}"), n)).collect();
+        let changed = history.set_favorites(&[ids[0], 999], true).unwrap();
+        assert_eq!(changed.len(), 1);
+        assert!(changed[0].favorite);
+        let edited = history.edit(ids[1], "改过").unwrap().unwrap();
+        assert!(edited.changed && edited.item.id == ids[1]);
+        assert!(!history.edit(ids[1], "改过").unwrap().unwrap().changed);
+        assert!(history.edit(ids[1], "  ").is_err());
+        assert!(history.edit(999, "x").unwrap().is_none());
+        // 收藏的那条不删。
+        assert_eq!(history.delete_many(ids[..3].to_vec()).unwrap(), ids[1..3]);
+        assert_eq!(history.snapshot().total, 2);
+        let undone = history.undo().unwrap().unwrap();
+        assert_eq!((undone.count, undone.edited), (2, false));
+        assert_eq!(history.snapshot().total, 4);
+        let undone = history.undo().unwrap().unwrap();
+        assert!(undone.edited && undone.item.preview == "条目2");
+        assert!(history.undo().unwrap().is_none());
+    }
+
     // 面板 Delete：撤销窗口内条目从快照和搜索里消失、可撤销；收藏拒删；再次复制取消挂起；退出前提交。
     #[test]
     fn delete_goes_to_trash_and_undo_restore_purge_work_in_stored_and_memory_modes() {
@@ -1582,18 +1745,18 @@ mod startup_tests {
             );
             assert_eq!(in_trash(shared), [removed, kept]);
             // Ctrl+Z 依次撤销最近的删除，与呼出无关；收藏恢复后仍是收藏。
-            assert_eq!(shared.undo_delete().unwrap().unwrap().id, removed);
-            let restored = shared.undo_delete().unwrap().unwrap();
+            assert_eq!(shared.undo().unwrap().unwrap().item.id, removed);
+            let restored = shared.undo().unwrap().unwrap().item;
             assert!(restored.id == kept && restored.favorite);
-            assert!(shared.undo_delete().unwrap().is_none());
+            assert!(shared.undo().unwrap().is_none());
             assert_eq!(ids(shared), [third, removed, kept]);
             // 回收站里的内容再被复制：回到列表，撤销栈里的这条跳过。
             assert!(shared.delete(removed).unwrap());
             assert!(shared.delete(third).unwrap());
             assert_eq!(save("删除注册表乙", 4), removed);
             assert_eq!(in_trash(shared), [third]);
-            assert_eq!(shared.undo_delete().unwrap().unwrap().id, third);
-            assert!(shared.undo_delete().unwrap().is_none());
+            assert_eq!(shared.undo().unwrap().unwrap().item.id, third);
+            assert!(shared.undo().unwrap().is_none());
             // 从回收站恢复指定条目、物理删除指定条目、清空、过期清理。
             assert!(shared.delete(third).unwrap());
             assert!(shared.delete(removed).unwrap());
@@ -1606,7 +1769,7 @@ mod startup_tests {
             assert_eq!(in_trash(shared), [third], "未满保留期");
             assert_eq!(shared.purge(None).unwrap(), 1);
             assert!(in_trash(shared).is_empty());
-            assert!(shared.undo_delete().unwrap().is_none());
+            assert!(shared.undo().unwrap().is_none());
             assert!(shared.get(kept).unwrap().is_some());
         }
     }

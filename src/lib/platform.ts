@@ -35,7 +35,7 @@ export function keyLabel(keys: string, physical = false): string {
   const labels: Record<string, string> = {
     ctrl: physical ? "⌃" : "⌘", control: physical ? "⌃" : "⌘",
     alt: "⌥", shift: "⇧", super: "⌘", win: "⌘", meta: "⌘",
-    enter: "↩", return: "↩", "↵": "↩", backspace: "⌫", delete: "⌦",
+    enter: "↩", return: "↩", "↵": "↩", backspace: "⌫", delete: "⌦", del: isMac ? "⌫" : "Del",
     tab: "⇥", escape: "⎋", esc: "⎋", space: "空格",
     pageup: "⇞", pgup: "⇞", pagedown: "⇟", pgdn: "⇟", home: "↖", end: "↘",
   };

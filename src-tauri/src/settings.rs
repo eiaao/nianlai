@@ -319,6 +319,8 @@ pub struct Interaction {
     pub placement: String,
     pub click: String,
     pub middle_click: String,
+    /// 粘贴文字时去掉首尾的空格和换行；历史里的原文不变。
+    pub trim_paste: bool,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -329,6 +331,7 @@ impl Default for Interaction {
             placement: "caret".into(),
             click: "paste".into(),
             middle_click: "text".into(),
+            trim_paste: true,
             unknown: Unknown::new(),
         }
     }
@@ -601,6 +604,14 @@ fn validate(mut value: Value) -> (Settings, Vec<Issue>) {
         "interaction.middle_click",
         json!("text"),
         valid_click,
+        &mut issues,
+    );
+    field(
+        interaction,
+        "trim_paste",
+        "interaction.trim_paste",
+        json!(true),
+        Value::is_boolean,
         &mut issues,
     );
     field(
@@ -1456,6 +1467,11 @@ pub(crate) mod tests {
         // 只改一项时，其余字段保持原值（合并更新）。
         let (settings, _) = validate(json!({"interaction":{"click":"copy"}}));
         assert_eq!(settings.interaction.middle_click, "text");
+        assert!(settings.interaction.trim_paste);
+        let (settings, _) = validate(json!({"interaction":{"trim_paste":false}}));
+        assert!(!settings.interaction.trim_paste);
+        let (settings, issues) = validate(json!({"interaction":{"trim_paste":"no"}}));
+        assert!(settings.interaction.trim_paste && issues.len() == 1);
     }
 
     #[test]

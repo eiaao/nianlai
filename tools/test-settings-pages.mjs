@@ -901,11 +901,14 @@ test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置�
   await change('[data-setting="click"]', "copy");
   await change('[data-setting="middle-click"]', "none");
   await change('[data-setting="reuse-to-top"]', false);
-  await waitFor(async () => (await calls()).length === 3 && (await calls()).every((call) => call.settled), "三项鼠标与历史设置保存");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="trim-paste"]').checked`), true, "默认打开");
+  await change('[data-setting="trim-paste"]', false);
+  await waitFor(async () => (await calls()).length === 4 && (await calls()).every((call) => call.settled), "四项操作习惯保存");
   assert.deepEqual((await calls()).map((call) => call.update), [
     { interaction: { click: "copy" } },
     { interaction: { middle_click: "none" } },
     { history: { reuse_to_top: false } },
+    { interaction: { trim_paste: false } },
   ]);
   for (const key of ["habits.click", "habits.middle-click", "habits.reuse-to-top"]) assert.match(await mark(key), /✓ 已保存/);
   await clickPage("fav");

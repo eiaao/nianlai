@@ -51,7 +51,7 @@ export const previewKeys = [];
 export async function setPreviewKeys(open) { previewKeys.push(open); }
 export async function copySelection(id, text) { calls.push({ command: "copySelection", id, text }); if (rejectMutation) { rejectMutation = false; throw new Error("模拟复制失败"); } }
 export function reset() { calls.length = 0; previewKeys.length = 0; rejectNext = false; rejectSearch = false; rejectQueue = false; rejectMutation = false; rejectHistorySearch = false; rejectHistoryRead = false; rejectSubscription = false; pendingPaste = null; handlers.clear();
-  store.history = null; store.favorites = []; store.deletable = true; store.undoable = null; store.favoriteMissing = false; store.pages = []; }
+  store.history = null; store.favorites = []; store.deletable = true; store.undoable = null; store.favoriteMissing = false; store.pages = []; store.kept = []; store.fullText = null; store.edited = null; }
 export function rejectNextPaste() { rejectNext = true; }
 export function rejectNextQueue(reason = true) { rejectQueue = reason; }
 export function rejectNextSearch() { rejectSearch = true; }
@@ -85,7 +85,7 @@ export async function startSearch(session) {
   if (rejectSearch) { rejectSearch = false; throw new Error("模拟搜索切换失败"); }
 }
 // 交互优化（收藏、删除、撤销）用的可控替身；默认 getHistory 返回 null，启动预热直接跳过，不影响旧用例。
-export const store = { history: null, favorites: [], deletable: true, undoable: null, favoriteMissing: false, pages: [] };
+export const store = { history: null, favorites: [], deletable: true, undoable: null, favoriteMissing: false, pages: [], kept: [], fullText: null, edited: null };
 export async function getHistory() { if (rejectHistoryRead) { rejectHistoryRead = false; throw new Error("模拟读取失败"); } return store.history; }
 export async function getFavorites() { return store.favorites; }
 export async function setFavorite(id, favorite) {
@@ -99,7 +99,14 @@ export async function deleteItem(id) { calls.push({ command: "deleteItem", id })
 export async function undoDelete() {
   calls.push({ command: "undoDelete" });
   if (rejectMutation) { rejectMutation = false; throw new Error("模拟撤销失败"); }
-  return store.undoable ? { ...(store.history?.items.find((item) => item.id === store.undoable) ?? {}), id: store.undoable, favorite: false } : null;
+  return store.undoable ? { item: { ...(store.history?.items.find((item) => item.id === store.undoable) ?? {}), id: store.undoable, favorite: false }, count: 1, edited: false } : null;
+}
+export async function deleteItems(ids) { calls.push({ command: "deleteItems", ids }); return ids.filter((id) => !store.kept.includes(id)); }
+export async function setFavorites(ids, favorite) { calls.push({ command: "setFavorites", ids, favorite }); return Promise.all(ids.map(async (id) => ({ ...(await setFavorite(id, favorite)) }))); }
+export async function editItem(id, text) {
+  calls.push({ command: "editItem", id, text });
+  if (rejectMutation) { rejectMutation = false; throw "磁盘满了，腾点地方再试"; }
+  return store.edited;
 }
 export async function searchHistory(query, requestId, filter) {
   calls.push({ command: "searchHistory", query, requestId, ...(filter?.after ? { after: filter.after } : {}) });
@@ -113,7 +120,7 @@ export async function getSettings() { return null; }
 export async function openSettings(page) { calls.push({ command: "openSettings", ...(page ? { page } : {}) }); }
 export async function getFilePaths() { return null; }
 export async function getImage() { return null; }
-export async function getFullText() { return null; }
+export async function getFullText() { return store.fullText === null ? null : { text: store.fullText, total: store.fullText.length, shown: store.fullText.length }; }
 export async function frontendReady() {}
 export async function reportPainted() {}
 export async function searchReady() {}
@@ -2258,8 +2265,114 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.match(panel.notice, /已在已选里/);
     ipc.emit("key", { session: 37, key: "Delete:down" });
     await flush();
-    assert.deepEqual(ipc.calls, [{ command: "deleteItem", id: 101 }]);
+    assert.deepEqual(ipc.calls, [{ command: "deleteItems", ids: [101] }]);
     assert.equal(panel.stack.length, 0, "删掉的牌从已选里移除");
+  });
+
+  await suite.test("已选的一起删、一起收藏：收藏的留下，撤销标签报条数", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    panel.mode = "quick"; panel.selected = 0;
+    for (let i = 0; i < 3; i++) panel.takeCurrent();
+    ipc.store.kept = [102];
+    ipc.emit("key", { session: 37, key: "Delete:down" });
+    await flush();
+    assert.deepEqual(ipc.calls, [{ command: "deleteItems", ids: [101, 102, 103] }]);
+    assert.deepEqual(panel.stack.map((item) => item.id), [102]);
+    assert.equal(panel.undo.text, "2 条已放进回收站，收藏的 1 条没删");
+    assert.equal(panel.history.total, 7);
+    assert.equal(panel.handSource.some((item) => [101, 103].includes(item.id)), false);
+    ipc.calls.length = 0;
+    ipc.emit("key", { session: 37, key: "Delete:down" });
+    await flush();
+    assert.match(panel.message, /收藏的不会一起删/);
+
+    panel.selected = panel.handSource.findIndex((item) => item.id === 104);
+    panel.takeCurrent();
+    ipc.calls.length = 0;
+    ipc.store.favorites = [102, 104].map((id) => ({ ...items()[id - 101], favorite: true, favorite_position: id }));
+    ipc.emit("key", { session: 37, key: "Ctrl+D" });
+    await flush();
+    assert.deepEqual(ipc.calls[0], { command: "setFavorites", ids: [102, 104], favorite: true });
+    assert.deepEqual(panel.favorites.map((item) => item.id), [102, 104]);
+    assert.equal(panel.stack.length, 0);
+    assert.equal(panel.notice, "已收藏 2 条");
+  });
+
+  await suite.test("菜单开着时标出的快捷键作用于这一条，其它键只收起菜单；Ctrl+J 对已选整批生效", async (context) => {
+    const { panel } = await createPanel(context, PanelState, ipc);
+    panel.mode = "quick"; panel.selected = 1;
+    const menu = () => { panel.menu = { id: 102, x: 0, y: 0 }; };
+    menu(); ipc.emit("key", { session: 37, key: "3" }); await flush();
+    assert.deepEqual([panel.menu, ipc.calls.length], [null, 0]);
+    menu(); ipc.emit("key", { session: 37, key: "Escape" }); await flush();
+    assert.deepEqual([panel.menu, ipc.calls.length], [null, 0]);
+    menu(); ipc.emit("key", { session: 37, key: "Ctrl+J" }); await flush();
+    assert.deepEqual(ipc.calls, [{ command: "pasteItem", session: 37, id: 102, mode: "flat" }]);
+    panel.busy = false; ipc.calls.length = 0;
+    menu(); ipc.emit("key", { session: 37, key: "Ctrl+E" }); await flush();
+    assert.deepEqual(ipc.calls, [{ command: "startSearch", session: 37 }]);
+    ipc.calls.length = 0;
+    panel.stack = items().slice(0, 2);
+    ipc.emit("key", { session: 37, key: "Ctrl+J" }); await flush();
+    assert.deepEqual([ipc.calls[0].command, ipc.calls[0].ids, ipc.calls[0].mode], ["startQueue", [101, 102], "flat"]);
+  });
+
+  await suite.test("编辑：快速模式先进搜索拿焦点；保存改原来那条，接着粘贴；收起时留草稿", async (context) => {
+    const harness = await createPanel(context, PanelState, ipc);
+    const { panel } = harness;
+    panel.mode = "quick"; panel.selected = 1;
+    ipc.store.fullText = "原文\r\n第二行";
+    const open = async () => {
+      panel.startEdit();
+      if (panel.mode === "quick") {
+        assert.equal(ipc.calls.at(-1).command, "startSearch");
+        assert.equal(panel.editing, null, "拿到焦点前不开编辑框");
+        const switching = ipc.emit("mode", { session: panel.session, mode: "search" });
+        await flush(); await harness.runFrame(); await harness.runFrame(); await switching;
+      }
+      await flush();
+    };
+    await open();
+    assert.equal(panel.editing.text, "原文\n第二行");
+    // 编辑框开着：面板自己的键、取用、删除都不生效。
+    ipc.calls.length = 0;
+    keydown(panel, { key: "1", ctrlKey: true }); keydown(panel, { key: "Delete", ctrlKey: true }); keydown(panel, { key: "Enter" });
+    await panel.choose(0, "paste", click());
+    ipc.emit("key", { session: 37, key: "Ctrl+D" });
+    await flush();
+    assert.deepEqual(ipc.calls, []);
+    // Esc：没改动直接关；改过先提醒一次。
+    panel.editing.text = "改过";
+    keydown(panel, { key: "Escape" });
+    assert.match(panel.editing.error, /还没保存/);
+    // 保存失败：编辑框留着，原因照实显示。
+    ipc.rejectNextMutation();
+    keydown(panel, { key: "s", ctrlKey: true });
+    await flush();
+    assert.equal(panel.editing.error, "磁盘满了，腾点地方再试");
+    // 改成和 103 一样：103 并进来，从列表里去掉，然后粘贴这一条。
+    ipc.calls.length = 0;
+    ipc.store.edited = { item: { ...items()[1], preview: "改过" }, removed: [103], changed: true };
+    keydown(panel, { key: "Enter", ctrlKey: true });
+    await flush(); await flush();
+    assert.equal(panel.editing, null);
+    assert.deepEqual(ipc.calls.map(({ command, id, text, mode }) => ({ command, id, text, mode })), [
+      { command: "editItem", id: 102, text: "改过", mode: undefined }, { command: "pasteItem", id: 102, text: undefined, mode: "paste" }]);
+    assert.equal(panel.currentItem.preview, "改过");
+    assert.equal(panel.handSource.some((item) => item.id === 103), false);
+    assert.equal(panel.undo.text, "已保存修改");
+    // 没保存就收起：再编辑同一条时放回来。
+    panel.busy = false;
+    await open();
+    panel.editing.text = "写到一半";
+    ipc.emit("hidden", { session: 37 });
+    assert.equal(panel.editing, null);
+    ipc.emit("shown", shown({ session: 38 }));
+    await flush();
+    panel.selected = 1;
+    await open();
+    assert.equal(panel.editing.text, "写到一半");
+    assert.match(panel.editing.error, /没保存/);
   });
 
   await suite.test("start_queue 返回的中文原因原样显示，不当成通用失败", async (context) => {
@@ -2618,7 +2731,7 @@ const v11CopySources = {
   ],
   "src/lib/panel/Footer.svelte": [
     '>知道了</button>', '收藏的要按住 {panel.holdDelete.keys} 才删',
-    '<span class="undo-text">已放进回收站 ·</span>',
+    '<span class="undo-text">{panel.undo.text ?? "已放进回收站"} ·</span>',
   ],
   "src/lib/panel/Panel.svelte": [
     '这次没贴。收起再呼出一次', '没能开始搜，收起再呼出一次', '打字没反应？点一下这里',

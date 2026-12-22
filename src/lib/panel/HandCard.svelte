@@ -108,10 +108,10 @@
   tabindex="-1"
   oncontextmenu={(event) => {
     event.preventDefault();
-    if (!panel.interactive || panel.busy || action || taken || panel.imeActive || panel.searchPending) return;
+    if (!panel.interactive || panel.busy || action || taken || panel.imeActive || panel.searchPending || panel.editing) return;
     panel.selected = index;
     panel.filterOpen = false;
-    panel.menu = { id: item.id, x: Math.min(event.clientX, 545), y: Math.min(event.clientY, 262) };
+    panel.menu = { id: item.id, x: Math.min(event.clientX, 505), y: Math.min(event.clientY, 180) };
   }}
   onpointermove={pointerMove}
   onpointerdown={pointerDown}

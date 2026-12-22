@@ -396,8 +396,37 @@ fn delete_item(history: State<'_, History>, id: usize) -> Result<bool, String> {
     history.delete(id)
 }
 #[tauri::command]
-fn undo_delete(history: State<'_, History>) -> Result<Option<history::Preview>, String> {
-    history.undo_delete()
+fn undo_delete(history: State<'_, History>) -> Result<Option<history::Undone>, String> {
+    history.undo()
+}
+/// 面板里多选后一起删（收藏的跳过），返回删掉的编号。
+#[tauri::command]
+async fn delete_items(history: State<'_, History>, ids: Vec<usize>) -> Result<Vec<usize>, String> {
+    blocking(history, move |history| history.delete_many(ids)).await
+}
+#[tauri::command]
+async fn set_favorites(
+    history: State<'_, History>,
+    ids: Vec<usize>,
+    favorite: bool,
+) -> Result<Vec<history::Preview>, String> {
+    blocking(history, move |history| {
+        history.set_favorites(&ids, favorite)
+    })
+    .await
+}
+#[tauri::command]
+async fn edit_item(
+    history: State<'_, History>,
+    id: usize,
+    text: String,
+) -> Result<Option<history::EditedItem>, String> {
+    blocking(history, move |history| history.edit(id, &text)).await
+}
+/// 编辑框里的“去换行”等按钮：和右键“处理后粘贴”同一套规则。
+#[tauri::command]
+fn transform_text(text: String, transform: paste::transform::Transform) -> String {
+    transform.apply(&text)
 }
 #[tauri::command]
 fn get_trash(history: State<'_, History>) -> Result<Vec<history::Trashed>, String> {
@@ -668,6 +697,7 @@ pub(crate) fn apply_live_settings(settings: &settings::Settings) {
     history::snapshots::set_limit(settings.snapshots.max_mb);
     history::set_reuse_to_top(settings.history.reuse_to_top);
     history::storage::set_cleanup(&settings.history.cleanup);
+    paste::as_text::set_trim_paste(settings.interaction.trim_paste);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -731,6 +761,10 @@ pub fn run() {
             clean_missing,
             clean_images,
             trash_items,
+            delete_items,
+            set_favorites,
+            edit_item,
+            transform_text,
             get_images,
             get_thumbnail,
             clean_exports,

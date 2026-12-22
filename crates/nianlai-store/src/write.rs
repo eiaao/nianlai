@@ -505,6 +505,18 @@ impl Store {
             Ok(moved)
         })
     }
+    /// 编辑一条文字内容：直接改原来那行，编号、位置、收藏、来源和复制记录都不变，附带的 HTML、RTF 等格式去掉。
+    /// 改成和另一条一样时按判重规则把那条并进来。换行沿用原文的写法。
+    /// 不存在、在回收站里或不是文字时返回 `Edited::Missing`；没有改动时原样返回，格式也不动。
+    pub fn edit(&self, id: usize, text: &str) -> Result<Edited> {
+        let text = text.replace("\r\n", "\n");
+        self.call(move |w| w.edit(id, &text))
+    }
+    /// 撤销一次编辑：恢复原文和格式，编辑时并进来的条目也放回去。
+    /// 这条在编辑之后又变过（再次编辑、又复制到、进了回收站）时不动，返回 None。
+    pub fn undo_edit(&self, undo: EditUndo) -> Result<Option<Metadata>> {
+        self.call(move |w| w.undo_edit(&undo))
+    }
     // 垃圾清理（M2-3）：一次把多条移进回收站，收藏的、已在回收站或不存在的跳过。返回实际移进去的。
     pub fn trash_many(&self, ids: Vec<usize>) -> Result<Vec<usize>> {
         self.call(move |w| {
@@ -781,6 +793,284 @@ fn update_cached_item(cache: &mut Cache, item: &Metadata) {
         cached.favorite_position = item.favorite_position;
         cached.title.clone_from(&item.title);
         cached.note.clone_from(&item.note);
+    }
+}
+
+/// `Store::edit` 的结果。
+pub enum Edited {
+    Missing,
+    Unchanged(Metadata),
+    Changed(Metadata, EditUndo),
+}
+
+/// 撤销一次编辑要用的东西，只留在内存里。
+pub struct EditUndo {
+    id: usize,
+    edited: Fingerprint,
+    original: Arc<Content>,
+    partial: bool,
+    favorite: bool,
+    // 编辑完成时的复制记录数：之后又复制到改后的内容，这条就不能再退回原文。
+    copies: i64,
+    removed: Vec<usize>,
+    folded: Vec<Folded>,
+}
+
+impl EditUndo {
+    /// 编辑时被并进来、已经不在了的条目。
+    pub fn removed(&self) -> &[usize] {
+        &self.removed
+    }
+}
+
+// 编辑时被并进来的一条：内容、位置、复制记录和收藏，撤销时照原样放回去。
+struct Folded {
+    content: Arc<Content>,
+    partial: bool,
+    sort: (i64, i64),
+    events: Vec<i64>,
+    favorite: Option<(i64, String, String, i64, i64)>,
+}
+
+fn folded(tx: &Connection, id: usize, content: Arc<Content>) -> Result<Folded> {
+    let (partial, sort) = tx.query_row(
+        "SELECT partial,sort_ms,sort_order FROM contents WHERE id=?1",
+        [id as i64],
+        |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))),
+    )?;
+    Ok(Folded {
+        content,
+        partial,
+        sort,
+        events: tx
+            .prepare("SELECT id FROM copy_events WHERE content_id=?1")?
+            .query_map([id as i64], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?,
+        favorite: tx
+            .query_row(
+                "SELECT position,title,note,created_ms,updated_ms FROM favorites WHERE content_id=?1",
+                [id as i64],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?,
+    })
+}
+
+// 和 `content` 算同一条的其它行：完整指纹相同，或判重键相同。
+fn same_contents(tx: &Connection, id: usize, content: &Content) -> Result<Vec<usize>> {
+    let key = content.dedupe_key();
+    Ok(tx
+        .prepare_cached(
+            "SELECT id FROM contents WHERE (fingerprint=?1 OR dedupe_key=?2) AND id!=?3",
+        )?
+        .query_map(
+            params![
+                content.fingerprint.as_slice(),
+                key.as_ref().map(|key| key.as_slice()),
+                id as i64
+            ],
+            |r| schema::number(r, 0),
+        )?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+// 把一行的内容整个换掉；位置、收藏、复制记录不动。
+fn replace_content(
+    tx: &Connection,
+    id: usize,
+    content: &Content,
+    partial: bool,
+    hash: Hash,
+) -> Result<()> {
+    let key = content.dedupe_key();
+    tx.execute(
+        "UPDATE contents SET fingerprint=?2,kind=?3,preview=?4,file_names=?5,bytes=?6,partial=?7,search_text=?8,dedupe_key=?9 WHERE id=?1",
+        params![id as i64,content.fingerprint.as_slice(),content.kind,content.preview,serde_json::to_string(&content.file_names).unwrap(),content.bytes as i64,partial,search_text(content)?,key.as_ref().map(|key| key.as_slice())],
+    )?;
+    tx.execute("DELETE FROM formats WHERE content_id=?1", [id as i64])?;
+    insert_formats(tx, id, content, None, hash)
+}
+
+// 复制次数和来源取自这一行现有的复制记录。
+fn refresh_events(tx: &Connection, id: usize) -> Result<()> {
+    tx.execute("UPDATE contents SET copy_count=(SELECT count(*) FROM copy_events WHERE content_id=?1),source=coalesce((SELECT source_process FROM copy_events WHERE content_id=?1 ORDER BY time_ms DESC,id DESC LIMIT 1),''),source_app_id=(SELECT source_app_id FROM copy_events WHERE content_id=?1 ORDER BY time_ms DESC,id DESC LIMIT 1) WHERE id=?1",[id as i64])?;
+    Ok(())
+}
+
+fn copies(tx: &Connection, id: usize) -> Result<i64> {
+    Ok(tx.query_row(
+        "SELECT count(*) FROM copy_events WHERE content_id=?1",
+        [id as i64],
+        |r| r.get(0),
+    )?)
+}
+
+// 编辑和撤销编辑的收尾：提交，更新缓存；少了或多了条目时重读最近一页，避免缺口。
+fn finish_edit(
+    tx: rusqlite::Transaction<'_>,
+    cache: &RwLock<Cache>,
+    last: &mut Option<(usize, CopyEvent)>,
+    id: usize,
+    deleted: &[usize],
+    delta: isize,
+) -> Result<Metadata> {
+    let item = schema::metadata(&tx, id)?;
+    let refill = if deleted.is_empty() {
+        None
+    } else {
+        Some(schema::recent(&tx)?)
+    };
+    tx.commit()?;
+    // 改过的内容不再接收上一次复制迟到的格式。
+    if last
+        .as_ref()
+        .is_some_and(|(last, _)| *last == id || deleted.contains(last))
+    {
+        *last = None;
+    }
+    let mut cache = cache.write().unwrap();
+    update_cache(&mut cache, item.clone(), deleted, delta);
+    if let Some(items) = refill {
+        cache.items = items;
+    }
+    Ok(item)
+}
+
+impl Writer {
+    fn edit(&mut self, id: usize, text: &str) -> Result<Edited> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if schema::trashed(&tx, id)? {
+            return Ok(Edited::Missing);
+        }
+        let Some(original) = schema::content(&tx, id, self.hash, self.images.as_deref())? else {
+            return Ok(Edited::Missing);
+        };
+        let Some(before) = original
+            .text_value()
+            .filter(|_| matches!(original.kind, "文本" | "富文本"))
+        else {
+            return Ok(Edited::Missing);
+        };
+        if before.replace("\r\n", "\n") == text {
+            return Ok(Edited::Unchanged(schema::metadata(&tx, id)?));
+        }
+        if text.trim().is_empty() {
+            return Err(Error::Invalid("edit_empty"));
+        }
+        // Windows 的编辑框只认 CRLF：原文用 CRLF，或原来只有一行时，新的换行写成 CRLF。
+        let crlf = before.contains("\r\n") || (cfg!(windows) && !before.contains('\n'));
+        let text = if crlf {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_owned()
+        };
+        let content = Content::text(&text, self.hash).map_err(|_| Error::Invalid("hash_failed"))?;
+        if self
+            .limits
+            .is_some_and(|limits| content.bytes > limits.max_bytes)
+        {
+            return Err(Error::Invalid("text_too_large"));
+        }
+        let mut undo = EditUndo {
+            id,
+            edited: content.fingerprint,
+            original,
+            partial: tx.query_row(
+                "SELECT partial FROM contents WHERE id=?1",
+                [id as i64],
+                |r| r.get(0),
+            )?,
+            favorite: !schema::deletable(&tx, id)?,
+            copies: 0,
+            removed: Vec::new(),
+            folded: Vec::new(),
+        };
+        let mut deleted = Vec::new();
+        let mut delta = 0;
+        for other in same_contents(&tx, id, &content)? {
+            // 回收站里的那条本来就删了，撤销时不用放回去。
+            if !schema::trashed(&tx, other)?
+                && let Some(content) =
+                    schema::content(&tx, other, self.hash, self.images.as_deref())?
+            {
+                undo.folded.push(folded(&tx, other, content)?);
+            }
+            if fold(&tx, id, other)? {
+                delta -= 1;
+            }
+            deleted.push(other);
+        }
+        replace_content(&tx, id, &content, false, self.hash)?;
+        refresh_events(&tx, id)?;
+        undo.copies = copies(&tx, id)?;
+        undo.removed.clone_from(&deleted);
+        let item = finish_edit(tx, &self.cache, &mut self.last, id, &deleted, delta)?;
+        Ok(Edited::Changed(item, undo))
+    }
+
+    fn undo_edit(&mut self, undo: &EditUndo) -> Result<Option<Metadata>> {
+        let id = undo.id;
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT fingerprint FROM contents WHERE id=?1",
+                [id as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if current.as_deref() != Some(undo.edited.as_slice())
+            || schema::trashed(&tx, id)?
+            || copies(&tx, id)? != undo.copies
+        {
+            return Ok(None);
+        }
+        let mut deleted = Vec::new();
+        let mut delta = 0;
+        // 编辑之后又复制过原文：那条并回来，仍然只留一条。
+        for other in same_contents(&tx, id, &undo.original)? {
+            if fold(&tx, id, other)? {
+                delta -= 1;
+            }
+            deleted.push(other);
+        }
+        replace_content(&tx, id, &undo.original, undo.partial, self.hash)?;
+        // 收藏是编辑时从并进来的条目带过来的，随它放回去。
+        if !undo.favorite && undo.folded.iter().any(|row| row.favorite.is_some()) {
+            tx.execute("DELETE FROM favorites WHERE content_id=?1", [id as i64])?;
+        }
+        for row in &undo.folded {
+            let content = &row.content;
+            tx.execute("INSERT INTO contents(fingerprint,kind,preview,file_names,bytes,partial,sort_ms,sort_order,source,copy_count,search_text) VALUES(?1,'','','[]',0,0,?2,?3,'',0,'')",
+                params![content.fingerprint.as_slice(), row.sort.0, row.sort.1])?;
+            let other = tx.last_insert_rowid() as usize;
+            replace_content(&tx, other, content, row.partial, self.hash)?;
+            for event in &row.events {
+                tx.execute(
+                    "UPDATE copy_events SET content_id=?1 WHERE id=?2 AND content_id=?3",
+                    params![other as i64, event, id as i64],
+                )?;
+            }
+            if let Some((position, title, note, created, updated)) = &row.favorite {
+                tx.execute(
+                    "INSERT INTO favorites(content_id,position,title,note,created_ms,updated_ms) \
+                     VALUES(?1,CASE WHEN EXISTS(SELECT 1 FROM favorites WHERE position=?2) \
+                     THEN (SELECT max(position)+1 FROM favorites) ELSE ?2 END,?3,?4,?5,?6)",
+                    params![other as i64, position, title, note, created, updated],
+                )?;
+            }
+            refresh_events(&tx, other)?;
+            delta += 1;
+        }
+        refresh_events(&tx, id)?;
+        // 放回来的条目不在缓存里，和删掉条目时一样重读最近一页。
+        if !undo.folded.is_empty() && deleted.is_empty() {
+            deleted.push(id);
+        }
+        finish_edit(tx, &self.cache, &mut self.last, id, &deleted, delta).map(Some)
     }
 }
 
