@@ -3259,7 +3259,7 @@ mod tests {
     #[test]
     fn copied_only_message_uses_short_ctrl_v_when_position_is_reliable() {
         assert_eq!(
-            copied_only_message(true, true, true, || true),
+            copied_only_message(true, true, true, || true).replace("⌘V", "Ctrl+V"),
             "已复制，按 Ctrl+V 贴上"
         );
     }
@@ -3273,7 +3273,8 @@ mod tests {
             (true, true, true, false),
         ] {
             assert_eq!(
-                copied_only_message(conditions.0, conditions.1, conditions.2, || conditions.3),
+                copied_only_message(conditions.0, conditions.1, conditions.2, || conditions.3)
+                    .replace("⌘V", "Ctrl+V"),
                 "已复制。点一下要贴的地方，再按 Ctrl+V"
             );
         }

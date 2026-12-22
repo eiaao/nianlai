@@ -10,8 +10,6 @@ use std::{
     process::Command,
 };
 
-const NOT_WRITABLE: &str = t!(UPDATE_ERR_MAC_NOT_WRITABLE);
-
 /// 当前运行的 .app 路径：`…/Nianlai.app/Contents/MacOS/<可执行文件>` 往上三级。
 pub fn bundle_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -26,7 +24,7 @@ pub fn install_block() -> Option<String> {
     };
     match app.parent() {
         Some(parent) if directory_writable(parent) => None,
-        _ => Some(NOT_WRITABLE.into()),
+        _ => Some(t!(UPDATE_ERR_MAC_NOT_WRITABLE).into()),
     }
 }
 
@@ -72,7 +70,7 @@ pub fn install(dmg: &Path, work: &Path) -> Result<(), String> {
         .ok_or(t!(UPDATE_ERR_APP_NOT_FOUND))?
         .to_path_buf();
     if !directory_writable(&parent) {
-        return Err(NOT_WRITABLE.into());
+        return Err(t!(UPDATE_ERR_MAC_NOT_WRITABLE).into());
     }
     let name = current
         .file_name()

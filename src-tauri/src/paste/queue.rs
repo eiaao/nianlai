@@ -685,7 +685,9 @@ mod tests {
             ),
             (Stop::WorkerFailed, "粘贴没启动好，已停止。收起再呼出一次"),
         ] {
-            assert_eq!(stop.message(), Some(expected));
+            // Mac 上写的是 ⌘V。
+            let message = stop.message().map(|text| text.replace("⌘V", "Ctrl+V"));
+            assert_eq!(message.as_deref(), Some(expected));
         }
     }
 
