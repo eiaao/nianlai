@@ -180,34 +180,31 @@
   }
 </script>
 
-<section class="page about-page">
-  <div class="identity">
-    <img src={appIcon} alt={t("app.name")} width="72" height="72" />
-    <div class="wordmark">{t("app.name")}</div>
-    <div class="pinyin">niān lái</div>
-    <p class="slogan">{t("app.slogan")}</p>
-    <p class="gloss"><strong>拈</strong><span>{t("app.gloss")}</span></p>
-  </div>
-
-  {#if update}
-    <div class="card update-card" data-update-card>
-      <div class="setting">
-        <span class="setting-copy">
-          <strong>{update.has_update ? t("update.found", { version: update.latest_version ?? "" }) : t("about.updates")}{#if update.has_update && update.date}<span class="muted"> · {update.date}</span>{/if}</strong>
-          <small>{!update.has_update && update.last_result === "latest" ? t("about.current_latest", { version: update.current }) : t("about.current", { version: update.current })}{#if update.preview} · {t("about.preview_mode")}{/if}</small>
-        </span>
-        {#if update.has_update}
-          <span class="update-actions">
-            {#if update.install_block}
-              <button type="button" class="primary" data-update-action="download-page" onclick={openDownloadPage}>{t("about.download_page")}</button>
-            {:else}
-              <button type="button" class="primary" data-update-action="install" disabled={disabled || updating || update.checking} onclick={updateNow}>{updating ? t("about.updating") : t("about.update_now")}</button>
-            {/if}
-            <button type="button" data-update-action="skip" disabled={updating} onclick={toggleSkip}>{update.skipped ? t("about.unskip") : t("about.skip")}</button>
-          </span>
-        {/if}
-      </div>
+<section class="page about-page" aria-label={t("settings.about")}>
+  <div class="card" data-update-card>
+    <div class="setting identity">
+      <img src={appIcon} alt="" width="52" height="52" />
+      <span class="setting-copy">
+        <strong class="wordmark">{t("app.name")}</strong>
+        <small>{t("about.version")} <span data-about-version>{version}</span>{update ? ` · ${update.preview ? `${t("about.preview_mode")} · ` : ""}${lastCheckText}` : ""}</small>
+      </span>
+      {#if update}
+        <button type="button" class="btn" data-update-action="check" disabled={checkPending || update.checking || updating} onclick={checkNow}>{checkPending || update.checking ? t("common.checking") : t("about.check_now")}</button>
+      {/if}
+    </div>
+    {#if update}
       {#if update.has_update}
+        <div class="setting">
+          <span class="setting-copy"><strong class="found">{t("update.found", { version: update.latest_version ?? "" })}</strong>{#if update.date}<small>{update.date}</small>{/if}</span>
+          <span class="btns">
+            <button type="button" class="btn" data-update-action="skip" disabled={updating} onclick={toggleSkip}>{update.skipped ? t("about.unskip") : t("about.skip")}</button>
+            {#if update.install_block}
+              <button type="button" class="btn primary" data-update-action="download-page" onclick={openDownloadPage}>{t("about.download_page")}</button>
+            {:else}
+              <button type="button" class="btn primary" data-update-action="install" disabled={disabled || updating || update.checking} onclick={updateNow}>{updating ? t("about.updating") : t("about.update_now")}</button>
+            {/if}
+          </span>
+        </div>
         {#if update.notes.length}
           <div class="update-notes" data-update-notes>
             {#each update.notes as note (note.version)}
@@ -229,73 +226,66 @@
         {#if update.phase === "failed" && update.error}
           <div class="update-line error" data-update-error role="alert">
             <span>{t("about.update_failed", { error: update.error })}</span>
-            <button type="button" data-update-action="download-page" onclick={openDownloadPage}>{t("about.download_page")}</button>
+            <button type="button" class="btn" data-update-action="download-page" onclick={openDownloadPage}>{t("about.download_page")}</button>
           </div>
         {/if}
       {/if}
       {#if updateNotice}<p class="update-line error" role="alert">{updateNotice}</p>{/if}
-      <div class="setting">
-        <span class="setting-copy"><strong>{t("about.auto")}</strong><small>{t("about.auto_hint")} {lastCheckText}</small></span>
-        <input class="switch" type="checkbox" role="switch" data-update-auto aria-label={t("about.auto")} checked={update.auto_check} disabled={disabled} onchange={(event) => { void saveAutoCheck(event.currentTarget.checked); }}>
-        <button type="button" data-update-action="check" disabled={checkPending || update.checking || updating} onclick={checkNow}>{checkPending || update.checking ? t("common.checking") : t("about.check_now")}</button>
-      </div>
-      <div class="guide-feedback" data-save-row="about.update"><SaveMark state={saveState("about.update")} /></div>
-    </div>
-  {/if}
-
-  <div class="card about-rows" data-project-links>
-    <div class="setting">
-      <span class="setting-copy"><strong>{t("about.website")}</strong><small>nianlai.top · {t("about.website_hint")}</small></span>
-      <button type="button" data-project-link="site" onclick={() => { void openLink("site"); }}>{t("common.open")}</button>
-    </div>
-    <div class="setting">
-      <span class="setting-copy"><strong>{t("about.source")}</strong><small>github.com/eiaao/nianlai · {t("about.source_hint")}</small></span>
-      <button type="button" data-project-link="github" onclick={() => { void openLink("github"); }}>{t("common.open")}</button>
-    </div>
-    <div class="setting">
-      <span class="setting-copy"><strong>{t("about.author_x")}</strong><small>x.com/aming_ai</small></span>
-      <button type="button" data-project-link="author_x" onclick={() => { void openLink("author_x"); }}>{t("common.open")}</button>
-    </div>
-    {#if linkNotice}<p class="update-line error" role="alert">{linkNotice}</p>{/if}
+      <label class="setting" data-save-row="about.update">
+        <span class="setting-copy"><strong>{t("about.auto")}</strong><small>{t("about.auto_hint")}</small></span><SaveMark state={saveState("about.update")} />
+        <input class="switch" type="checkbox" role="switch" data-update-auto aria-label={t("about.auto")} checked={update.auto_check} {disabled} onchange={(event) => { void saveAutoCheck(event.currentTarget.checked); }}>
+      </label>
+    {/if}
   </div>
 
   <div class="card about-rows">
     {#if isMac}
       <div class="setting">
         <span class="setting-copy"><strong>{t("about.accessibility")}</strong><small>{accessibilityText}</small></span>
-        <button type="button" onclick={() => { void ipc.macOpenAccessibilitySettings().catch(() => { accessibility = "manual"; }); }}>{t("feedback.open_settings")}</button>
+        <button type="button" class="btn" onclick={() => { void ipc.macOpenAccessibilitySettings().catch(() => { accessibility = "manual"; }); }}>{t("feedback.open_settings")}</button>
       </div>
     {/if}
     <div class="setting">
-      <span class="setting-copy"><strong>{t("about.version")} <span data-about-version>{version}</span></strong><small>{t("about.local_only")}</small></span>
-    </div>
-    <div class="setting directory-row">
       <span class="setting-copy"><strong>{t("about.data_folder")}</strong><small class="path" data-about-dir>{dataDir ?? (dataDirFailed ? t("about.data_folder_failed") : "…")}</small>{#if directoryError}<small class="error" role="alert">{directoryError}</small>{/if}</span>
-      <button type="button" disabled={openingDirectory || dataDir === null} onclick={openDirectory}>{openingDirectory ? t("common.opening") : t("about.open_folder")}</button>
+      <button type="button" class="btn" disabled={openingDirectory || dataDir === null} onclick={openDirectory}>{openingDirectory ? t("common.opening") : t("about.open_folder")}</button>
     </div>
-    <div class="setting">
-      <span class="setting-copy"><strong>{t("about.replay")}</strong><small>{inFirstRun ? t("about.guide_running") : t("about.replay_hint")}</small></span>
-      <button type="button" data-guide-action="replay" disabled={actionDisabled} onclick={() => { void guideAction("replay"); }}>{actionPending === "replay" ? t("common.saving") : t("about.replay_action")}</button>
-    </div>
-    <div class="setting">
-      <span class="setting-copy"><strong>{t("about.tips")}</strong><small>{inFirstRun ? t("about.guide_running") : t("about.tips_hint")}</small></span>
-      <button type="button" data-guide-action="deal" disabled={actionDisabled} onclick={() => { void guideAction("deal"); }}>{actionPending === "deal" ? t("common.saving") : t("about.tips_action")}</button>
+    <div class="setting" data-save-row="about.guide">
+      <span class="setting-copy"><strong>{t("about.replay")}</strong>{#if inFirstRun}<small>{t("about.guide_running")}</small>{/if}{#if actionNotice}<small class="notice" role="status">{actionNotice}</small>{/if}</span><SaveMark state={saveState("about.guide")} />
+      <button type="button" class="btn" data-guide-action="replay" disabled={actionDisabled} onclick={() => { void guideAction("replay"); }}>{actionPending === "replay" ? t("common.saving") : t("about.replay_action")}</button>
     </div>
     {#if openRecovery}
       <div class="setting" data-guide-open-recovery>
         <span class="setting-copy"><strong>{t("about.guide_not_open")}</strong><small class="error" role="alert">{t("about.guide_not_open_hint")}</small></span>
-        <button type="button" data-guide-action="open" disabled={disabled || actionPending !== null || openRecovery.pending} onclick={() => { void retryGuideOpen(); }}>{openRecovery.pending || actionPending === "open" ? t("common.opening") : t("about.reopen_window")}</button>
+        <button type="button" class="btn" data-guide-action="open" disabled={disabled || actionPending !== null || openRecovery.pending} onclick={() => { void retryGuideOpen(); }}>{openRecovery.pending || actionPending === "open" ? t("common.opening") : t("about.reopen_window")}</button>
       </div>
     {/if}
-    <div class="guide-feedback" data-save-row="about.guide">
-      <SaveMark state={saveState("about.guide")} />
-      {#if actionNotice}<p class="notice" role="status">{actionNotice}</p>{/if}
-    </div>
     <div class="setting">
-      <span class="setting-copy"><strong>{t("about.licenses")}</strong><small>{t("about.licenses_hint")}</small></span>
-      <button bind:this={licenseButton} type="button" class="link" onclick={viewLicenses}>{t("about.view_licenses")}</button>
+      <span class="setting-copy"><strong>{t("about.tips")}</strong><small>{t("about.tips_hint")}</small></span>
+      <button type="button" class="btn" data-guide-action="deal" disabled={actionDisabled} onclick={() => { void guideAction("deal"); }}>{actionPending === "deal" ? t("common.saving") : t("about.tips_action")}</button>
     </div>
   </div>
+
+  <div class="card" data-project-links>
+    <div class="setting">
+      <span class="setting-copy"><strong>{t("about.website")}</strong><small>nianlai.top</small></span>
+      <button type="button" class="btn" data-project-link="site" onclick={() => { void openLink("site"); }}>{t("common.open")}</button>
+    </div>
+    <div class="setting">
+      <span class="setting-copy"><strong>{t("about.source")}</strong><small>{t("about.source_hint")}</small></span>
+      <button type="button" class="btn" data-project-link="github" onclick={() => { void openLink("github"); }}>{t("common.open")}</button>
+    </div>
+    <div class="setting">
+      <span class="setting-copy"><strong>{t("about.author_x")}</strong><small>x.com/aming_ai</small></span>
+      <button type="button" class="btn" data-project-link="author_x" onclick={() => { void openLink("author_x"); }}>{t("common.open")}</button>
+    </div>
+    {#if linkNotice}<p class="update-line error" role="alert">{linkNotice}</p>{/if}
+    <div class="setting">
+      <span class="setting-copy"><strong>{t("about.licenses")}</strong></span>
+      <button bind:this={licenseButton} type="button" class="btn" onclick={viewLicenses}>{t("about.view_licenses")}</button>
+    </div>
+  </div>
+
+  <p class="footnote">{t("about.local_only")}</p>
 </section>
 
 {#if licenseOpen}
@@ -303,12 +293,12 @@
     onclose={closedLicenses}
     oncancel={(event) => { event.preventDefault(); closeLicenses(); }}
     onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLicenses(); } }}>
-    <div class="license-head"><h2 id="license-title">{t("about.licenses")}</h2><button type="button" onclick={closeLicenses}>{t("common.close")}</button></div>
+    <div class="license-head"><h2 id="license-title">{t("about.licenses")}</h2><button type="button" class="btn" onclick={closeLicenses}>{t("common.close")}</button></div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="license-scroll" role="region" aria-label={t("about.licenses")} tabindex="0" data-settings-scroll>
       {#if noticesError}
         <p class="error" role="alert">{noticesError}</p>
-        <button type="button" onclick={() => { void loadNotices(); }}>{t("common.reload")}</button>
+        <button type="button" class="btn" onclick={() => { void loadNotices(); }}>{t("common.reload")}</button>
       {:else if !notices}
         <p>{t("common.reading")}</p>
       {:else}
@@ -320,43 +310,25 @@
 {/if}
 
 <style>
-  .about-page { gap: 20px; }
-  .identity { display: grid; justify-items: center; gap: 4px; padding: 8px 0 0; text-align: center; }
-  .identity img { width: 72px; height: 72px; margin-bottom: 4px; }
-  .wordmark { font: 600 20px var(--font-display); letter-spacing: .08em; }
-  .pinyin { color: var(--hand-ink-2); font-size: 12px; }
-  .slogan { margin: 4px 0 0; font-size: 15px; }
-  .gloss { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; color: var(--hand-ink-2); font-size: 12px; }
-  .gloss strong { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 20px var(--font-display); }
-  .about-rows, .update-card { overflow: hidden; }
-  .muted { color: var(--hand-ink-2); font-weight: 400; }
-  .update-actions { display: flex; flex: none; gap: 8px; }
-  button.primary { border-color: var(--update); background: var(--update-bg); color: var(--update); font-weight: 600; }
-  .update-notes { display: grid; gap: 12px; padding: 4px 16px 12px; border-bottom: 1px solid var(--hand-line); }
+  .identity { padding: 16px; }
+  .identity img { width: 52px; height: 52px; flex: none; }
+  .wordmark { font: 600 20px var(--font-display); letter-spacing: .06em; }
+  .found { color: var(--update); font-weight: 600; }
+  .update-notes { display: grid; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--hand-line); }
   .update-notes h3 { margin: 0 0 4px; font-size: 12px; color: var(--hand-ink-2); font-weight: 600; }
   .update-notes ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
   .update-line { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--hand-line); font-size: 12px; line-height: 1.6; color: var(--hand-ink-2); }
   .update-line.error { color: var(--state-critical); }
   .update-line.error span { flex: 1; }
   .update-line progress { flex: 1; max-width: 240px; height: 6px; accent-color: var(--update); }
-  .setting { min-height: 64px; }
-  .setting strong span { font-weight: 400; }
-  .path { font-family: var(--font-mono); overflow-wrap: anywhere; user-select: text; }
-  button { min-height: 32px; flex: none; padding: 4px 12px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card-back); color: var(--hand-ink); font-size: 12px; }
-  button.link { border-color: transparent; background: transparent; color: var(--hand-seal); text-decoration: underline; }
-  button:disabled { opacity: .6; }
-  .guide-feedback { padding: 0 16px; }
-  .update-card .guide-feedback:empty { display: none; }
-  .guide-feedback p { margin: 8px 0 12px; font-size: 12px; line-height: 1.6; }
+  .path { user-select: text; }
   .error { color: var(--state-critical); }
-  .notice { color: var(--hand-ink-2); }
   dialog { width: min(760px, calc(100vw - 64px)); height: min(600px, calc(100vh - 64px)); padding: 0; overflow: hidden; border: 1px solid var(--hand-line-strong); border-radius: 8px; background: var(--hand-paper); color: var(--hand-ink); box-shadow: var(--hand-lift); }
   dialog::backdrop { background: rgba(0, 0, 0, .42); }
   .license-head { height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px; border-bottom: 1px solid var(--hand-line); }
-  .license-head h2 { margin: 0; }
+  .license-head h2 { font-size: 15px; }
   .license-scroll { height: calc(100% - 56px); overflow: auto; padding: 20px; }
   .license-scroll section + section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--hand-line); }
   h3 { margin: 0 0 12px; font-size: 15px; }
   pre { margin: 0; color: var(--hand-ink); font: 12px/1.65 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-  @media (max-width: 720px) { .directory-row { align-items: flex-start; flex-direction: column; } }
 </style>

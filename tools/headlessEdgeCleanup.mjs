@@ -26,7 +26,7 @@ async function stopTree(child) {
     if (!(await waitExit(child))) {
       // taskkill 已按整树请求；若根句柄仍未落地，再只终止这个根 PID，避免测试进程被句柄拖住。
       child.kill("SIGKILL");
-      if (!(await waitExit(child, 2000))) throw new Error(`本次 Edge 进程树未在期限内退出（PID ${child.pid}）`);
+      if (!(await waitExit(child, 15000))) throw new Error(`本次 Edge 进程树未在期限内退出（PID ${child.pid}）`);
     }
     // PID 已自然退出时 taskkill 可能返回“找不到”；目录删除仍会验证是否有子进程残留。
     return { result, diagnostic: diagnostic.trim() };

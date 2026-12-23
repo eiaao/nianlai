@@ -115,7 +115,7 @@
   <div class="card">
     <div class="setting">
       <span class="setting-copy"><strong>{t("backup.choose_file")}</strong><small>{t("backup.choose_hint")}</small></span>
-      <button type="button" class="primary" {disabled} onclick={pick}>{t("common.choose")}</button>
+      <button type="button" class="btn primary" {disabled} onclick={pick}>{t("common.choose")}</button>
     </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
@@ -137,7 +137,7 @@
     <div class="card">
       <div class="setting">
         <span class="setting-copy"><strong class="bad">{t("backup.bad")}</strong><small>{t("backup.bad_hint")}</small></span>
-        <button type="button" onclick={reset}>{t("backup.another_file")}</button>
+        <button type="button" class="btn" onclick={reset}>{t("backup.another_file")}</button>
       </div>
     </div>
   {:else if inspection?.ok && (phase === "ready" || phase === "working")}
@@ -155,8 +155,8 @@
     </div>
     <div class="actions">
       {#if error}<span class="error inline" role="alert">{error}</span>{/if}
-      <button type="button" disabled={phase === "working"} onclick={reset}>{t("common.cancel")}</button>
-      <button type="button" class="primary" class:armed disabled={disabled || phase === "working" || (mode === "merge" && nothingNew)} title={mode === "merge" && nothingNew ? t("backup.all_here") : undefined} onclick={confirm}>
+      <button type="button" class="btn" disabled={phase === "working"} onclick={reset}>{t("common.cancel")}</button>
+      <button type="button" class="btn primary" class:armed disabled={disabled || phase === "working" || (mode === "merge" && nothingNew)} title={mode === "merge" && nothingNew ? t("backup.all_here") : undefined} onclick={confirm}>
         {#if phase === "working"}<span class="spinner" aria-hidden="true"></span>{mode === "merge" ? t("backup.merging") : t("backup.preparing")}{:else if mode === "merge"}{t("backup.merge")}{:else if armed}{t("backup.overwrite_confirm")}{:else}{t("backup.overwrite_action")}{/if}
         {#if armed}<i class="countdown" aria-hidden="true"></i>{/if}
       </button>
@@ -165,7 +165,7 @@
     <div class="card done" role="status">
       <div class="setting">
         <span class="setting-copy"><strong>{t("backup.merged")} <span class="big"><RollingNumber value={shown} /></span>{result.added_favorites ? ` · +${t("backup.favorites_count", { count: result.added_favorites })}` : ""}</strong><small>{result.added_items ? t("backup.merged_hint") : t("backup.all_here")}</small></span>
-        <button type="button" onclick={reset}>{t("backup.import_another")}</button>
+        <button type="button" class="btn" onclick={reset}>{t("backup.import_another")}</button>
       </div>
     </div>
   {:else if phase === "restarting"}
@@ -175,7 +175,7 @@
 
 <style>
   .card.steps { display: grid; padding: 4px 0; }
-  .step { display: grid; grid-template-columns: 18px 88px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; font-size: 12px; }
+  .step { display: grid; grid-template-columns: 18px minmax(88px, auto) minmax(0, 1fr); align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; font-size: 12px; }
   .step + .step { border-top: 1px solid var(--settings-line); }
   .step.waiting { opacity: .45; }
   .step small { color: var(--settings-muted); font-size: 12px; }
@@ -187,19 +187,18 @@
   /* 对勾、转圈和 rise/draw/spin 关键帧在 settings.css；这里只改尺寸。 */
   .spinner { --spinner-size: 11px; display: inline-block; }
   .choices { display: grid; gap: 8px; animation: rise 240ms ease-out; }
-  .choice { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 13px 16px; border: 1px solid var(--settings-line); border-radius: var(--radius-md); background: var(--settings-card); text-align: left; }
-  .choice[aria-checked="true"] { border-color: var(--settings-accent); background: var(--settings-selected); }
+  .choice { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 13px 16px; border: 1px solid var(--settings-line); border-radius: 8px; background: var(--settings-card); text-align: left; }
+  .choice[aria-checked="true"] { border-color: var(--settings-accent); }
+  .choice:disabled { opacity: .6; }
   .radio { width: 12px; height: 12px; margin-top: 2px; border: 1.5px solid var(--settings-muted); border-radius: 50%; }
   .choice[aria-checked="true"] .radio { border-color: var(--settings-accent); box-shadow: inset 0 0 0 2.5px var(--settings-card), inset 0 0 0 6px var(--settings-accent); }
   .copy { display: grid; gap: 4px; }
   .copy strong { font-size: 13px; }
   .copy small { color: var(--settings-muted); font-size: 12px; line-height: 1.6; }
-  .figure { color: var(--settings-text); font: 600 12px var(--font-mono); white-space: nowrap; }
+  .figure { color: var(--settings-text); font-size: 12px; font-weight: 600; white-space: nowrap; }
   .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-  button { position: relative; min-height: 28px; flex: none; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; padding: 3px 12px; border: 1px solid var(--settings-line); border-radius: var(--radius-sm); background: var(--settings-selected); font-size: 12px; white-space: nowrap; }
-  button.primary { border-color: var(--settings-accent); color: var(--settings-accent); font-weight: 600; }
-  button.primary.armed { border-color: var(--state-caution); color: var(--state-caution); }
-  button:disabled { opacity: .6; }
+  .primary { position: relative; overflow: hidden; }
+  .primary.armed { border-color: var(--state-caution); background: var(--state-caution-bg); color: var(--state-caution); }
   .countdown { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: currentColor; transform-origin: left; animation: shrink 4s linear forwards; }
   @keyframes shrink { to { transform: scaleX(0); } }
   .bad { color: var(--state-critical); }

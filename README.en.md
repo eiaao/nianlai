@@ -114,7 +114,7 @@ To quit, right-click the tray icon and choose Quit, or press Ctrl+Alt+Shift+Q.
 
 A few things worth knowing:
 
-- Spaces and line breaks at the start and end of text are left out when pasting. The saved item doesn't change, and you can turn this off in Settings › Behavior.
+- Spaces and line breaks at the start and end of text are left out when pasting. The saved item doesn't change, and you can turn this off in Settings › Open & paste.
 - Typing the text out key by key helps with remote desktops and fields that don't allow pasting. Line breaks are sent as Enter, which may send a chat message.
 - If the app in front runs as administrator, Nianlai can't send keys to it. It copies the item and asks you to press Ctrl+V.
 

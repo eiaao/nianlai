@@ -27,15 +27,18 @@
 
 | 文件 | 作用 |
 |---|---|
-| `Settings.svelte` | 窗口外壳和导航；“通用”页（快捷键、界面语言、主题、动效）；“关于”页还是占位 |
-| `CapturePage.svelte` | 隐私与记录：暂停和“忽略下一次复制”、排除应用、敏感内容规则、记录哪些类型、文字上限、临时内容等待时间 |
-| `StoragePage.svelte` | 数据与备份：占用统计、垃圾清理、存档（代码里叫 snapshot）、回收站、备份导出导入的入口 |
+| `Settings.svelte` | 窗口外壳、导航、标题旁的“已保存”和逐行保存队列；页面编号见 `../lib/settingsNavigation.ts` |
+| `GeneralPage.svelte`、`AboutPage.svelte` | 通用：界面语言、开机启动、主题、动效；关于：版本与更新、数据位置、首次启动和新手提示、链接、许可 |
+| `OpenPage.svelte`、`WinVRow.svelte` | 呼出与粘贴：呼出键、Win+V、出现在哪、单击和滚轮、粘贴时怎么处理 |
+| `CapturePage.svelte` | 记录与隐私：暂停和“下一次复制不记”、记哪些类型、文字上限、排除的程序、敏感内容规则（收起）、临时内容 |
+| `StoragePage.svelte`、`CleanupSection.svelte` | 数据与备份：占用统计、找回（回收站、存档、备份的入口；存档代码里叫 snapshot）、自动和手动清理 |
 | `SnapshotSection.svelte`、`TrashSection.svelte`、`ImagePicker.svelte` | 数据与备份页里的存档列表、回收站、图片清理 |
 | `BackupExport.svelte`、`BackupImport.svelte` | 备份导出、导入向导（三步校验，合并或覆盖） |
-| `OrganizePage.svelte` | 整理：常用排序、标题和备注、粘贴后是否移到最前 |
-| `InteractionPage.svelte` | 交互：呼出位置、单击和中键行为 |
-| `HotkeyEditor.svelte`、`ConfirmButton.svelte`、`RollingNumber.svelte` | 快捷键录制、两步确认按钮、滚动数字 |
-| `format.ts`、`settings.css` | 大小 / 数量 / 时间的显示格式；设置页共用样式 |
+| `OrganizePage.svelte`、`FavoriteRow.svelte` | 收藏：拖动排序、标题和备注（就地展开）、移出与撤销 |
+| `HotkeyEditor.svelte`、`Segmented.svelte`、`ConfirmButton.svelte`、`RollingNumber.svelte` | 呼出键录制、分段选择（可带小图）、两步确认按钮、滚动数字 |
+| `format.ts`、`thumbs.ts`、`settings.css` | 大小 / 数量 / 时间的显示格式；看得见才取的缩略图；设置页共用样式 |
+
+版式：内容最宽 700px；每行名字在左、控件在右；两三个选项用 `Segmented`，更多用下拉框，开关用 `.switch`，按钮用 `.btn`（`primary` / `danger` / `link`）。保存中和已保存只显示在标题旁，没保存上时原因写在出错的那一行。窗口默认 940×680，最小 760×560。
 
 设置页的组件直接调 `ipc.ts` 里的命令，没有像面板那样的集中状态对象；设置保存后后端广播 `settings:changed`，面板和设置窗口都据此更新。
 

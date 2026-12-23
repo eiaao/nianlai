@@ -426,6 +426,9 @@ export async function invoke(command, args = {}) {
     case "clean_missing": {
       const removed = storage.files.missing;
       storage.files.missing = 0;
+      // 和真实行为一致：清掉的先进回收站。
+      trash.push(...makeTrash(removed).map((item, index) => ({ ...item, id: 900 + index })));
+      syncTrashStorage();
       return removed;
     }
     case "clean_images": {

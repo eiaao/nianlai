@@ -1,7 +1,7 @@
 // 仓库根目录运行：node tools/test-settings-pages.mjs
 // Vite 编译并挂载真实 Svelte 设置组件；Edge 只访问本机临时服务器，IPC 全部是内存替身。
 import assert from "node:assert/strict";
-import { after, afterEach, before, test } from "node:test";
+import { after, afterEach, before, test as nodeTest } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,6 +13,10 @@ import { createServer } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+// 整套约一分半。SETTINGS_TEST_SHARD=1/3、2/3、3/3 可以分三个进程同时跑，合起来就是全部用例；不设就一次跑完。
+const [shard, shards] = (process.env.SETTINGS_TEST_SHARD ?? "1/1").split("/").map(Number);
+let testIndex = 0;
+const test = (name, run) => { if (testIndex++ % shards === shard - 1) nodeTest(name, run); };
 const temporaryBase = resolve(tmpdir());
 let temporary;
 let vite;
@@ -24,7 +28,7 @@ let scenarioId = 0;
 const executionContexts = [];
 const browserErrors = [];
 const edgeStderr = [];
-const shotDirectory = resolve(root, process.env.SETTINGS_SHOT_DIR ?? "internal/design/v11-around/shots/implementation");
+const shotDirectory = resolve(root, process.env.SETTINGS_SHOT_DIR ?? "internal/design/v14-settings/shots/implementation");
 const shotManifest = [];
 mkdirSync(shotDirectory, { recursive: true });
 
@@ -118,6 +122,7 @@ before(async () => {
     root,
     plugins: [svelte()],
     clearScreen: false,
+    cacheDir: join(temporary, "vite"),
     logLevel: "error",
     resolve: { alias: [
       { find: "@tauri-apps/api/core", replacement: ipcPath },
@@ -149,7 +154,7 @@ before(async () => {
 });
 
 after(async () => {
-  writeFileSync(resolve(shotDirectory, "manifest.json"), JSON.stringify(shotManifest, null, 2) + "\n", "utf8");
+  writeFileSync(resolve(shotDirectory, shards > 1 ? `manifest-${shard}.json` : "manifest.json"), JSON.stringify(shotManifest, null, 2) + "\n", "utf8");
   if (cdp) {
     await Promise.race([cdp.send("Browser.close").catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
     cdp.close();
@@ -173,7 +178,7 @@ async function openSettings(hash = "", query = "", reuseId = null) {
   const navigation = ++navigationId;
   const knownContexts = new Set(executionContexts.map((context) => context.id));
   assertNoBrowserErrors();
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 680, deviceScaleFactor: 1, mobile: false });
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 940, height: 680, deviceScaleFactor: 1, mobile: false });
   await cdp.send("Emulation.setEmulatedMedia", { features: [] });
   const target = `${pageUrl}?test=${id}&nav=${navigation}${query ? `&${query}` : ""}#${hash}`;
   const { frameId } = await cdp.send("Page.navigate", { url: target });
@@ -206,6 +211,10 @@ async function change(selector, value) {
   await cdp.evaluate(`(() => {
     const control = document.querySelector(${JSON.stringify(selector)});
     if (!control) throw new Error("找不到控件 " + ${JSON.stringify(selector)});
+    if (control.getAttribute("role") === "radiogroup") {
+      control.querySelector('input[value=${JSON.stringify(String(value))}]').click();
+      return;
+    }
     if (control.type === "checkbox") control.checked = ${value ? "true" : "false"};
     else control.value = ${JSON.stringify(String(value))};
     control.dispatchEvent(new Event("change", { bubbles: true }));
@@ -255,15 +264,15 @@ async function tabUntil(expression, label, limit = 80) {
   const active = await cdp.evaluate(`document.activeElement?.outerHTML ?? ""`);
   assert.fail(`真实 Tab 顺序未到达 ${label}；最后焦点=${active}`);
 }
-const favoriteIds = () => cdp.evaluate(`[...document.querySelectorAll("[data-favorite-card]")].map((node) => Number(node.dataset.id))`);
-const favoriteSaveMark = (id) => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="${id}"] [data-save-mark]')?.outerHTML ?? ""`);
+const favoriteIds = () => cdp.evaluate(`[...document.querySelectorAll("[data-favorite-row]")].map((node) => Number(node.dataset.id))`);
+const favoriteSaveMark = (id) => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="${id}"] [data-save-mark]')?.outerHTML ?? ""`);
 
 const calls = () => cdp.evaluate("window.__settingsPagesTest.saveCalls()");
 const resolveSave = (id, response) => cdp.evaluate(`window.__settingsPagesTest.resolveSave(${id}, ${JSON.stringify(response)})`);
 const rejectSave = (id, reason) => cdp.evaluate(`window.__settingsPagesTest.rejectSave(${id}, ${JSON.stringify(reason)})`);
 const settleDom = () => cdp.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-const theme = () => cdp.evaluate("document.querySelector('[data-setting=theme]').value");
-const motion = () => cdp.evaluate("document.querySelector('[data-setting=motion]').value");
+const theme = () => cdp.evaluate("document.querySelector('[data-setting=theme]').dataset.value");
+const motion = () => cdp.evaluate("document.querySelector('[data-setting=motion]').dataset.value");
 const mark = (key) => cdp.evaluate(`document.querySelector('[data-save-row="${key}"] [data-save-mark]')?.outerHTML ?? ""`);
 const ipcCalls = (command) => cdp.evaluate(`window.__settingsPagesTest.invokeCalls(${JSON.stringify(command)})`);
 const press = (init) => cdp.evaluate(`window.dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify({ bubbles: true, cancelable: true, ...init })}))`);
@@ -324,6 +333,7 @@ async function nativeClick(selector) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", buttons: 0, clickCount: 1 });
 }
 async function nativeDrag(sourceSelector, targetSelector, release = true) {
+  await settleVisual(); // 上一次换位后其余行还在滑动，等落位再按下
   const from = await mousePoint(sourceSelector);
   const to = await mousePoint(targetSelector);
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
@@ -336,12 +346,12 @@ async function nativeDrag(sourceSelector, targetSelector, release = true) {
 }
 
 const PAGE_PROOFS = {
-  general: { selector: `[data-setting="placement"] [role="radio"]`, count: 3 },
-  fav: { selector: `[data-favorite-card] [data-favorite-front]`, text: "测试收藏" },
+  general: { selector: `[data-setting="theme"] input[type="radio"]`, count: 3 },
+  open: { selector: `[data-setting="placement"] input[type="radio"]`, count: 3 },
+  fav: { selector: `[data-favorite-row] [data-favorite-front]`, text: "测试收藏" },
   privacy: { selector: `form.add input[type="text"]` },
   data: { selector: `.usage .meter` },
-  habits: { selector: `[data-setting="click"] option`, count: 4 },
-  about: { selector: `.about-page`, text: "复制过的，信手拈来" },
+  about: { selector: `.about-page`, text: "东西都存在这台电脑上，不上传" },
 };
 const DATA_PROOFS = {
   trash: { selector: `ul[aria-label="回收站"]`, text: "回收站是空的" },
@@ -360,7 +370,7 @@ async function assertComponentProof(proof, label) {
 }
 const assertPageProof = (page) => assertComponentProof(PAGE_PROOFS[page], `页面 ${page}`);
 
-const MAIN_PAGES = ["general", "fav", "privacy", "data", "habits", "about"];
+const MAIN_PAGES = ["general", "open", "fav", "privacy", "data", "about"];
 const VISUAL_STATES = [
   { id: "light", theme: "light", motion: "spring", followSystem: false, systemDark: false, systemReduce: false },
   { id: "dark", theme: "dark", motion: "spring", followSystem: false, systemDark: false, systemReduce: false },
@@ -450,13 +460,14 @@ async function openVisualScene(page, state, query = "trash=10&storage=1&snapshot
   await configureVisualState(state);
   await assertPageProof(page);
   if (page === "data") {
-    await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan]")?.dataset.loaded === "true"`), "数据页真实回收站与占用");
     await waitFor(() => cdp.evaluate(`(() => {
       const expected = window.__settingsPagesTest.storage().trashed.count.toLocaleString("zh-CN");
       const rolling = document.querySelector(".trash-count .rolling");
       return rolling?.getAttribute("aria-label") === expected && document.querySelector(".trash-count")?.textContent.trim() === expected;
     })()`), "回收站汇总数字与真实占用一致", 4000);
   }
+  // 折叠的部分也要一起检查。
+  await cdp.evaluate(`document.querySelectorAll(".content details").forEach((node) => { node.open = true; })`);
   if (page === "about") await waitFor(() => cdp.evaluate(`document.querySelector("[data-about-version]")?.textContent.includes("0.0.0-test")`), "关于页真实版本");
   await settleVisual();
 }
@@ -542,14 +553,12 @@ async function assertDarkSurfaces(label, required = []) {
       return { background: style.backgroundColor, color: style.color };
     };
     return {
-      nav: read(".nav"), main: read(".main"), favorite: read(".favorite-front"),
-      favoriteBack: read(".favorite-back"), trash: read(".trash-card"), about: read(".about-rows"),
-      dialog: read("[data-license-dialog]"), seal: read(".favorite-seal"),
+      nav: read(".nav"), main: read(".main"), card: read(".content .card"),
+      dialog: read("[data-license-dialog]"), seal: read(".nav-mark"),
     };
   })()`);
   const expected = {
-    nav: "rgb(62, 56, 48)", main: "rgb(43, 39, 35)", favorite: "rgb(55, 50, 44)",
-    favoriteBack: "rgb(55, 50, 44)", trash: "rgb(55, 50, 44)", about: "rgb(55, 50, 44)",
+    nav: "rgb(62, 56, 48)", main: "rgb(43, 39, 35)", card: "rgb(55, 50, 44)",
     dialog: "rgb(43, 39, 35)", seal: "rgb(217, 86, 60)",
   };
   for (const key of required) assert.ok(surfaces[key], `${label} 必须实际挂载 ${key} 特殊表面，不能因缺失而跳过`);
@@ -558,7 +567,7 @@ async function assertDarkSurfaces(label, required = []) {
   }
 }
 
-async function captureShot(name, metadata, expectedWidth = 1120, expectedHeight = 680) {
+async function captureShot(name, metadata, expectedWidth = 940, expectedHeight = 680) {
   await settleVisual();
   const layout = await assertSettingsLayout(`截图 ${name}`);
   const { data } = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
@@ -665,14 +674,16 @@ async function assertScrollbar(selector, label, { forced = false } = {}) {
 
 const PROTO_KEYS = ["toString", "constructor", "__proto__", "hasOwnProperty"];
 
-test("生产导航解析：六页、四个别名、五个深链、未知/空 hash 与原型键", async () => {
+test("生产导航解析：六页、五个别名、五个深链、未知/空 hash 与原型键", async () => {
   await openSettings();
   const expected = new Map([
-    ...["general", "fav", "privacy", "data", "habits", "about"].map((page) => [page, { page, storageView: "main" }]),
+    ...["general", "open", "fav", "privacy", "data", "about"].map((page) => [page, { page, storageView: "main" }]),
     ["record", { page: "privacy", storageView: "main" }],
     ["storage", { page: "data", storageView: "main" }],
     ["organize", { page: "fav", storageView: "main" }],
-    ["interaction", { page: "habits", storageView: "main" }],
+    ["interaction", { page: "open", storageView: "main" }],
+    ["habits", { page: "open", storageView: "main" }],
+    ["general/hotkey", { page: "open", storageView: "main", recordHotkey: true }],
     ...["trash", "snapshots", "images", "export", "import"].map((view) => [view, { page: "data", storageView: view }]),
     ["unknown", { page: "general", storageView: "main" }],
     ["", { page: "general", storageView: "main" }],
@@ -698,20 +709,20 @@ test("原型键初始 hash 与 settings:navigate 都回通用且无异常", asyn
 test("真实壳渲染六页、aria-current 与真实关于页", async () => {
   await openSettings();
   assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("button[data-page]")].map((button) => button.dataset.page)`),
-    ["general", "fav", "privacy", "data", "habits", "about"]);
-  for (const page of ["general", "fav", "privacy", "data", "habits", "about"]) {
+    ["general", "open", "fav", "privacy", "data", "about"]);
+  for (const page of ["general", "open", "fav", "privacy", "data", "about"]) {
     await clickPage(page);
     assert.equal(await cdp.evaluate(`document.querySelector("[data-settings-page]").dataset.page`), page);
     assert.equal(await cdp.evaluate(`document.querySelector("button[data-page='${page}']").getAttribute("aria-current")`), "page");
     assert.equal(await cdp.evaluate(`document.querySelectorAll("button[data-page][aria-current='page']").length`), 1);
     await assertPageProof(page);
-    await assertSettingsLayout(`1120x680/${page}`);
+    await assertSettingsLayout(`940x680/${page}`);
   }
   assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`), /后续版本开放/);
 });
 
 test("旧 settings:navigate 事件与五个数据子页仍挂载真实组件", async () => {
-  const aliases = { record: "privacy", storage: "data", organize: "fav", interaction: "habits" };
+  const aliases = { record: "privacy", storage: "data", organize: "fav", interaction: "open", habits: "open" };
   for (const [legacy, page] of Object.entries(aliases)) {
     await openSettings(legacy);
     assert.equal(await cdp.evaluate(`document.querySelector("[data-settings-page]").dataset.page`), page);
@@ -850,8 +861,8 @@ test("系统深色与显式深色的兼容令牌都解析到同一纸墨印体�
   }
 });
 
-test("1120、860、720 宽度六页均无右侧说明栏，两列主内容无横向溢出且控件可用", async () => {
-  for (const [width, height] of [[1120, 680], [860, 560], [720, 560]]) {
+test("1120、760、720 宽度六页均无右侧说明栏，两列主内容无横向溢出且控件可用", async () => {
+  for (const [width, height] of [[1120, 680], [760, 560], [720, 560]]) {
     await openSettings();
     await setViewport(width, height);
     for (const page of MAIN_PAGES) {
@@ -863,31 +874,62 @@ test("1120、860、720 宽度六页均无右侧说明栏，两列主内容无横
   }
 });
 
-test("通用页真实六类控件保留 placement 三值，逐行保存并重读同一字段", async () => {
-  let scene = await openSettings();
+test("呼出与粘贴页的位置三选一逐行保存并重读同一字段，外观控件留在通用页", async () => {
+  let scene = await openSettings("open");
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="hotkey"] .recorder').length`), 1);
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll('[data-setting="placement"] [role="radio"]')].map((node) => node.dataset.value)`),
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll('[data-setting="placement"] input[type="radio"]')].map((node) => node.value)`),
     ["caret", "mouse", "center"]);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"] svg').length`), 3, "每个位置都有一张小图");
+  await clickPage("general");
   for (const selector of ['[data-setting="theme"]', '[data-setting="motion"]', '[data-setting="follow-system"]', '[data-setting="autostart"]']) {
     assert.equal(await cdp.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`), 1, selector);
   }
-  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"] option[value="bottom"]').length`), 0);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"], [data-setting="hotkey"]').length`), 0, "呼出相关的设置不再留在通用页");
+  await clickPage("open");
   for (const placement of ["mouse", "center", "caret"]) {
     await click(`[data-setting="placement"] [data-value="${placement}"]`);
     await waitFor(async () => (await calls()).some((call) => call.update.interaction?.placement === placement && call.settled), `位置 ${placement} 保存`);
-    assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="placement"] [data-value="${placement}"]').getAttribute("aria-checked")`), "true");
-    assert.match(await mark("general.placement"), /✓ 已保存/);
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="placement"] input[value="${placement}"]').checked`), true);
+    assert.match(await mark("open.placement"), /✓ 已保存/);
     const previous = scene;
     const reads = await cdp.evaluate("window.__settingsPagesTest.settingsReadCount()");
-    scene = await openSettings("", "", scene.id);
+    scene = await openSettings("open", "", scene.id);
     assert.ok(scene.navigation > previous.navigation, "每次重读必须使用新 URL 序号");
     assert.notEqual(scene.contextId, previous.contextId, "每次重读必须是新 execution context");
     assert.equal(await cdp.evaluate("window.__settingsPagesTest.settingsReadCount()"), reads + 1, "新文档必须重新调用 get_settings");
-    await waitFor(() => cdp.evaluate(`document.querySelector('[data-setting="placement"] [data-value="${placement}"]').getAttribute("aria-checked") === "true"`), `整页重读位置 ${placement}`);
+    await waitFor(() => cdp.evaluate(`document.querySelector('[data-setting="placement"] input[value="${placement}"]').checked`), `整页重读位置 ${placement}`);
     assert.equal(await cdp.evaluate("window.__settingsPagesTest.settings().interaction.placement"), placement);
   }
-  await clickPage("habits");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-settings-page][data-page="habits"] [data-setting="placement"]').length`), 0);
+});
+
+test("保存结果显示在标题旁，行里只在没保存上时写出原因", async () => {
+  await openSettings();
+  await cdp.evaluate("window.__settingsPagesTest.useManualSaves()");
+  const head = () => cdp.evaluate(`document.querySelector("[data-head-mark]").textContent.trim()`);
+  const rowBox = () => cdp.evaluate(`(() => { const box = document.querySelector('[data-save-row="general.theme"] [data-save-mark]').getBoundingClientRect(); return { width: box.width, height: box.height }; })()`);
+  await change('[data-setting="theme"]', "dark");
+  await settleDom();
+  assert.equal(await head(), "正在保存…");
+  await resolveSave((await calls())[0].id);
+  await settleDom();
+  assert.equal(await head(), "✓ 已保存");
+  assert.deepEqual(await rowBox(), { width: 1, height: 1 }, "行里的成功标记只给读屏软件");
+  await change('[data-setting="theme"]', "light");
+  await rejectSave((await calls())[1].id, "磁盘满了");
+  await settleDom();
+  assert.equal(await head(), "", "失败不写在标题旁");
+  assert.ok((await rowBox()).height > 10, "失败原因在这一行里看得见");
+  assert.match(await mark("general.theme"), /磁盘满了/);
+  await change('[data-setting="autostart"]', true);
+  await waitFor(async () => await head() === "✓ 已保存", "开机启动不在设置文件里，结果同样显示在标题旁");
+});
+
+test("分段选项可以用方向键切换", async () => {
+  await openSettings();
+  await cdp.evaluate(`document.querySelector('[data-setting="theme"] input:checked').focus()`);
+  await keyPair({ key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39, nativeVirtualKeyCode: 39 });
+  await waitFor(async () => (await calls()).some((call) => call.update.theme === "light" && call.settled), "方向键选到浅色");
+  assert.equal(await theme(), "light");
 });
 
 test("界面语言在通用页第一屏就能看到，选了立即保存", async () => {
@@ -899,8 +941,8 @@ test("界面语言在通用页第一屏就能看到，选了立即保存", async
   await waitFor(() => cdp.evaluate(`window.__settingsPagesTest.settings().language === "en-US"`), "语言已保存");
 });
 
-test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置不再重复控件", async () => {
-  await openSettings("habits");
+test("呼出与粘贴承接单击、滚轮全部选项和 reuse_to_top，别的页不重复控件", async () => {
+  await openSettings("open");
   for (const key of ["click", "middle-click"]) {
     assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll('[data-setting="${key}"] option')].map((node) => node.value)`),
       ["paste", "copy", "text", "none"]);
@@ -912,28 +954,33 @@ test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置�
   await change('[data-setting="reuse-to-top"]', false);
   assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="trim-paste"]').checked`), true, "默认打开");
   await change('[data-setting="trim-paste"]', false);
-  await waitFor(async () => (await calls()).length === 4 && (await calls()).every((call) => call.settled), "四项操作习惯保存");
+  await waitFor(async () => (await calls()).length === 4 && (await calls()).every((call) => call.settled), "四项保存");
   assert.deepEqual((await calls()).map((call) => call.update), [
     { interaction: { click: "copy" } },
     { interaction: { middle_click: "none" } },
     { history: { reuse_to_top: false } },
     { interaction: { trim_paste: false } },
   ]);
-  for (const key of ["habits.click", "habits.middle-click", "habits.reuse-to-top"]) assert.match(await mark(key), /✓ 已保存/);
+  for (const key of ["open.click", "open.middle-click", "open.reuse-to-top"]) assert.match(await mark(key), /✓ 已保存/);
   await clickPage("fav");
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="reuse-to-top"]').length`), 0);
   await clickPage("general");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="placement"] [role="radio"]').length`), 3);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="reuse-to-top"], [data-setting="click"]').length`), 0);
 });
 
 test("Win+V 接管默认关，打开后提示需要重启资源管理器，确认两次才重启", async () => {
-  await openSettings("general");
+  await openSettings("open");
   await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="win-v"]')`), "Win+V 开关");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="win-v"]').checked`), false);
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-action="restart-explorer"]').length`), 0);
   await change('[data-setting="win-v"]', true);
   await waitFor(async () => (await calls()).some((call) => call.update.win_v === true && call.settled), "保存 win_v");
   await waitFor(() => cdp.evaluate(`document.querySelector('[data-win-v-status]').dataset.winVStatus === "needs_restart"`), "需要重启");
+  await click('[data-save-row="open.win-v"] strong');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-setting="win-v"]').checked === false`), "点名字切换的是开关，不是旁边的按钮");
+  assert.equal((await ipcCalls("restart_explorer")).length, 0);
+  await change('[data-setting="win-v"]', true);
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-action="restart-explorer"]:not(:disabled)')`), "再次打开");
   await click('[data-action="restart-explorer"]');
   assert.match(await cdp.evaluate(`document.querySelector('[data-action="restart-explorer"]').textContent`), /确认重启/);
   await click('[data-action="restart-explorer"]');
@@ -957,57 +1004,6 @@ test("自动清理默认关，打开后才出现三项条件，保存的是 hist
   ]);
 });
 
-test("迷你预览读取真实设置，主内容按钮与设置变化自动演示且两类减少动画直接落位", async () => {
-  await openSettings();
-  const preview = (expression) => cdp.evaluate(`(() => { const node = document.querySelector("[data-mini-preview]"); return ${expression}; })()`);
-  const initialCards = await cdp.evaluate(`[...document.querySelectorAll("[data-mini-preview] .mini-card")].map((node) => {
-    const style = getComputedStyle(node);
-    const rect = node.getBoundingClientRect();
-    return { opacity: style.opacity, visibility: style.visibility, width: rect.width, height: rect.height };
-  })`);
-  assert.equal(initialCards.length, 5);
-  for (const card of initialCards) {
-    assert.equal(card.opacity, "1", "首次预览的牌必须可见");
-    assert.equal(card.visibility, "visible");
-    assert.ok(card.width > 0 && card.height > 0);
-  }
-  assert.doesNotMatch(await preview("node.textContent"), /按[\s\S]*试一下/, "不能引导用户按真实全局呼出键演示");
-  assert.match(await preview("node.textContent"), /按钮只在这里演示，不会打开真实面板/);
-  await assertSettingsLayout("通用页预览无右栏");
-  assert.equal(await preview("node.dataset.placement"), "caret");
-  assert.equal(await preview("node.dataset.theme"), "system");
-  assert.equal(await preview("node.dataset.motion"), "spring");
-  assert.equal(await preview("node.dataset.reducedMotion"), "false");
-  assert.match(await preview("node.textContent"), /Ctrl/);
-  const savesBefore = (await calls()).length;
-  const panelBefore = (await ipcCalls()).filter((call) => ["hide_panel", "open_settings", "frontend_ready", "set_hit_regions", "pause_hotkey"].includes(call.command)).length;
-  await click('[data-action="demonstrate"]');
-  await waitFor(() => preview("node.dataset.demoCount === '1'"), "预览内演示");
-  assert.equal(await preview("node.dataset.demoState"), "open");
-  assert.equal((await calls()).length, savesBefore, "演示不写设置");
-  assert.equal((await ipcCalls()).filter((call) => ["hide_panel", "open_settings", "frontend_ready", "set_hit_regions", "pause_hotkey"].includes(call.command)).length,
-    panelBefore, "演示不触真实面板 IPC，也不暂停既有呼出键");
-
-  await click('[data-setting="placement"] [data-value="center"]');
-  await waitFor(() => preview("node.dataset.placement === 'center' && node.dataset.demoCount === '2'"), "设置变化自动演示");
-  assert.equal(await preview("node.dataset.demoState"), "open");
-  await change('[data-setting="theme"]', "dark");
-  await change('[data-setting="motion"]', "none");
-  await waitFor(() => preview("node.dataset.placement === 'center' && node.dataset.theme === 'dark' && node.dataset.motion === 'none' && node.dataset.reducedMotion === 'true'"), "预览跟随真实设置");
-  await click('[data-action="demonstrate"]');
-  await settleDom();
-  assert.equal(await cdp.evaluate(`getComputedStyle(document.querySelector("[data-mini-preview] .mini-card")).animationName`), "none", "应用内关闭动效直接落位");
-
-  await change('[data-setting="motion"]', "spring");
-  await change('[data-setting="follow-system"]', true);
-  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await waitFor(() => preview("node.dataset.reducedMotion === 'true'"), "跟随系统减少动画");
-  await click('[data-action="demonstrate"]');
-  await settleDom();
-  assert.equal(await cdp.evaluate(`getComputedStyle(document.querySelector("[data-mini-preview] .mini-card")).animationName`), "none", "系统减少动画直接落位");
-  assert.equal(await cdp.evaluate("window.__settingsPagesTest.settings().feedback.motion"), "spring", "预览不把演示状态持久化");
-});
-
 test("autostart true/false 成功回读，不写 settings.json，聚焦与重进页面同步外部状态", async () => {
   await openSettings();
   await waitFor(async () => (await ipcCalls("get_autostart")).length > 0, "初次读取开机启动");
@@ -1028,7 +1024,7 @@ test("autostart true/false 成功回读，不写 settings.json，聚焦与重进
     && await cdp.evaluate(`document.querySelector('[data-setting="autostart"]').checked === true`), "托盘动作后聚焦真实 get 读回开启");
   const reentryReads = (await ipcCalls("get_autostart")).length;
   await cdp.evaluate("window.__settingsPagesTest.setAutostartExternal(false)");
-  await clickPage("habits");
+  await clickPage("open");
   await clickPage("general");
   await waitFor(async () => (await ipcCalls("get_autostart")).length > reentryReads
     && await cdp.evaluate(`document.querySelector('[data-setting="autostart"]').checked === false`), "重进页面真实 get 读回外部关闭");
@@ -1108,8 +1104,8 @@ test("autostart 写失败途中有聚焦时，补读取代旧失败结果并采�
   assert.doesNotMatch(await mark("general.autostart"), /✓ 已保存/);
 });
 
-test("呼出键沿用真实录制路径，保存刷新预览，占用失败与 Esc 不落设置", async () => {
-  await openSettings();
+test("呼出键沿用真实录制路径，占用失败与 Esc 不落设置", async () => {
+  await openSettings("open");
   await click('[data-setting="hotkey"] .recorder');
   await waitFor(async () => (await ipcCalls("pause_hotkey")).some((call) => call.args.paused === true), "录制前暂停呼出键");
   await press({ key: "F11", code: "F11", keyCode: 123, ctrlKey: true, shiftKey: true });
@@ -1117,110 +1113,91 @@ test("呼出键沿用真实录制路径，保存刷新预览，占用失败与 E
   assert.equal(await cdp.evaluate("window.__settingsPagesTest.settings().hotkey"), "Ctrl+Shift+F11");
   await waitFor(async () => (await ipcCalls("pause_hotkey")).some((call) => call.args.paused === false), "录制后恢复呼出键");
   assert.match(await cdp.evaluate(`document.querySelector('[data-setting="hotkey"] .recorder').textContent`), /F11/);
-  assert.match(await cdp.evaluate(`document.querySelector("[data-mini-preview]").textContent`), /F11/);
 
-  await openSettings();
+  await openSettings("open");
   await cdp.evaluate(`window.__settingsPagesTest.hotkeyScenario({ validationError: "这个组合被别的程序占了，换一个。先点托盘图标也能打开" })`);
   await click('[data-setting="hotkey"] .recorder');
   await press({ key: "F10", code: "F10", keyCode: 122, ctrlKey: true, shiftKey: true });
   await waitFor(() => cdp.evaluate(`document.querySelector('[data-setting="hotkey"] [role="alert"]')?.textContent.includes("被别的程序占了")`), "占用错误");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="hotkey"] .recorder').classList.contains("recording")`), true);
   assert.equal((await calls()).filter((call) => call.update.hotkey).length, 0);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-save-row="general.hotkey"] [data-phase="saved"]').length`), 0);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-save-row="open.hotkey"] [data-phase="saved"]').length`), 0);
   await press({ key: "Escape", code: "Escape", keyCode: 27 });
   await waitFor(() => cdp.evaluate(`!document.querySelector('[data-setting="hotkey"] .recorder').classList.contains("recording")`), "Esc 取消录制");
   assert.equal((await calls()).filter((call) => call.update.hotkey).length, 0);
   assert.equal(await cdp.evaluate("window.__settingsPagesTest.settings().hotkey"), "Ctrl+`");
 });
 
-test("收藏真实牌阵呈现多种内容、藏印与只读正面，空状态使用收藏文案", async () => {
+test("面板的“换个呼出键”直接打开呼出与粘贴页并进入录制", async () => {
+  await openSettings("general/hotkey?request=abc");
+  assert.equal(await cdp.evaluate(`document.querySelector("[data-settings-page]").dataset.page`), "open");
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-setting="hotkey"] .recorder').classList.contains("recording")`), "直接进入录制");
+});
+
+test("收藏列表呈现多种内容、序号和操作，空状态使用收藏文案", async () => {
   await openSettings("fav");
   await waitFor(async () => (await favoriteIds()).length === 4, "四张真实收藏");
   assert.deepEqual(await favoriteIds(), [101, 102, 103, 104]);
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-card]")].map((node) => node.dataset.kind)`),
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-row]")].map((node) => node.dataset.kind)`),
     ["short", "link", "image", "file"]);
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-front] .favorite-position")].map((node) => node.textContent)`),
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-front] .position")].map((node) => node.textContent)`),
     ["1", "2", "3", "4"]);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-grid]").length`), 1);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-list]").length`), 1);
   assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-front] input, [data-favorite-front] textarea").length`), 0);
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="reuse-to-top"]').length`), 0);
-  const seals = await cdp.evaluate(`[...document.querySelectorAll(".favorite-seal")].map((node) => {
-    const style = getComputedStyle(node);
-    return { text: node.textContent, width: style.width, height: style.height, radius: style.borderRadius };
-  })`);
-  assert.equal(seals.length, 4);
-  for (const seal of seals) assert.deepEqual(seal, { text: "藏", width: "18px", height: "18px", radius: "4px" });
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelector("[data-favorite-row] .btns").querySelectorAll("button")].map((node) => node.textContent)`), ["标题和备注", "移出收藏"]);
   const copy = await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`);
   assert.match(copy, /呼出后按 → 切换到收藏。排好顺序，手就能记住。/);
   assert.match(copy, /拖动换位置，数字跟着位置走/);
-  assert.match(copy, /点一张翻到背面，写标题和备注/);
   assert.match(copy, /收藏/);
-  assert.match(copy, /复制、粘贴不会改变收藏顺序/);
-  assert.doesNotMatch(copy, /常用牌|常用/);
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-favorite-grid]").getAttribute("aria-label")`), "收藏");
+  assert.match(copy, /4 条/);
+  assert.doesNotMatch(copy, /常用/);
+  assert.equal(await cdp.evaluate(`document.querySelector("[data-favorite-list]").getAttribute("aria-label")`), "收藏");
 
   await openSettings("fav", "favEmpty=1");
   await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-empty]")?.textContent.includes("还没有收藏。选中一条按 Ctrl+D 收藏")`), "真实空状态");
-  assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`), /常用牌|常用/);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-card]").length`), 0);
+  assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`), /常用/);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-row]").length`), 0);
 });
 
-test("常用牌鼠标与 Enter/Space 翻背、焦点往返，两类减少动画都无 3D 过渡", async () => {
+test("收藏点一下或按 Enter/Space 就地展开编辑，再来一次或按 Esc 收起，焦点往返不丢", async () => {
   await openSettings("fav");
-  const front = (id) => `[data-favorite-card][data-id="${id}"] [data-favorite-front]`;
-  const flipped = (id, value = true) => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="${id}"]')?.dataset.flipped === "${value}"`);
+  const row = (id) => `[data-favorite-row][data-id="${id}"]`;
+  const front = (id) => `${row(id)} [data-favorite-front]`;
+  const opened = (id, value = true) => cdp.evaluate(`document.querySelector('${row(id)}')?.dataset.open === "${value}"`);
+  const frontFocused = (id) => waitFor(() => cdp.evaluate(`document.activeElement?.hasAttribute("data-favorite-front") && document.activeElement.closest("[data-favorite-row]")?.dataset.id === "${id}"`), `焦点回到第 ${id} 条`);
+  const titleFocused = () => waitFor(() => cdp.evaluate(`document.activeElement?.dataset.favoriteField === "title"`), "展开后焦点进入标题");
+
   await click(front(101));
-  await waitFor(() => flipped(101), "鼠标点击翻背");
-  await waitFor(() => cdp.evaluate(`document.activeElement?.dataset.favoriteField === "title"`), "翻背后焦点进入标题");
-  await click('[data-favorite-card][data-id="101"] [data-action="close-card"]');
-  await waitFor(() => flipped(101, false), "返回正面");
-  await waitFor(() => cdp.evaluate(`document.activeElement?.hasAttribute("data-favorite-front") && document.activeElement.closest("[data-favorite-card]")?.dataset.id === "101"`), "正面焦点不丢");
+  await waitFor(() => opened(101), "点一下展开");
+  await titleFocused();
+  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-editor]").length`), 1);
+  await click(`${row(101)} [data-action="close-label"]`);
+  await waitFor(() => opened(101, false), "点完成收起");
+  await frontFocused(101);
 
-  await keyOn(front(102), { key: "Enter", code: "Enter" });
-  await waitFor(() => flipped(102), "Enter 翻背");
-  await click('[data-favorite-card][data-id="102"] [data-action="close-card"]');
-  await waitFor(() => flipped(102, false), "Enter 牌返回");
-  await keyOn(front(103), { key: " ", code: "Space" });
-  await waitFor(() => flipped(103), "Space 翻背");
-  await click('[data-favorite-card][data-id="103"] [data-action="close-card"]');
-  await waitFor(() => flipped(103, false), "Space 牌返回");
+  await click(`${row(102)} [data-action="edit-label"]`);
+  await waitFor(() => opened(102), "按钮展开");
+  await titleFocused();
+  await nativeKey(`${row(102)} [data-favorite-field="title"]`, ESCAPE_KEY);
+  await waitFor(() => opened(102, false), "Esc 收起");
+  await frontFocused(102);
 
-  await cdp.evaluate(`window.__settingsPagesTest.save("general.motion", { feedback: { motion: "none" } }, "关闭动效")`);
-  await settleDom();
-  assert.equal(await cdp.evaluate(`document.documentElement.dataset.motion`), "none");
-  await click(front(101));
-  await waitFor(() => flipped(101), "应用内关闭动效仍可编辑");
-  const withoutMotion = await cdp.evaluate(`(() => {
-    const card = document.querySelector('[data-favorite-card][data-id="101"]');
-    const style = getComputedStyle(card.querySelector(".favorite-flipper"));
-    return { transform: style.transform, durations: style.transitionDuration.split(","), title: document.activeElement?.dataset.favoriteField };
-  })()`);
-  assert.equal(withoutMotion.transform, "none");
-  assert.ok(withoutMotion.durations.every((value) => value.trim() === "0s"));
-  assert.equal(withoutMotion.title, "title");
-  await click('[data-favorite-card][data-id="101"] [data-action="close-card"]');
-  await waitFor(() => flipped(101, false), "关闭动效返回");
-
-  await cdp.evaluate(`window.__settingsPagesTest.save("general.motion", { feedback: { motion: "spring", follow_system: true } }, "跟随系统")`);
-  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await waitFor(() => cdp.evaluate(`document.documentElement.dataset.reduceMotion === "true"`), "系统减少动画标记");
-  await click(front(102));
-  await waitFor(() => flipped(102), "跟随系统减少动画仍可编辑");
-  const systemReduced = await cdp.evaluate(`(() => {
-    const card = document.querySelector('[data-favorite-card][data-id="102"]');
-    const style = getComputedStyle(card.querySelector(".favorite-flipper"));
-    return { transform: style.transform, duration: style.transitionDuration, editable: !card.querySelector('[data-favorite-field="title"]').disabled };
-  })()`);
-  assert.equal(systemReduced.transform, "none");
-  assert.equal(systemReduced.duration, "0s");
-  assert.equal(systemReduced.editable, true);
+  for (const [id, init] of [[102, { key: "Enter", code: "Enter" }], [103, { key: " ", code: "Space" }]]) {
+    await keyOn(front(id), init);
+    await waitFor(() => opened(id), `${init.code} 展开`);
+    await titleFocused();
+    await keyOn(front(id), init);
+    await waitFor(() => opened(id, false), `${init.code} 收起`);
+    await frontFocused(id);
+  }
 });
 
-test("常用牌标题备注停顿与失焦保存、连续输入不丢、200/2000 上限和重读持久化", async () => {
+test("收藏标题备注停顿与失焦保存、连续输入不丢、200/2000 上限和重读持久化", async () => {
   const scene = await openSettings("fav");
   await cdp.evaluate("window.__settingsPagesTest.installClock()");
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-favorite-field="title"]')`), "牌背编辑器");
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-favorite-field="title"]')`), "就地编辑器");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="title"]').maxLength`), 200);
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="note"]').maxLength`), 2000);
 
@@ -1258,7 +1235,7 @@ test("常用牌标题备注停顿与失焦保存、连续输入不丢、200/2000
   assert.equal((await ipcCalls("set_favorite_label"))[2].args.note.length, 2000);
 
   await openSettings("fav", "", scene.id);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
   await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-field="note"]')?.value.length === 2000`), "整页重读 2000 字备注");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="title"]').value`), "题".repeat(200));
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="note"]').value`), "注".repeat(2000));
@@ -1266,23 +1243,23 @@ test("常用牌标题备注停顿与失焦保存、连续输入不丢、200/2000
   await cdp.evaluate("window.__settingsPagesTest.installClock()");
   const writesBeforeClose = (await ipcCalls("set_favorite_label")).length;
   await fill('[data-favorite-field="title"]', "返回前最后一段");
-  await click('[data-action="close-card"]');
+  await click('[data-action="close-label"]');
   await waitFor(async () => (await ipcCalls("set_favorite_label")).length === writesBeforeClose + 1
-    && await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "false"`), "返回前先保存最后草稿");
+    && await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "false"`), "返回前先保存最后草稿");
   assert.equal((await ipcCalls("set_favorite_label")).at(-1).args.title, "返回前最后一段");
 });
 
-test("常用牌同一张牌在途保存与失焦串行，旧响应不覆盖最后一段且不重复写", async () => {
+test("收藏同一条在途保存与失焦串行，旧响应不覆盖最后一段且不重复写", async () => {
   await openSettings("fav");
   await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteDeferred({ label: true })`);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
   await fill('[data-favorite-field="title"]', "在途第一段");
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 1"), "第一段在途");
   await fill('[data-favorite-field="title"]', "失焦最后一段");
   await blur('[data-favorite-field="title"]');
   await settleDom();
-  assert.equal((await ipcCalls("set_favorite_label")).length, 1, "同牌第二个请求必须等首个完成");
+  assert.equal((await ipcCalls("set_favorite_label")).length, 1, "同一条第二个请求必须等首个完成");
   await cdp.evaluate("window.__settingsPagesTest.resolveFavoriteLabel(101)");
   await waitFor(async () => (await ipcCalls("set_favorite_label")).length === 2, "首个完成后才写最后一段");
   assert.deepEqual((await ipcCalls("set_favorite_label"))[1].args, { id: 101, title: "失焦最后一段", note: "" });
@@ -1292,8 +1269,8 @@ test("常用牌同一张牌在途保存与失焦串行，旧响应不覆盖最�
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
   assert.equal((await ipcCalls("set_favorite_label")).length, 2, "旧停顿计时器与失焦不能造成第三次重复写");
 
-  await fill('[data-favorite-card][data-id="101"] [data-favorite-field="title"]', "排序前先存");
-  await keyOn('[data-favorite-card][data-id="102"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  await fill('[data-favorite-row][data-id="101"] [data-favorite-field="title"]', "排序前先存");
+  await keyOn('[data-favorite-row][data-id="102"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 1"), "排序前先等待草稿");
   assert.equal((await ipcCalls("reorder_favorites")).length, 0, "草稿未完成不能发送新顺序");
   await cdp.evaluate("window.__settingsPagesTest.resolveFavoriteLabel(101)");
@@ -1302,65 +1279,65 @@ test("常用牌同一张牌在途保存与失焦串行，旧响应不覆盖最�
   assert.deepEqual((await ipcCalls("reorder_favorites"))[0].args.ids, [101, 103, 102, 104]);
 });
 
-test("常用牌保存失败保留草稿且可重试，不同牌延迟保存互不阻塞或回退", async () => {
+test("收藏保存失败保留草稿且可重试，不同条延迟保存互不阻塞或回退", async () => {
   await openSettings("fav");
   await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteScenario({ labelErrors: 1 })`);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
   await fill('[data-favorite-field="title"]', "失败草稿");
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
   await waitFor(async () => (await favoriteSaveMark(101)).includes('data-phase="failed"'), "标题失败标记");
   assert.match(await favoriteSaveMark(101), /没存上，再试一次/);
   assert.doesNotMatch(await favoriteSaveMark(101), /✓ 已保存/);
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="title"]').value`), "失败草稿");
-  await click('[data-favorite-card][data-id="101"] [data-action="retry-label"]');
+  await click('[data-favorite-row][data-id="101"] [data-action="retry-label"]');
   await waitFor(async () => (await favoriteSaveMark(101)).includes('data-phase="saved"'), "失败后重试成功");
   assert.equal((await ipcCalls("set_favorite_label")).length, 2);
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="title"]').value`), "失败草稿");
 
   await openSettings("fav");
   await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteDeferred({ label: true })`);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await fill('[data-favorite-card][data-id="101"] [data-favorite-field="title"]', "第一张独立");
-  await click('[data-favorite-card][data-id="102"] [data-favorite-front]');
-  await fill('[data-favorite-card][data-id="102"] [data-favorite-field="title"]', "第二张独立");
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await fill('[data-favorite-row][data-id="101"] [data-favorite-field="title"]', "第一张独立");
+  await click('[data-favorite-row][data-id="102"] [data-favorite-front]');
+  await fill('[data-favorite-row][data-id="102"] [data-favorite-field="title"]', "第二张独立");
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 2"), "两张牌各自发起保存");
+  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 2"), "两条各自发起保存");
   assert.deepEqual((await ipcCalls("set_favorite_label")).map((call) => call.args.id), [101, 102]);
   await cdp.evaluate("window.__settingsPagesTest.resolveFavoriteLabel(102)");
   await waitFor(async () => (await favoriteSaveMark(102)).includes('data-phase="saved"'), "第二张先完成");
   assert.match(await favoriteSaveMark(101), /data-phase="saving"/);
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"] [data-favorite-field="title"]').value`), "第一张独立");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"] [data-favorite-field="title"]').value`), "第一张独立");
   await cdp.evaluate("window.__settingsPagesTest.resolveFavoriteLabel(101)");
   await waitFor(async () => (await favoriteSaveMark(101)).includes('data-phase="saved"'), "第一张后完成");
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="102"] [data-favorite-field="title"]').value`), "第二张独立");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="102"] [data-favorite-field="title"]').value`), "第二张独立");
 });
 
-test("常用牌 Alt+上下使用完整真实 ID 顺序、数字与焦点跟随，失败回滚并提示", async () => {
+test("收藏 Alt+上下使用完整真实 ID 顺序、数字与焦点跟随，失败回滚并提示", async () => {
   await openSettings("fav");
-  await keyOn('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  await keyOn('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
   await waitFor(async () => (await ipcCalls("reorder_favorites")).length === 1, "Alt 下移动保存");
   assert.deepEqual((await ipcCalls("reorder_favorites"))[0].args.ids, [102, 101, 103, 104]);
   await waitFor(async () => JSON.stringify(await favoriteIds()) === JSON.stringify([102, 101, 103, 104]), "界面完整顺序");
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-front] .favorite-position")].map((node) => node.textContent)`), ["1", "2", "3", "4"]);
-  assert.equal(await cdp.evaluate(`document.activeElement.closest("[data-favorite-card]")?.dataset.id`), "101");
-  await keyOn('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "ArrowUp", code: "ArrowUp", altKey: true });
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-front] .position")].map((node) => node.textContent)`), ["1", "2", "3", "4"]);
+  assert.equal(await cdp.evaluate(`document.activeElement.closest("[data-favorite-row]")?.dataset.id`), "101");
+  await keyOn('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "ArrowUp", code: "ArrowUp", altKey: true });
   await waitFor(async () => (await ipcCalls("reorder_favorites")).length === 2, "Alt 上移保存");
   assert.deepEqual((await ipcCalls("reorder_favorites"))[1].args.ids, [101, 102, 103, 104]);
 
   await cdp.evaluate(`window.__settingsPagesTest.favoriteScenario({ reorderErrors: 1 })`);
-  await keyOn('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  await keyOn('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
   await waitFor(() => cdp.evaluate(`document.querySelector("[data-order-status]")?.textContent.includes("顺序没保存上，再拖一次")`), "顺序失败提示");
   assert.deepEqual(await favoriteIds(), [101, 102, 103, 104], "失败不能假装新顺序已持久化");
   assert.deepEqual(await cdp.evaluate("window.__settingsPagesTest.favorites().map((item) => item.id)"), [101, 102, 103, 104]);
   assert.equal(await cdp.evaluate(`document.querySelector('[data-order-status][data-phase="saved"]')`), null);
 });
 
-test("Task14 常用牌 focus 旧读晚于排序响应也不能回滚真实 DOM 与后端顺序", async () => {
+test("Task14 收藏 focus 旧读晚于排序响应也不能回滚真实 DOM 与后端顺序", async () => {
   await openSettings("fav", "favPair=1");
   await waitFor(async () => (await favoriteIds()).length === 2, "初始 [A,B]");
   assert.deepEqual(await favoriteIds(), [101, 102]);
   await cdp.evaluate(`window.__settingsPagesTest.favoriteDeferred({ order: true, read: true })`);
-  await keyOn('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  await keyOn('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().order === 1"), "deferred reorder([B,A]) 在途");
   await cdp.evaluate("window.dispatchEvent(new Event('focus'))");
   await settleDom();
@@ -1376,11 +1353,11 @@ test("Task14 常用牌 focus 旧读晚于排序响应也不能回滚真实 DOM �
   assert.deepEqual(await cdp.evaluate("window.__settingsPagesTest.favorites().map((item) => item.id)"), [102, 101]);
 });
 
-test("Task14 常用牌撤销与 focus 共用结构顺序，旧读不能回滚恢复后的完整顺序", async () => {
+test("Task14 收藏撤销与 focus 共用结构顺序，旧读不能回滚恢复后的完整顺序", async () => {
   await openSettings("fav", "favPair=1");
   await waitFor(async () => (await favoriteIds()).length === 2, "初始两张");
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await click('[data-favorite-card][data-id="101"] [data-action="remove-favorite"]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-action="remove-favorite"]');
   await waitFor(async () => JSON.stringify(await favoriteIds()) === JSON.stringify([102]), "先移出 A");
   await cdp.evaluate(`window.__settingsPagesTest.favoriteDeferred({ order: true, read: true })`);
   await click('[data-action="undo-favorite"]');
@@ -1399,11 +1376,11 @@ test("Task14 常用牌撤销与 focus 共用结构顺序，旧读不能回滚恢
   assert.deepEqual(await cdp.evaluate("window.__settingsPagesTest.favorites().map((item) => item.id)"), [101, 102]);
 });
 
-test("Task14 常用牌排队后的读取错误属于实际执行顺序，后续 focus 成功可恢复", async () => {
+test("Task14 收藏排队后的读取错误属于实际执行顺序，后续 focus 成功可恢复", async () => {
   await openSettings("fav", "favPair=1");
   await waitFor(async () => (await favoriteIds()).length === 2, "初始两张");
   await cdp.evaluate(`window.__settingsPagesTest.favoriteDeferred({ order: true, read: true })`);
-  await keyOn('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  await keyOn('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().order === 1"), "排序在途");
   await cdp.evaluate(`window.__settingsPagesTest.favoriteScenario({ readErrors: 1 })`);
   await cdp.evaluate("window.dispatchEvent(new Event('focus'))");
@@ -1424,18 +1401,18 @@ test("Task14 常用牌排队后的读取错误属于实际执行顺序，后续 
   assert.deepEqual(await favoriteIds(), [102, 101]);
 });
 
-test("常用牌真实指针拖动保存完整 ID 列表并更新数字", async () => {
+test("收藏真实指针拖动保存完整 ID 列表并更新数字", async () => {
   const scene = await openSettings("fav");
   await cdp.evaluate(`Element.prototype.setPointerCapture = function () {}; Element.prototype.releasePointerCapture = function () {};`);
   const points = await cdp.evaluate(`(() => {
     const center = (id) => {
-      const rect = document.querySelector('[data-favorite-card][data-id="' + id + '"] [data-favorite-front]').getBoundingClientRect();
+      const rect = document.querySelector('[data-favorite-row][data-id="' + id + '"] [data-favorite-front]').getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     };
     return { from: center(101), to: center(103) };
   })()`);
   await cdp.evaluate(`(() => {
-    const source = document.querySelector('[data-favorite-card][data-id="101"] [data-favorite-front]');
+    const source = document.querySelector('[data-favorite-row][data-id="101"] [data-favorite-front]');
     const from = ${JSON.stringify(points.from)};
     source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 41, clientX: from.x, clientY: from.y }));
   })()`);
@@ -1446,20 +1423,20 @@ test("常用牌真实指针拖动保存完整 ID 列表并更新数字", async (
   await cdp.evaluate(`window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, buttons: 0, pointerId: 41, clientX: ${points.to.x}, clientY: ${points.to.y} }))`);
   await waitFor(async () => (await ipcCalls("reorder_favorites")).some((call) => JSON.stringify(call.args.ids) === JSON.stringify([102, 103, 101, 104])), "拖动完整顺序 IPC");
   assert.deepEqual(await favoriteIds(), [102, 103, 101, 104]);
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-front] .favorite-position")].map((node) => node.textContent)`), ["1", "2", "3", "4"]);
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped`), "false", "拖动不能被当成点击翻背");
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-favorite-front] .position")].map((node) => node.textContent)`), ["1", "2", "3", "4"]);
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open`), "false", "拖动不能被当成点击展开");
   await openSettings("fav", "", scene.id);
   await waitFor(async () => (await favoriteIds()).length === 4, "拖动后的整页重读");
   assert.deepEqual(await favoriteIds(), [102, 103, 101, 104], "新顺序重开后仍保留");
 });
 
-test("常用牌移出先存草稿和完整顺序，撤销严格先恢复常用再恢复原顺序", async () => {
+test("收藏移出先存草稿和完整顺序，撤销严格先恢复常用再恢复原顺序", async () => {
   const scene = await openSettings("fav");
   await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteDeferred({ label: true, order: true, favorite: true })`);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
   await fill('[data-favorite-field="title"]', "移出前标题");
   await fill('[data-favorite-field="note"]', "移出前备注");
-  await click('[data-favorite-card][data-id="101"] [data-action="remove-favorite"]');
+  await click('[data-favorite-row][data-id="101"] [data-action="remove-favorite"]');
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 1"), "先等待标题备注写入");
   assert.equal((await ipcCalls("reorder_favorites")).length, 0, "草稿未完成不能先排顺序");
   assert.equal((await ipcCalls("set_favorite")).length, 0, "草稿未完成不能取消常用");
@@ -1486,18 +1463,37 @@ test("常用牌移出先存草稿和完整顺序，撤销严格先恢复常用�
   await cdp.evaluate("window.__settingsPagesTest.resolveFavoriteOrder()");
   await waitFor(async () => (await favoriteIds()).length === 4, "撤销完成");
   assert.deepEqual(await favoriteIds(), [101, 102, 103, 104]);
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped`), "false", "撤销回来后正反面状态一致");
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open`), "false", "撤销回来后正反面状态一致");
   assert.deepEqual(await cdp.evaluate("window.__settingsPagesTest.favorites().map((item) => item.id)"), [101, 102, 103, 104]);
   assert.deepEqual((await ipcCalls()).filter((call) => ["delete_item", "trash_items", "purge_items"].includes(call.command)), [], "移出撤销不能碰删除语义");
   await openSettings("fav", "", scene.id);
   assert.deepEqual(await favoriteIds(), [101, 102, 103, 104]);
-  assert.match(await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"] [data-favorite-front]').textContent`), /测试收藏/, "历史正文不被编辑或删除");
+  assert.match(await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"] [data-favorite-front]').textContent`), /测试收藏/, "历史正文不被编辑或删除");
 });
 
-test("常用牌撤销失败保留重试和真实状态，不伪造成原顺序或已恢复", async () => {
+test("移出收藏的提示不挤动列表，过几秒自己收起，指着它时不收", async () => {
   await openSettings("fav");
-  await click('[data-favorite-card][data-id="102"] [data-favorite-front]');
-  await click('[data-favorite-card][data-id="102"] [data-action="remove-favorite"]');
+  const top = () => cdp.evaluate(`document.querySelector("[data-favorite-list]").getBoundingClientRect().top`);
+  const shown = () => cdp.evaluate(`!!document.querySelector("[data-favorite-undo]")`);
+  const before = await top();
+  await cdp.evaluate("window.__settingsPagesTest.installClock()");
+  await click('[data-favorite-row][data-id="102"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="102"] [data-action="remove-favorite"]');
+  await waitFor(shown, "移出提示");
+  assert.equal(await top(), before);
+  await cdp.evaluate(`document.querySelector("[data-favorite-undo]").dispatchEvent(new PointerEvent("pointerenter"))`);
+  await cdp.evaluate("window.__settingsPagesTest.tickClock(9000)");
+  assert.equal(await shown(), true);
+  await cdp.evaluate(`document.querySelector("[data-favorite-undo]").dispatchEvent(new PointerEvent("pointerleave"))`);
+  await cdp.evaluate("window.__settingsPagesTest.tickClock(9000)");
+  await waitFor(async () => !(await shown()), "提示收起");
+  assert.equal((await favoriteIds()).length, 3);
+});
+
+test("收藏撤销失败保留重试和真实状态，不伪造成原顺序或已恢复", async () => {
+  await openSettings("fav");
+  await click('[data-favorite-row][data-id="102"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="102"] [data-action="remove-favorite"]');
   await waitFor(async () => (await favoriteIds()).length === 3, "先移出第二张");
   await cdp.evaluate(`window.__settingsPagesTest.favoriteScenario({ reorderErrors: 1 })`);
   await click('[data-action="undo-favorite"]');
@@ -1508,8 +1504,8 @@ test("常用牌撤销失败保留重试和真实状态，不伪造成原顺序�
   await click('[data-action="undo-favorite"]');
   await waitFor(async () => JSON.stringify(await favoriteIds()) === JSON.stringify([101, 102, 103, 104]), "重试恢复原顺序");
 
-  await click('[data-favorite-card][data-id="104"] [data-favorite-front]');
-  await click('[data-favorite-card][data-id="104"] [data-action="remove-favorite"]');
+  await click('[data-favorite-row][data-id="104"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="104"] [data-action="remove-favorite"]');
   await waitFor(async () => (await favoriteIds()).length === 3, "再移出第四张");
   await cdp.evaluate(`window.__settingsPagesTest.favoriteScenario({ favoriteErrors: 1 })`);
   const ordersBefore = (await ipcCalls("reorder_favorites")).length;
@@ -1523,28 +1519,28 @@ test("常用牌撤销失败保留重试和真实状态，不伪造成原顺序�
   assert.deepEqual((await ipcCalls()).filter((call) => ["delete_item", "trash_items", "purge_items"].includes(call.command)), []);
 });
 
-test("常用牌修复 移出后 Alt、拖动、再次移出与 focus 都继续可用", async () => {
+test("收藏修复 移出后 Alt、拖动、再次移出与 focus 都继续可用", async () => {
   await openSettings("fav");
-  await click('[data-favorite-card][data-id="102"] [data-favorite-front]');
-  await click('[data-favorite-card][data-id="102"] [data-action="remove-favorite"]');
+  await click('[data-favorite-row][data-id="102"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="102"] [data-action="remove-favorite"]');
   await waitFor(async () => (await favoriteIds()).length === 3, "先移出第二张");
   await cdp.evaluate("window.dispatchEvent(new Event('focus'))");
   await settleDom();
   assertNoBrowserErrors();
 
-  await keyOn('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  await keyOn('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "ArrowDown", code: "ArrowDown", altKey: true });
   await waitFor(async () => (await ipcCalls("reorder_favorites")).length === 2, "移出后 Alt 排序");
   assert.deepEqual((await ipcCalls("reorder_favorites"))[1].args.ids, [103, 101, 104]);
   assert.deepEqual(await favoriteIds(), [103, 101, 104]);
 
-  await nativeDrag('[data-favorite-card][data-id="103"] [data-favorite-front]', '[data-favorite-card][data-id="104"] [data-favorite-front]');
+  await nativeDrag('[data-favorite-row][data-id="103"] [data-favorite-front]', '[data-favorite-row][data-id="104"] [data-favorite-front]');
   await waitFor(async () => (await ipcCalls("reorder_favorites")).length === 3, "移出后再次拖动");
   assert.deepEqual((await ipcCalls("reorder_favorites"))[2].args.ids, [101, 104, 103]);
   assert.deepEqual(await favoriteIds(), [101, 104, 103]);
 
-  await nativeClick('[data-favorite-card][data-id="104"] [data-favorite-front]');
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="104"]').dataset.flipped === "true"`), "再次翻背");
-  await click('[data-favorite-card][data-id="104"] [data-action="remove-favorite"]');
+  await nativeClick('[data-favorite-row][data-id="104"] [data-favorite-front]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="104"]').dataset.open === "true"`), "再次展开");
+  await click('[data-favorite-row][data-id="104"] [data-action="remove-favorite"]');
   await waitFor(async () => JSON.stringify(await favoriteIds()) === JSON.stringify([101, 103]), "再次移出成功");
   assert.equal((await ipcCalls("set_favorite")).at(-1).args.id, 104);
   await cdp.evaluate("window.dispatchEvent(new Event('focus'))");
@@ -1552,9 +1548,9 @@ test("常用牌修复 移出后 Alt、拖动、再次移出与 focus 都继续�
   assertNoBrowserErrors();
 });
 
-test("常用牌修复 settings:navigate 销毁保存未发起与在途草稿", async () => {
+test("收藏修复 settings:navigate 销毁保存未发起与在途草稿", async () => {
   await openSettings("fav");
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
   await fill('[data-favorite-field="title"]', "导航销毁前最后一段");
   await emitNavigate("general");
   await waitFor(async () => (await ipcCalls("set_favorite_label")).length === 1, "销毁时同步捕获并发起最新草稿", 2500);
@@ -1564,8 +1560,8 @@ test("常用牌修复 settings:navigate 销毁保存未发起与在途草稿", a
   await emitNavigate("fav");
   await waitFor(async () => (await favoriteIds()).length === 4, "回到常用页");
   await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteDeferred({ label: true })`);
-  await click('[data-favorite-card][data-id="102"] [data-favorite-front]');
-  await fill('[data-favorite-card][data-id="102"] [data-favorite-field="title"]', "销毁时在途草稿");
+  await click('[data-favorite-row][data-id="102"] [data-favorite-front]');
+  await fill('[data-favorite-row][data-id="102"] [data-favorite-field="title"]', "销毁时在途草稿");
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 1"), "销毁前请求已在途");
   await emitNavigate("general");
@@ -1575,10 +1571,10 @@ test("常用牌修复 settings:navigate 销毁保存未发起与在途草稿", a
   assertNoBrowserErrors();
 });
 
-test("常用牌修复 三 revision 合并实际快照且不产生后续假失败", async () => {
+test("收藏修复 三 revision 合并实际快照且不产生后续假失败", async () => {
   await openSettings("fav");
   await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteDeferred({ label: true })`);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
   await fill('[data-favorite-field="title"]', "第一段");
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
   await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().label === 1"), "revision A 在途");
@@ -1601,12 +1597,12 @@ test("常用牌修复 三 revision 合并实际快照且不产生后续假失败
   assert.doesNotMatch(await favoriteSaveMark(101), /data-phase="failed"/, "已保存的最新值不能显示假失败");
 });
 
-test("常用牌修复 移出在 reorder 与 setFavorite 在途窗口锁定晚到编辑", async () => {
+test("收藏修复 移出在 reorder 与 setFavorite 在途窗口锁定晚到编辑", async () => {
   for (const phase of ["order", "favorite"]) {
     await openSettings("fav");
     await cdp.evaluate(`window.__settingsPagesTest.installClock(); window.__settingsPagesTest.favoriteDeferred({ order: true, favorite: true })`);
-    await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-    await click('[data-favorite-card][data-id="101"] [data-action="remove-favorite"]');
+    await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+    await click('[data-favorite-row][data-id="101"] [data-action="remove-favorite"]');
     if (phase === "favorite") {
       await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingFavorites().order === 1"), "先进入顺序窗口");
       await cdp.evaluate("window.__settingsPagesTest.resolveFavoriteOrder()");
@@ -1628,15 +1624,15 @@ test("常用牌修复 移出在 reorder 与 setFavorite 在途窗口锁定晚到
   }
 });
 
-test("常用牌修复 拖动中禁止成员变更且顺序失败按真实成员重读", async () => {
+test("收藏修复 拖动中禁止成员变更且顺序失败按真实成员重读", async () => {
   await openSettings("fav");
-  await click('[data-favorite-card][data-id="102"] [data-favorite-front]');
-  await click('[data-favorite-card][data-id="102"] [data-action="remove-favorite"]');
+  await click('[data-favorite-row][data-id="102"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="102"] [data-action="remove-favorite"]');
   await waitFor(async () => (await favoriteIds()).length === 3, "准备已移出一张的撤销快照");
-  await click('[data-favorite-card][data-id="103"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="103"] [data-favorite-front]');
   await cdp.evaluate(`window.__settingsPagesTest.favoriteDeferred({ order: true })`);
-  const { to } = await nativeDrag('[data-favorite-card][data-id="101"] [data-favorite-front]', '[data-favorite-card][data-id="104"] [data-favorite-front]', false);
-  await click('[data-favorite-card][data-id="103"] [data-action="remove-favorite"]');
+  const { to } = await nativeDrag('[data-favorite-row][data-id="101"] [data-favorite-front]', '[data-favorite-row][data-id="104"] [data-favorite-front]', false);
+  await click('[data-favorite-row][data-id="103"] [data-action="remove-favorite"]');
   await click('[data-action="undo-favorite"]');
   assert.equal((await ipcCalls("set_favorite")).length, 1, "按住拖动时不能再移出或恢复常用");
   assert.equal(await cdp.evaluate("window.__settingsPagesTest.pendingFavorites().order"), 0, "按住拖动时成员操作不能抢顺序队列");
@@ -1654,16 +1650,16 @@ test("常用牌修复 拖动中禁止成员变更且顺序失败按真实成员�
   assert.deepEqual(await favoriteIds(), [101, 102, 103, 104]);
 });
 
-test("常用牌修复 最后一张移出后焦点落在撤销", async () => {
+test("收藏修复 最后一张移出后焦点落在撤销", async () => {
   await openSettings("fav", "favSingle=1");
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await click('[data-favorite-card][data-id="101"] [data-action="remove-favorite"]');
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await click('[data-favorite-row][data-id="101"] [data-action="remove-favorite"]');
   await waitFor(() => cdp.evaluate(`!!document.querySelector("[data-favorite-empty]")`), "最后一张后的空状态");
   assert.equal(await cdp.evaluate(`document.activeElement?.dataset.action`), "undo-favorite");
   assert.match(await cdp.evaluate(`document.querySelector("[data-favorite-empty]").textContent`), /还没有收藏/);
 });
 
-test("常用牌修复 mock 标题清理只折 CR/LF 并保留连续普通空格", async () => {
+test("收藏修复 mock 标题清理只折 CR/LF 并保留连续普通空格", async () => {
   await openSettings("fav");
   const title = "  A  B\r\nC  ";
   const note = "  注\n第二行  ";
@@ -1673,41 +1669,35 @@ test("常用牌修复 mock 标题清理只折 CR/LF 并保留连续普通空格"
   assert.equal(await cdp.evaluate(`window.__settingsPagesTest.favorites().find((item) => item.id === 101).title`), "A  B  C");
 });
 
-test("常用牌修复 CDP 原生点击焦点保存与 forced-colors 计算样式", async () => {
+test("收藏修复 CDP 原生点击焦点保存与 forced-colors 计算样式", async () => {
   await openSettings("fav");
-  await nativeClick('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true" && document.activeElement?.dataset.favoriteField === "title"`), "原生无位移点击翻背并聚焦");
+  await nativeClick('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "true" && document.activeElement?.dataset.favoriteField === "title"`), "原生无位移点击展开并聚焦");
   await cdp.send("Input.insertText", { text: "原生标题" });
   await cdp.evaluate("new Promise((resolve) => setTimeout(resolve, 400))");
-  await nativeClick('[data-favorite-card][data-id="101"] [data-favorite-field="note"]');
+  await nativeClick('[data-favorite-row][data-id="101"] [data-favorite-field="note"]');
   await waitFor(async () => (await ipcCalls("set_favorite_label")).length === 1, "原生焦点离开标题触发保存");
   assert.equal((await ipcCalls("set_favorite_label"))[0].args.title, "原生标题");
   assert.equal(await cdp.evaluate(`document.activeElement?.dataset.favoriteField`), "note");
   await cdp.send("Input.insertText", { text: "原生备注" });
-  await nativeClick('[data-favorite-card][data-id="101"] [data-action="close-card"]');
+  await nativeClick('[data-favorite-row][data-id="101"] [data-action="close-label"]');
   await waitFor(async () => (await ipcCalls("set_favorite_label")).length === 2
-    && await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "false"`), "原生返回前保存备注");
+    && await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "false"`), "原生返回前保存备注");
   assert.equal((await ipcCalls("set_favorite_label"))[1].args.note, "原生备注");
   assert.equal(await cdp.evaluate(`document.activeElement?.hasAttribute("data-favorite-front")`), true);
 
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
   assert.equal(await cdp.evaluate(`matchMedia("(forced-colors: active)").matches`), true);
   const styles = await cdp.evaluate(`(() => {
-    const card = document.querySelector('[data-favorite-card][data-id="101"]');
-    const front = getComputedStyle(card.querySelector("[data-favorite-front]"));
-    const seal = getComputedStyle(card.querySelector(".favorite-seal"));
-    const input = getComputedStyle(card.querySelector('[data-favorite-field="title"]'));
-    return { border: front.borderTopStyle, width: front.borderTopWidth, shadow: front.boxShadow,
-      sealBackground: seal.backgroundColor, sealColor: seal.color, inputBorder: input.borderTopStyle };
+    const card = document.querySelector('[data-favorite-row][data-id="101"]');
+    const list = getComputedStyle(card.closest(".card"));
+    const position = getComputedStyle(card.querySelector(".position"));
+    return { border: list.borderTopStyle, width: list.borderTopWidth, position: position.borderTopStyle };
   })()`);
-  assert.equal(styles.border, "solid");
-  assert.equal(styles.width, "1px");
-  assert.equal(styles.shadow, "none");
-  assert.notEqual(styles.sealBackground, styles.sealColor);
-  assert.equal(styles.inputBorder, "solid");
+  assert.deepEqual(styles, { border: "solid", width: "1px", position: "solid" });
 });
 
-test("Task8 修复 记录与隐私保留全部控件，等待时间先在开启时操作再验证关闭禁用", async () => {
+test("Task8 修复 记录与隐私保留全部控件，等待时间只在跳过临时内容时出现", async () => {
   await openSettings("privacy");
   const copy = await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`);
   assert.match(copy, /记录与隐私/);
@@ -1715,14 +1705,14 @@ test("Task8 修复 记录与隐私保留全部控件，等待时间先在开启�
   assert.match(copy, /普通密码可能无法识别/);
   assert.match(copy, /带格式的文字/);
   assert.doesNotMatch(copy, /富文本/);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("details.capture-more").length`), 1);
-  await cdp.evaluate(`document.querySelector("details.capture-more").open = true`);
+  assert.equal(await cdp.evaluate(`document.querySelector("details.rules").open`), false, "敏感内容规则默认收起");
+  assert.match(copy, /开着 1 \/ 2/);
   await changeRow("一条文字最长多少", "256");
   assert.equal(await cdp.evaluate(`${controlFor("等多久再记")}.disabled`), false, "临时识别开启时等待时间必须可操作");
   await changeRow("等多久再记", "1500");
   await changeRow("别的工具临时借用剪贴板时不记", false);
-  await waitFor(() => cdp.evaluate(`${controlFor("等多久再记")}.disabled`), "关闭临时识别后等待时间禁用");
-  await waitFor(async () => (await calls()).length === 3 && (await calls()).every((call) => call.settled), "了解更多三项保存");
+  await waitFor(() => cdp.evaluate(`!document.querySelector("[data-settings-page]").textContent.includes("等多久再记")`), "关闭临时识别后不再显示等待时间");
+  await waitFor(async () => (await calls()).length === 3 && (await calls()).every((call) => call.settled), "三项保存");
   assert.deepEqual((await calls()).map((call) => call.update.capture), [
     { max_text_kb: 256 }, { transient_ms: 1500 }, { transient: false },
   ]);
@@ -1852,196 +1842,79 @@ test("回收站单项彻底删除只发自身 ID，完整清空四秒超时复�
   await waitFor(() => cdp.evaluate(`document.querySelector("ul[aria-label='回收站']")?.textContent.includes("回收站是空的")`), "全清后真实空状态");
 });
 
-test("数据主页按真实顺序摊开最近八张，失败保留重试，成功后补入下一张并刷新计数", async () => {
+test("数据主页写明回收站条数并能打开完整列表，拿回后条数跟着变", async () => {
   await openSettings("data", "trash=10&storage=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length === 8`), "最近八张");
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-trash-fan] [data-trash-card]")].map((node) => Number(node.dataset.id))`),
-    [700, 701, 702, 703, 704, 705, 706, 707]);
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan]").textContent`), /查看全部/);
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan]").textContent`), /材料-4.pdf/);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] .danger").length`), 0, "主页不能复制危险动作");
+  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count .rolling")?.getAttribute("aria-label") === "10"`), "回收站条数");
+  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("button[data-view]")].map((node) => node.dataset.view)`), ["trash", "snapshots", "export", "import"]);
+  await click('[data-view="trash"]');
+  await waitFor(() => cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] > li:not(.empty)").length === 10`), "完整列表");
+  assert.match(await cdp.evaluate(`document.querySelector(".main-head h1").textContent`), /数据与备份\s*›\s*回收站/);
 
   await cdp.evaluate(`window.__settingsPagesTest.trashScenario({ restoreErrors: 1 })`);
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan]").textContent.includes("模拟拿回失败")`), "恢复失败可读错误");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 8, "失败项必须保留");
-  assert.ok(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`));
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate(`window.__settingsPagesTest.trashItems().length === 9 && document.querySelector('[data-trash-card][data-id="708"]')`), "重试成功并补入第九张");
+  await click("ul[aria-label='回收站'] > li:first-child .btn");
+  await waitFor(() => cdp.evaluate(`document.querySelector(".note.error")?.textContent.includes("模拟拿回失败")`), "恢复失败可读错误");
+  assert.equal(await cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] > li:not(.empty)").length`), 10, "失败项必须保留");
+  await click("ul[aria-label='回收站'] > li:first-child .btn");
+  await waitFor(() => cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] > li:not(.empty)").length === 9`), "重试成功");
   assert.deepEqual((await ipcCalls("restore_item")).map((call) => call.args), [{ id: 700 }, { id: 700 }]);
-  assert.equal(await cdp.evaluate(`window.__settingsPagesTest.storage().trashed.count`), 9);
-  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim() === "9"`), "真实占用计数刷新");
+  assert.match(await cdp.evaluate(`document.querySelector(".foot small").textContent`), /拿回来了/);
+
+  await click(".main-head .back");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-settings-page]").dataset.storageView === "main" && document.querySelector(".trash-count .rolling")?.getAttribute("aria-label") === "9"`), "返回主页，条数已更新");
 });
 
-test("数据主页回收站空、少于八张、恰好八张和读取失败都有真实呈现，查看全部仍到旧深链组件", async () => {
-  for (const count of [0, 3, 8]) {
-    await openSettings("data", `trash=${count}`);
-    await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan]")?.dataset.loaded === "true"`), `回收站 ${count} 张加载`);
-    assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), count);
-    if (count === 0) assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan]").textContent`), /回收站是空的/);
-  }
-  await openSettings("data", "trashError=1");
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan]")?.textContent.includes("模拟回收站读取失败")`), "回收站读取失败");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 0);
-
-  await openSettings("data", "trash=3");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length === 3`), "查看全部前加载");
-  await clickButton("查看全部", `document.querySelector("[data-trash-fan]")`);
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-settings-page]").dataset.storageView === "trash"`), "查看全部进入完整列表");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] > li:not(.empty)").length`), 3);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan]").length`), 0);
-});
-
-test("回收站摊开区可收起且按钮可达，两类减少动画都直接落位", async () => {
-  await openSettings("data", "trash=3");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length === 3`), "三张摊开");
-  await clickButton("收起", `document.querySelector("[data-trash-fan]")`);
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] .fan-actions button:last-child").getAttribute("aria-expanded")`), "false");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 0);
-  await cdp.evaluate(`document.querySelector("[data-trash-fan] .fan-actions button:last-child").focus()`);
-  assert.equal(await cdp.evaluate(`document.activeElement?.getAttribute("aria-expanded")`), "false");
-  await clickButton("展开", `document.querySelector("[data-trash-fan]")`);
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length === 3`), "重新摊开");
-
-  await cdp.evaluate(`window.__settingsPagesTest.save("general.motion", { feedback: { motion: "none" } }, "关闭动效")`);
-  await settleDom();
-  assert.equal(await cdp.evaluate(`getComputedStyle(document.querySelector("[data-trash-card]")).animationName`), "none", "应用内关闭动效");
-  await cdp.evaluate(`window.__settingsPagesTest.save("general.motion", { feedback: { motion: "spring", follow_system: true } }, "跟随系统")`);
-  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await waitFor(() => cdp.evaluate(`document.documentElement.dataset.reduceMotion === "true"`), "系统减少动画");
-  assert.equal(await cdp.evaluate(`getComputedStyle(document.querySelector("[data-trash-card]")).animationName`), "none", "跟随系统减少动画");
-  assert.equal((await ipcCalls("restore_item")).length, 0, "动效变化不能触发恢复");
-});
-
-test("Task8 修复 TrashFan 外部旧读与恢复后新读乱序时，旧成功不能写回已恢复项", async () => {
-  await openSettings("data", "trash=10&storage=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 8`), "初始八张");
-  await cdp.evaluate("window.__settingsPagesTest.trashReadDeferred()");
-  await clickSettingButton("失效", "清理");
-  await clickSettingButton("失效", "确认清理 3 条");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingTrashReads() === 1"), "外部清理触发旧读 R1");
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingTrashReads() === 2"), "恢复触发新读 R2");
-  await cdp.evaluate("window.__settingsPagesTest.resolveTrashRead(1, window.__settingsPagesTest.trashItems())");
-  await settleDom();
-  await cdp.evaluate("window.__settingsPagesTest.resolveTrashRead(0)");
-  await settleDom();
-  assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("[data-trash-card]")].map((node) => Number(node.dataset.id))`),
-    [701, 702, 703, 704, 705, 706, 707, 708], "旧 R1 不能覆盖新 R2");
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`), null);
-});
-
-test("Task8 修复 TrashFan onMount 旧失败晚到不覆盖外部新读，销毁后在途响应安全失效", async () => {
-  await openSettings("data", "trash=3&storage=1&trashDeferred=1");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingTrashReads() === 1"), "onMount 旧读");
-  await clickSettingButton("失效", "清理");
-  await clickSettingButton("失效", "确认清理 3 条");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingTrashReads() === 2"), "外部新读");
-  await cdp.evaluate("window.__settingsPagesTest.resolveTrashRead(1)");
-  await settleDom();
-  await cdp.evaluate(`window.__settingsPagesTest.rejectTrashRead(0, "模拟旧读取失败")`);
-  await settleDom();
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] .fan-message.error")`), null, "旧失败不能覆盖新状态");
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length`), 3);
-
-  await openSettings("data", "trash=1&trashDeferred=1");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingTrashReads() === 1"), "销毁前在途读取");
-  await emitNavigate("general");
-  await cdp.evaluate(`window.__settingsPagesTest.rejectTrashRead(0, "销毁后的迟到失败")`);
-  await settleDom();
-  assertNoBrowserErrors();
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan]")`), null);
-
-  await openSettings("data", "trash=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 1`), "销毁前恢复在途场景");
-  await cdp.evaluate("window.__settingsPagesTest.restoreDeferred()");
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingRestores() === 1"), "销毁前恢复 pending");
-  await emitNavigate("general");
-  const trashReads = (await ipcCalls("get_trash")).length;
-  const storageReads = (await ipcCalls("get_storage")).length;
-  await cdp.evaluate("window.__settingsPagesTest.resolveRestore()");
-  await settleDom();
-  assert.equal((await ipcCalls("get_trash")).length, trashReads, "销毁后的恢复完成不能再读旧列表");
-  assert.equal((await ipcCalls("get_storage")).length, storageReads, "销毁后的恢复完成不能再刷新旧父页");
-  assertNoBrowserErrors();
+test("回收站为空和读取失败都有真实呈现，图片带缩略图", async () => {
+  await openSettings("trash");
+  await waitFor(() => cdp.evaluate(`document.querySelector("ul[aria-label='回收站']")?.textContent.includes("回收站是空的")`), "空回收站");
+  await openSettings("trash", "trashError=1");
+  await waitFor(() => cdp.evaluate(`document.querySelector(".note.error")?.textContent.includes("模拟回收站读取失败")`), "读取失败");
+  await openSettings("trash", "trash=10");
+  await waitFor(async () => (await ipcCalls("get_thumbnail")).length > 0, "看得见的图片才取缩略图");
+  const images = await cdp.evaluate(`window.__settingsPagesTest.trashItems().filter((item) => item.kind === "图片").map((item) => item.id)`);
+  assert.equal(await cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] .thumb").length`), images.length);
+  assert.ok((await ipcCalls("get_thumbnail")).every((call) => images.includes(call.args.id)));
 });
 
 test("Task8 修复 restoreItem 返回 null 只提示已不在回收站并重读，绝不伪造成功", async () => {
-  await openSettings("data", "trash=2&restoreNull=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 2`), "null 场景初始牌");
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(async () => (await ipcCalls("get_trash")).length >= 2 && (await cdp.evaluate("window.__settingsPagesTest.trashItems().length")) === 1, "null 后真实重读");
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")`), null);
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent`), /这条已经不在回收站/);
-  assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-trash-fan]").textContent`), /拿回来了/);
+  await openSettings("trash", "trash=2&restoreNull=1");
+  await waitFor(() => cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] > li:not(.empty)").length === 2`), "null 场景初始列表");
+  await click("ul[aria-label='回收站'] > li:first-child .btn");
+  await waitFor(() => cdp.evaluate(`document.querySelectorAll("ul[aria-label='回收站'] > li:not(.empty)").length === 1`), "null 后真实重读");
+  assert.match(await cdp.evaluate(`document.querySelector(".card [role='alert']")?.textContent`), /这条已经不在回收站/);
+  assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`), /拿回来了/);
 });
 
-test("Task8 修复 恢复非 null 后列表或占用刷新失败，已确认 ID 先移除并明确部分成功", async () => {
-  await openSettings("data", "trash=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 1`), "列表刷新失败场景");
-  await cdp.evaluate(`window.__settingsPagesTest.trashScenario({ readErrors: 1 })`);
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent.includes("没刷新")`), "列表刷新失败提示");
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`), null, "已恢复 ID 不能留在旧牌里");
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")`), null, "刷新失败不能显示完整成功");
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']").textContent`), /拿回来了/);
-
-  await openSettings("data", "trash=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 1`), "占用刷新失败场景");
-  await cdp.evaluate(`window.__settingsPagesTest.storageScenario({ readErrors: 1 })`);
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent.includes("没刷新")`), "占用刷新失败提示");
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`), null);
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")`), null);
-  assert.match(await cdp.evaluate(`document.querySelector("[data-settings-page] .banner.error").textContent`), /模拟占用读取失败/);
+test("数据页销毁后，在途的占用读取迟到失败不影响别的页", async () => {
+  await openSettings("data", "trash=1&storageDeferred=1");
+  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 1"), "销毁前在途读取");
+  await emitNavigate("general");
+  await cdp.evaluate(`window.__settingsPagesTest.rejectStorageRead(0, "销毁后的迟到失败")`);
+  await settleDom();
+  assertNoBrowserErrors();
 });
 
-test("Task8 第二轮 父页旧占用成功晚到不能回退恢复后的真实计数", async () => {
+test("Task8 第二轮 父页旧占用成功晚到不能回退清理后的真实计数", async () => {
   await openSettings("data", "trash=10&storage=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 8 && document.querySelector(".trash-count")?.textContent.trim() === "10"`), "父页旧成功场景初始状态");
+  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count .rolling")?.getAttribute("aria-label") === "10"`), "父页旧成功场景初始状态");
   await cdp.evaluate("window.__settingsPagesTest.storageReadDeferred()");
-  await clickSettingButton("失效", "清理");
-  await clickSettingButton("失效", "确认清理 3 条");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 1"), "清理触发父页旧读 R1");
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 2"), "恢复触发父页新读 R2");
+  await clickSettingButton("失效", "重新检查");
+  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 1"), "检查触发父页旧读 R1");
+  await cdp.evaluate(`import("/src/lib/ipc.ts").then((ipc) => ipc.cleanMissing())`);
+  await change('[data-setting="cleanup-enabled"]', true);
+  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 2"), "打开自动清理触发父页新读 R2");
   await cdp.evaluate("window.__settingsPagesTest.resolveStorageRead(1)");
-  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim() === "9" && document.querySelector('[data-trash-card][data-id="708"]')`), "R2 先显示恢复后的九张");
-  assert.equal(await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count"), 9);
+  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count .rolling")?.getAttribute("aria-label") === "13"`), "R2 先显示清理后的十三条");
   await cdp.evaluate("window.__settingsPagesTest.resolveStorageRead(0)");
   // RollingNumber 最多滚动约 0.7 秒；等它停稳再判断，避免把动画中间帧误当成旧响应被拦截。
   await new Promise((resolve) => setTimeout(resolve, 800));
   await settleDom();
-  assert.equal(await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count"), 9, "后端仍是九张");
-  assert.equal(await cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim()`), "9", "旧 R1 不能把界面从九回退到十");
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`), null);
-  assertNoBrowserErrors();
-});
-
-test("Task8 第二轮 过期 load(true) 旧失败不覆盖新成功或伪造占用刷新失败", async () => {
-  await openSettings("data", "trash=2&storage=1");
-  await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 2 && document.querySelector(".trash-count")?.textContent.trim() === "2"`), "父页旧失败场景初始状态");
-  await cdp.evaluate("window.__settingsPagesTest.storageReadDeferred()");
-  await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 1"), "恢复触发 load(true) 旧读 R1");
-  await clickSettingButton("失效", "重新检查");
-  await waitFor(() => cdp.evaluate("window.__settingsPagesTest.pendingStorageReads() === 2"), "其他子页动作触发新读 R2");
-  await cdp.evaluate("window.__settingsPagesTest.resolveStorageRead(1)");
-  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim() === "1"`), "R2 新成功先提交");
-  await cdp.evaluate(`window.__settingsPagesTest.rejectStorageRead(0, "模拟过期占用失败")`);
-  await settleDom();
-  assert.equal(await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count"), 1);
-  assert.equal(await cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim()`), "1");
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-settings-page] .banner.error")`), null, "过期失败不能覆盖较新的成功");
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")`), null, "过期 load(true) 不能产生过期的没刷新");
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")?.textContent`), /拿回来了/);
+  assert.equal(await cdp.evaluate(`document.querySelector(".trash-count .rolling").getAttribute("aria-label")`), "13", "旧 R1 不能把界面回退到十");
   assertNoBrowserErrors();
 });
 
 test("Task8 第二轮 父页旧失败不覆盖新错误，销毁时在途读取安全失效", async () => {
   await openSettings("data", "trash=2&storage=1");
-  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim() === "2"`), "新旧错误场景初始状态");
+  await waitFor(() => cdp.evaluate(`document.querySelector(".trash-count .rolling")?.getAttribute("aria-label") === "2"`), "新旧错误场景初始状态");
   await cdp.evaluate("window.__settingsPagesTest.storageReadDeferred()");
   await clickSettingButton("失效", "清理");
   await clickSettingButton("失效", "确认清理 3 条");
@@ -2055,7 +1928,7 @@ test("Task8 第二轮 父页旧失败不覆盖新错误，销毁时在途读取�
   assert.match(await cdp.evaluate(`document.querySelector("[data-settings-page] .banner.error")?.textContent`), /模拟新占用失败/);
   assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page] .banner.error")?.textContent`), /模拟旧占用失败/);
   assert.equal(await cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim()`), "2");
-  assert.equal(await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count"), 2);
+  assert.equal(await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count"), 5, "清掉的 3 条已进回收站；读取都失败时界面停在上次读到的数");
   assertNoBrowserErrors();
 
   await openSettings("data", "trash=1&storageDeferred=1");
@@ -2122,9 +1995,6 @@ test("Task8 修复 armed 后 disabled 阻止 press，销毁中的全清完成后
 });
 
 test("Task8 修复 回收站剩余时间跨本机日历日也不误称今天", async () => {
-  await openSettings("data", "trash=1&trashNextDay=1");
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-card] .left")`), "主页跨日时间");
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-card] .left").textContent`), "不到 1 天后清掉");
   await openSettings("trash", "trash=1&trashNextDay=1");
   await waitFor(() => cdp.evaluate(`document.querySelector("ul[aria-label='回收站'] .meta")`), "完整列表跨日时间");
   assert.match(await cdp.evaluate(`document.querySelector("ul[aria-label='回收站'] .meta").textContent`), /不到 1 天后清掉/);
@@ -2164,7 +2034,7 @@ test("Task8 修复 备份与手动挑图只更新用户文案，保留检查、�
 
 test("存档恢复、上限、手动存档和备份入口在重排后仍可达", async () => {
   await openSettings("data", "snapshots=1");
-  await clickButton("查看存档");
+  await click('[data-view="snapshots"]');
   await waitFor(() => cdp.evaluate(`document.querySelector("[data-settings-page]").dataset.storageView === "snapshots"`), "存档子页");
   await clickButton("立即存一份");
   await waitFor(async () => (await ipcCalls("create_snapshot")).length === 1, "手动存档");
@@ -2186,7 +2056,7 @@ test("关于显示真实版本和目录，离线许可完整可读，首次启�
   await openSettings("about");
   await waitFor(() => cdp.evaluate(`document.querySelector("[data-about-version]")?.textContent.includes("0.0.0-test")`), "真实 appVersion");
   assert.match(await cdp.evaluate(`document.querySelector("[data-about-dir]")?.textContent`), /D:\\test-data\\nianlai/);
-  assert.match(await cdp.evaluate(`document.querySelector(".about-page")?.textContent`), /拈来[\s\S]*niān lái[\s\S]*复制过的，信手拈来[\s\S]*用两三个指头/);
+  assert.match(await cdp.evaluate(`document.querySelector(".about-page")?.textContent`), /^\s*拈来[\s\S]*版本/, "名字和版本在最前面");
   assert.equal(await cdp.evaluate(`document.querySelector(".about-page img")?.naturalWidth > 0`), true, "真实应用图标");
   assert.equal(await cdp.evaluate(`document.querySelectorAll("button[data-guide-action]:not(:disabled)").length`), 0);
   assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll("button[data-guide-action]")].map((node) => node.dataset.guideAction)`), ["replay", "deal"]);
@@ -2212,15 +2082,15 @@ test("关于显示真实版本和目录，离线许可完整可读，首次启�
   assert.match(await cdp.evaluate(`document.activeElement?.textContent`), /查看许可/);
 });
 
-test("Task14 关于页主内容保留重看、重发的用途说明和真实操作入口", async () => {
+test("Task14 关于页保留重看、重发和许可的真实操作入口", async () => {
   await openSettings("about");
   await cdp.evaluate(`window.__settingsPagesTest.save("test.guide", { guide: { phase: "completed", cards_dealt: true, dismissed: [] } }, "测试首次启动已完成")`);
   await waitFor(() => cdp.evaluate(`document.querySelectorAll(".about-page button[data-guide-action]:not(:disabled)").length === 2`), "首次启动完成后的两个真实入口");
   await assertSettingsLayout("关于页无右栏");
   const copy = await cdp.evaluate(`document.querySelector(".about-page").textContent`);
-  assert.match(copy, /再看一次首次启动[\s\S]*从复制一句话开始，重新走一遍首次启动/);
+  assert.match(copy, /再看一次首次启动/);
   assert.match(copy, /重新显示新手提示[\s\S]*下次呼出时，在最近列表下方显示快捷键和开机启动选项/);
-  assert.match(copy, /开源许可[\s\S]*都在本机查看/);
+  assert.match(copy, /开源许可/);
   assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll(".about-page button[data-guide-action]")].map((node) => ({ action: node.dataset.guideAction, text: node.textContent.trim() }))`), [
     { action: "replay", text: "再看一次" },
     { action: "deal", text: "重新显示" },
@@ -2231,7 +2101,7 @@ test("Task14 关于页主内容保留重看、重发的用途说明和真实操�
 test("Task14 隐私页排除程序使用直白功能文案", async () => {
   await openSettings("privacy");
   const copy = await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`);
-  assert.match(copy, /名单里的程序，复制的内容不记/);
+  assert.match(copy, /这些程序里复制的不记/);
   assert.doesNotMatch(copy, /扣着的牌，就是这个程序里复制的不记/);
 });
 
@@ -2258,11 +2128,14 @@ test("Task9 修复 RollingNumber 长滚动中切换两类减少动画后旧 RAF 
     await configureVisualState(state);
     assert.equal(await cdp.evaluate("document.documentElement.dataset.motion"), state.motion);
     assert.equal(await cdp.evaluate("document.documentElement.dataset.reduceMotion"), state.systemReduce ? "true" : "false");
-    await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-    await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")?.textContent.includes("拿回来了")`), `${state.id} 新真实计数已提交父页`, 1000);
+    // 清掉 3 条，回收站从 10 变 13；减少动画时没有“+3”飞过去，读完就该直接落位。
+    await clickSettingButton("失效", "清理");
+    await clickSettingButton("失效", "确认清理 3 条");
+    await waitFor(async () => (await ipcCalls("get_storage")).length === 2, `${state.id} 新真实计数已提交父页`, 1000);
+    await settleDom();
     const actual = await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count");
     const immediate = await cdp.evaluate(`document.querySelector(".trash-count .rolling").getAttribute("aria-label")`);
-    assert.equal(actual, 9, `${state.id} 内存真实计数必须在旧动画时长内变成九`);
+    assert.equal(actual, 13, `${state.id} 内存真实计数必须在旧动画时长内变成十三`);
 
     await new Promise((resolve) => setTimeout(resolve, 800));
     const final = await cdp.evaluate(`document.querySelector(".trash-count .rolling").getAttribute("aria-label")`);
@@ -2270,7 +2143,7 @@ test("Task9 修复 RollingNumber 长滚动中切换两类减少动画后旧 RAF 
     observations.push(observation);
     console.log(`Task9 RAF 中途切换 ${JSON.stringify(observation)}`);
   }
-  const failures = observations.filter((entry) => entry.immediate !== "9" || entry.final !== "9");
+  const failures = observations.filter((entry) => entry.immediate !== "13" || entry.final !== "13");
   assert.deepEqual(failures, [], `两类减少动画都必须立即显示新 target，且旧 RAF 成功闭包不能覆盖它；${JSON.stringify(observations)}`);
 });
 
@@ -2331,13 +2204,12 @@ test("Task9 可见文字 computed font-size 只含四档，六页与数据子页
       await openVisualScene(page, state);
       await assertVisualAudit(`${state.id}/${page}`, { reduced });
       if (state.theme === "dark") await assertDarkSurfaces(`${state.id}/${page}`,
-        page === "fav" ? ["favorite", "seal"] : page === "data" ? ["trash"] : page === "about" ? ["about"] : []);
+        ["card", "seal"]);
       if (page === "fav") {
-        await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-        await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true"`), `${state.id} 常用牌真实翻背`);
+        await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+        await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "true"`), `${state.id} 收藏真实展开`);
         await settleVisual();
-        await assertVisualAudit(`${state.id}/fav/牌背`, { reduced });
-        if (state.theme === "dark") await assertDarkSurfaces(`${state.id}/fav/牌背`, ["favoriteBack"]);
+        await assertVisualAudit(`${state.id}/fav/编辑中`, { reduced });
       }
       if (page === "data") {
         await clickSettingButton("失效", "清理");
@@ -2407,24 +2279,13 @@ test("Task9 可见文字 computed font-size 只含四档，六页与数据子页
   }
 });
 
-test("Task9 system dark 的常用牌正背、八张回收站与许可层使用显式 dark 相同语义表面", async () => {
+test("Task9 system dark 的卡片与许可层使用显式 dark 相同语义表面", async () => {
   for (const page of ["fav", "data", "about"]) {
     await openVisualScene(page, SYSTEM_DARK);
     assert.equal(await cdp.evaluate("document.documentElement.dataset.theme"), "system", `${page} 根 dataset 必须保留 system`);
     assert.equal(await cdp.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`), true, `${page} 必须来自真实 Edge 系统深色仿真`);
-    if (page === "fav") {
-      await assertDarkSurfaces("system-dark/fav/正面", ["favorite", "seal"]);
-      await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-      await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true"`), "system dark 真实翻背");
-      await settleVisual();
-      await assertDarkSurfaces("system-dark/fav/牌背", ["favoriteBack"]);
-    }
-    if (page === "data") {
-      assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 8, "system dark 必须真实摊开八张");
-      await assertDarkSurfaces("system-dark/data/八张摊开", ["trash"]);
-    }
+    await assertDarkSurfaces(`system-dark/${page}`, ["card", "seal"]);
     if (page === "about") {
-      await assertDarkSurfaces("system-dark/about/主页", ["about"]);
       await clickButton("查看许可");
       await waitFor(() => cdp.evaluate(`document.querySelector("[data-license-dialog]")?.open === true`), "system dark 真实许可层");
       await assertDarkSurfaces("system-dark/about/许可", ["dialog"]);
@@ -2436,7 +2297,7 @@ test("Task9 system dark 的常用牌正背、八张回收站与许可层使用�
 });
 
 test("Task9 默认、最小与窄窗口的六页三态导航、保存与主要按钮均可达", async () => {
-  for (const [width, height] of [[1120, 680], [860, 560], [720, 560]]) {
+  for (const [width, height] of [[1120, 680], [760, 560], [720, 560]]) {
     for (const state of VISUAL_STATES) {
       for (const page of MAIN_PAGES) {
         await openVisualScene(page, state);
@@ -2451,29 +2312,24 @@ test("Task9 默认、最小与窄窗口的六页三态导航、保存与主要�
   }
 });
 
-test("Task9 应用内关闭动效与跟随系统减少动画都可翻背、摊开和恢复，不只是改标记", async () => {
+test("Task9 应用内关闭动效与跟随系统减少动画都可展开、编辑和键盘操作，不只是改标记", async () => {
   for (const state of [VISUAL_STATES[2], SYSTEM_REDUCED]) {
     await openVisualScene("fav", state);
-    await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-    await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true" && document.activeElement?.dataset.favoriteField === "title"`), `${state.id} 翻背焦点`);
+    await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+    await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "true" && document.activeElement?.dataset.favoriteField === "title"`), `${state.id} 展开焦点`);
     await assertVisualAudit(`${state.id}/fav/减少动画`, { reduced: true });
-    await fill('[data-favorite-card][data-id="101"] [data-favorite-field="title"]', `${state.id} 仍可编辑`);
-    await click('[data-favorite-card][data-id="101"] [data-action="close-card"]');
-    await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "false" && document.activeElement?.hasAttribute("data-favorite-front")`), `${state.id} 返回焦点`);
-    assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"] [data-favorite-front]').getAttribute("aria-label").includes("仍可编辑")`), true);
+    await fill('[data-favorite-row][data-id="101"] [data-favorite-field="title"]', `${state.id} 仍可编辑`);
+    await click('[data-favorite-row][data-id="101"] [data-action="close-label"]');
+    await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "false" && document.activeElement?.hasAttribute("data-favorite-front")`), `${state.id} 返回焦点`);
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"] [data-favorite-front]').getAttribute("aria-label").includes("仍可编辑")`), true);
 
     await openVisualScene("data", state);
     await assertVisualAudit(`${state.id}/data/减少动画`, { reduced: true });
-    await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-    await waitFor(() => cdp.evaluate(`window.__settingsPagesTest.trashItems().length === 9 && !!document.querySelector('[data-trash-card][data-id="708"]')`), `${state.id} 回收站真实恢复并补入下一张`);
-    await cdp.evaluate("document.activeElement?.blur()");
-    await tabUntil(`document.activeElement?.matches("[data-trash-fan] .fan-actions button:last-child")`, `${state.id} 回收站摊开/收起按钮`);
+    await cdp.evaluate(`document.querySelector("details.tidy").open = false; document.activeElement?.blur()`);
+    await tabUntil(`document.activeElement?.matches("details.tidy > summary")`, `${state.id} 手动整理`);
     await keyPair(SPACE_KEY);
-    assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 0, `${state.id} Space 真实收起`);
-    assert.equal(await cdp.evaluate(`document.activeElement?.getAttribute("aria-expanded")`), "false", `${state.id} 收起后焦点保留`);
-    await keyPair(ENTER_KEY);
-    await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length === 8`), `${state.id} Enter 收起后重新摊开`);
-    assert.equal(await cdp.evaluate(`document.activeElement?.getAttribute("aria-expanded")`), "true", `${state.id} 重新摊开后焦点保留`);
+    await waitFor(() => cdp.evaluate(`document.querySelector("details.tidy").open`), `${state.id} Space 展开手动整理`);
+    await tabUntil(`document.activeElement?.closest("details.tidy") && document.activeElement.textContent.trim() === "重新检查"`, `${state.id} 展开后的按钮`, 6);
 
     await openVisualScene("about", state);
     await setViewport(720, 560);
@@ -2493,33 +2349,31 @@ test("Task9 应用内关闭动效与跟随系统减少动画都可翻背、摊�
   }
 });
 
-test("Task9 forced-colors 的文字、边界、焦点、按钮与藏印可辨，许可层键盘可关闭", async () => {
+test("Task9 forced-colors 的文字、边界、焦点、按钮与开关可辨，许可层键盘可关闭", async () => {
   await openVisualScene("fav", VISUAL_STATES[0]);
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
   assert.equal(await cdp.evaluate(`matchMedia("(forced-colors: active)").matches`), true, "Edge 支持 forced-colors 仿真");
-  await nativeKey('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true"`), "forced-colors 翻背");
+  await nativeKey('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "true"`), "forced-colors 展开");
   const favorite = await cdp.evaluate(`(() => {
-    const seal = getComputedStyle(document.querySelector(".favorite-seal"));
     const inputNode = document.querySelector('[data-favorite-field="title"]');
-    const closeNode = document.querySelector('[data-action="close-card"]');
+    const closeNode = document.querySelector('[data-action="close-label"]');
     const input = getComputedStyle(inputNode);
     const close = getComputedStyle(closeNode);
-    return { sealBackground: seal.backgroundColor, sealColor: seal.color, inputColor: input.color,
-      inputBackground: input.backgroundColor, inputCanvas: getComputedStyle(inputNode.closest(".favorite-back")).backgroundColor,
+    return { inputColor: input.color,
+      inputBackground: input.backgroundColor, inputCanvas: getComputedStyle(inputNode.closest(".card")).backgroundColor,
       inputBorder: input.borderTopStyle, inputBorderWidth: input.borderTopWidth,
-      closeColor: close.color, closeBackground: close.backgroundColor, closeCanvas: getComputedStyle(closeNode.closest(".favorite-back")).backgroundColor };
+      closeColor: close.color, closeBackground: close.backgroundColor, closeCanvas: getComputedStyle(closeNode.closest(".card")).backgroundColor };
   })()`);
-  assert.notEqual(favorite.sealBackground, favorite.sealColor, "藏印文字与底色不同");
   assert.notEqual(favorite.inputColor, favorite.inputBackground, "输入文字与底色不同");
   assert.notEqual(favorite.inputColor, favorite.inputCanvas, "输入文字与相邻 Canvas 不同");
   assert.equal(favorite.inputBorder, "solid");
   assert.equal(favorite.inputBorderWidth, "1px");
   assert.notEqual(favorite.closeColor, favorite.closeBackground, "返回按钮仍可辨");
   assert.notEqual(favorite.closeColor, favorite.closeCanvas, "透明返回按钮文字与相邻 Canvas 不同");
-  await click('[data-favorite-card][data-id="101"] [data-action="close-card"]');
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "false" && document.activeElement?.hasAttribute("data-favorite-front")`), "forced-colors 焦点回正面");
-  await nativeKey('[data-favorite-card][data-id="101"] [data-favorite-front]', { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await click('[data-favorite-row][data-id="101"] [data-action="close-label"]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "false" && document.activeElement?.hasAttribute("data-favorite-front")`), "forced-colors 焦点回正面");
+  await nativeKey('[data-favorite-row][data-id="101"] [data-favorite-front]', { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   const focus = await cdp.evaluate(`(() => {
     const active = document.activeElement;
     const style = getComputedStyle(active);
@@ -2532,18 +2386,22 @@ test("Task9 forced-colors 的文字、边界、焦点、按钮与藏印可辨，
 
   await openVisualScene("data", VISUAL_STATES[0]);
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
-  const trash = await cdp.evaluate(`(() => {
-    const card = getComputedStyle(document.querySelector("[data-trash-card]"));
-    const button = getComputedStyle(document.querySelector("[data-trash-card] .restore"));
+  const data = await cdp.evaluate(`(() => {
+    const card = getComputedStyle(document.querySelector(".content .group .card"));
+    const button = getComputedStyle(document.querySelector('[data-view="trash"]'));
+    const control = document.querySelector('[data-setting="cleanup-enabled"]');
+    const off = getComputedStyle(control);
     return { border: card.borderTopStyle, width: card.borderTopWidth, color: card.color, background: card.backgroundColor,
-      buttonColor: button.color, buttonBackground: button.backgroundColor, buttonBorder: button.borderTopStyle };
+      buttonColor: button.color, buttonBackground: button.backgroundColor, buttonBorder: button.borderTopStyle,
+      switchBorder: off.borderTopStyle, switchBackground: off.backgroundColor, thumb: getComputedStyle(control, "::after").backgroundColor };
   })()`);
-  assert.equal(trash.border, "solid");
-  assert.equal(trash.width, "1px");
-  assert.notEqual(trash.color, trash.background);
-  assert.notEqual(trash.buttonColor, trash.buttonBackground);
-  assert.notEqual(trash.buttonColor, trash.background, "回收站按钮文字与相邻 Canvas 不同");
-  assert.equal(trash.buttonBorder, "solid");
+  assert.equal(data.border, "solid");
+  assert.equal(data.width, "1px");
+  assert.notEqual(data.color, data.background);
+  assert.notEqual(data.buttonColor, data.buttonBackground);
+  assert.equal(data.buttonBorder, "solid");
+  assert.equal(data.switchBorder, "solid", "开关有边框");
+  assert.notEqual(data.thumb, data.switchBackground, "开关的圆点看得见");
 
   await openVisualScene("about", VISUAL_STATES[0]);
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
@@ -2568,15 +2426,10 @@ test("Task9 forced-colors 的文字、边界、焦点、按钮与藏印可辨，
   console.log("Task9 forced-colors：仅为无头 Edge 媒体仿真，不代表真实 Windows 高对比度、WebView2 或系统主题已通过。");
 });
 
-test("Task9 真实六页三态截图、常用牌翻背、回收站八张摊开与系统减少动画证据", async () => {
+test("Task9 真实六页三态截图、收藏展开与系统减少动画证据", async () => {
   for (const state of VISUAL_STATES) {
     for (const page of MAIN_PAGES) {
       await openVisualScene(page, state);
-      if (page === "general") {
-        await clickButton("演示一次呼出");
-        await waitFor(() => cdp.evaluate(`document.querySelector("[data-mini-preview]")?.dataset.demoState === "open"`), `${state.id} 通用页真实演示呼出`);
-        await settleVisual();
-      }
       await captureShot(`${page}-${state.id}.png`, {
         page, state: state.id,
         themeSource: `真实设置 theme=${state.theme}`,
@@ -2586,23 +2439,18 @@ test("Task9 真实六页三态截图、常用牌翻背、回收站八张摊开�
   }
 
   await openVisualScene("fav", VISUAL_STATES[0]);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true" && document.activeElement?.dataset.favoriteField === "title"`), "翻背截图真实焦点");
-  await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').scrollIntoView({ block: "center", inline: "center" })`);
-  await captureShot("fav-flip-light.png", { page: "fav", state: "flip", themeSource: "真实设置 theme=light", motionSource: "真实设置 motion=spring; 非减少动画" });
-
-  await openVisualScene("data", VISUAL_STATES[0]);
-  assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 8, "截图必须包含真实八张回收站内容");
-  await cdp.evaluate(`document.querySelector("[data-trash-fan]").scrollIntoView({ block: "start", inline: "nearest" })`);
-  await captureShot("data-trash-fan-light.png", { page: "data", state: "trash-fan", themeSource: "真实设置 theme=light", motionSource: "真实设置 motion=spring; 非减少动画" });
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "true" && document.activeElement?.dataset.favoriteField === "title"`), "展开截图真实焦点");
+  await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').scrollIntoView({ block: "center", inline: "center" })`);
+  await captureShot("fav-edit-light.png", { page: "fav", state: "flip", themeSource: "真实设置 theme=light", motionSource: "真实设置 motion=spring; 非减少动画" });
 
   await openVisualScene("fav", SYSTEM_REDUCED);
-  await click('[data-favorite-card][data-id="101"] [data-favorite-front]');
-  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').dataset.flipped === "true" && document.activeElement?.dataset.favoriteField === "title"`), "跟随系统减少动画翻背");
-  await cdp.evaluate(`document.querySelector('[data-favorite-card][data-id="101"]').scrollIntoView({ block: "center", inline: "center" })`);
-  await captureShot("fav-flip-system-reduced.png", { page: "fav", state: "system-reduced-flip", themeSource: "真实设置 theme=light", motionSource: "follow_system=true + Edge prefers-reduced-motion=reduce" });
+  await click('[data-favorite-row][data-id="101"] [data-favorite-front]');
+  await waitFor(() => cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').dataset.open === "true" && document.activeElement?.dataset.favoriteField === "title"`), "跟随系统减少动画展开");
+  await cdp.evaluate(`document.querySelector('[data-favorite-row][data-id="101"]').scrollIntoView({ block: "center", inline: "center" })`);
+  await captureShot("fav-edit-system-reduced.png", { page: "fav", state: "system-reduced-flip", themeSource: "真实设置 theme=light", motionSource: "follow_system=true + Edge prefers-reduced-motion=reduce" });
 
-  for (const [width, height] of [[860, 560], [720, 560]]) {
+  for (const [width, height] of [[760, 560], [720, 560]]) {
     for (const page of MAIN_PAGES) {
       await openVisualScene(page, VISUAL_STATES[0]);
       await setViewport(width, height);
@@ -2615,7 +2463,7 @@ test("Task9 真实六页三态截图、常用牌翻背、回收站八张摊开�
     }
   }
 
-  assert.equal(shotManifest.length, 33, "18 张六页三态 + 12 张六页窄窗口浅色 + 常用翻背 + 回收站摊开 + 跟随系统翻背");
+  assert.equal(shotManifest.length, 32, "18 张六页三态 + 12 张六页窄窗口浅色 + 收藏展开 + 跟随系统展开");
   assert.equal(new Set(shotManifest.map((shot) => shot.name)).size, shotManifest.length, "截图文件名不重复");
 });
 
@@ -2626,14 +2474,19 @@ test("设置轻量滚动条：四类真实滚动区的浅深色、悬停、滚�
   assert.equal(await cdp.evaluate(`document.querySelectorAll(".picker .grid").length`), 0, "无 imageGrid 参数时不伪造长网格");
 
   for (const state of VISUAL_STATES.slice(0, 2)) {
+    await openSettings("privacy");
+    await configureVisualState(state);
+    await setViewport(720, 480);
+    const content = await assertScrollbar(".content", `${state.id} 主内容`);
+
     await openSettings("trash", "trash=24");
     await configureVisualState(state);
     await waitFor(() => cdp.evaluate(`document.querySelectorAll('ul[aria-label="回收站"] > li:not(.empty)').length === 24`), `${state.id} 回收站真实长列表`);
     await setViewport(720, 480);
-    const content = await assertScrollbar(".content", `${state.id} 主内容`);
+    assert.ok(await cdp.evaluate(`(() => { const node = document.querySelector(".content"); return node.scrollHeight <= node.clientHeight + 1; })()`), "回收站只有列表自己滚动，不套两层滚动条");
     const trash = await assertScrollbar('ul[aria-label="回收站"]', `${state.id} 回收站完整列表`);
     await captureShot(`scrollbar-trash-${state.id}.png`, {
-      page: "trash", state: state.id, evidence: "24 条真实内存回收站；主内容与完整列表均已实际滚动",
+      page: "trash", state: state.id, evidence: "24 条真实内存回收站；完整列表已实际滚动，主内容的滚动条在记录与隐私页检查",
       content, trash,
     }, 720, 480);
 
@@ -2656,13 +2509,18 @@ test("设置轻量滚动条：四类真实滚动区的浅深色、悬停、滚�
     });
   }
 
+  await openSettings("privacy");
+  await configureVisualState(VISUAL_STATES[0]);
+  await setViewport(720, 480);
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  await assertScrollbar(".content", "forced-colors 主内容", { forced: true });
+
   await openSettings("trash", "trash=24");
   await configureVisualState(VISUAL_STATES[0]);
   await waitFor(() => cdp.evaluate(`document.querySelectorAll('ul[aria-label="回收站"] > li:not(.empty)').length === 24`), "forced-colors 回收站长列表");
   await setViewport(720, 480);
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
   assert.equal(await cdp.evaluate(`matchMedia("(forced-colors: active)").matches`), true);
-  await assertScrollbar(".content", "forced-colors 主内容", { forced: true });
   await assertScrollbar('ul[aria-label="回收站"]', "forced-colors 回收站完整列表", { forced: true });
 
   await openSettings("images", "imageGrid=48");

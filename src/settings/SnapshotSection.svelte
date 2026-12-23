@@ -49,9 +49,9 @@
   }
 </script>
 
-<div><p class="page-intro">{t("snapshot.intro", { keep: snapshots?.keep ?? 7 })}</p></div>
+<p class="page-intro">{t("snapshot.intro", { keep: snapshots?.keep ?? 7 })}</p>
 
-<div class="group"><span class="group-title">{t("storage.snapshots")}</span><div class="card">
+<div class="card">
   {#if !snapshots}
     <p class="note">{t("common.reading")}</p>
   {:else}
@@ -63,14 +63,14 @@
             <span class="tags"><span class="tag">{item.reason ? reasons[item.reason] : t("snapshot.reason_auto")}</span>
             {#if item.version !== null && item.version < snapshots.current_version}<span class="tag" title={`v${item.version} → v${snapshots.current_version}`}>{t("snapshot.old_version")}</span>{/if}</span>
             <span class="bytes">{size(item.bytes)}</span>
-            <button type="button" disabled={!!busy || disabled} onclick={() => { confirming = confirming === item.name ? null : item.name; actionError = ""; }}>{t("snapshot.go_back")}</button>
+            <button type="button" class="btn" disabled={!!busy || disabled} onclick={() => { confirming = confirming === item.name ? null : item.name; actionError = ""; }}>{t("snapshot.go_back")}</button>
           </div>
           {#if confirming === item.name}
             <div class="confirm" role="alert">
               <p>{t("snapshot.confirm", { time: time(item.created_ms) })} {snapshots.relaunch ? t("snapshot.will_relaunch") : t("snapshot.will_quit")}</p>
               <div>
-                <button type="button" class="danger" disabled={!!busy} onclick={() => restore(item)}>{busy === "restore" ? t("snapshot.checking") : t("snapshot.confirm_action")}</button>
-                <button type="button" disabled={!!busy} onclick={() => { confirming = null; }}>{t("common.cancel")}</button>
+                <button type="button" class="btn danger" disabled={!!busy} onclick={() => restore(item)}>{busy === "restore" ? t("snapshot.checking") : t("snapshot.confirm_action")}</button>
+                <button type="button" class="btn" disabled={!!busy} onclick={() => { confirming = null; }}>{t("common.cancel")}</button>
               </div>
             </div>
           {/if}
@@ -81,13 +81,13 @@
     </ul>
     <div class="foot">
       <small>{t("storage.snapshot_count", { count: snapshots.items.length })} · {size(total)}</small>
-      <button type="button" disabled={!!busy || disabled} onclick={create}>{busy === "create" ? t("snapshot.creating") : t("snapshot.create")}</button>
+      <button type="button" class="btn" disabled={!!busy || disabled} onclick={create}>{busy === "create" ? t("snapshot.creating") : t("snapshot.create")}</button>
     </div>
   {/if}
   {#if actionError}<p class="note error" role="alert">{actionError}</p>{/if}
-</div></div>
+</div>
 
-<div class="group"><span class="group-title">{t("snapshot.space")}</span><div class="card">
+<div class="card">
   <label class="setting">
     <span class="setting-copy"><strong>{t("snapshot.max_size")}</strong><small>{t("snapshot.max_size_hint")}</small></span>
     <select value={String(maxMb)} {disabled} onchange={(event) => onsave({ snapshots: { max_mb: Number(event.currentTarget.value) } }, t("snapshot.max_saved"))}>
@@ -95,7 +95,7 @@
       {#if !LIMITS.includes(maxMb)}<option value={String(maxMb)}>{limitLabel(maxMb)}</option>{/if}
     </select>
   </label>
-</div></div>
+</div>
 
 <style>
   .note { margin: 0; padding: 12px 16px; color: var(--hand-ink-2); font-size: 12px; line-height: 1.6; }
@@ -104,13 +104,10 @@
   .list li { border-bottom: 1px solid var(--hand-line); }
   .list li.empty { padding: 16px; color: var(--hand-ink-2); font-size: 12px; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) auto 72px auto; align-items: center; gap: 12px; min-height: 48px; padding: 8px 16px; }
-  .when { font: 12px var(--font-mono); }
+  .when { font-size: 13px; font-variant-numeric: tabular-nums; }
   .tags { display: flex; align-items: center; gap: 8px; }
-  .tag { padding: 4px 8px; border: 1px solid var(--hand-line-strong); border-radius: 4px; color: var(--hand-ink-2); font-size: 12px; }
-  .bytes { color: var(--hand-ink-2); font: 12px var(--font-mono); text-align: right; }
-  button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card-back); font-size: 12px; }
-  button.danger { border-color: var(--state-critical); color: var(--state-critical); }
-  button:disabled { opacity: .6; }
+  .tag { padding: 2px 8px; border-radius: 4px; background: var(--hand-card-back); color: var(--hand-ink-2); font-size: 12px; }
+  .bytes { color: var(--hand-ink-3); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
   .confirm { display: grid; gap: 8px; padding: 0 16px 12px; }
   .confirm p { margin: 0; color: var(--hand-ink-2); font-size: 12px; line-height: 1.6; }
   .confirm div { display: flex; gap: 8px; }

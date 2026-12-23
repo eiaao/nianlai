@@ -149,55 +149,41 @@
 
 <svelte:window onkeydown={capture} onkeyup={release} />
 
-<section class="hotkey-group" aria-labelledby="hotkey-title">
-  <h3 id="hotkey-title">{t("tips.hotkey")}</h3>
-  <div class="hotkey-card">
-    <div class="recorder-row">
-      <button
-        type="button"
-        class="recorder"
-        class:recording
-        disabled={disabled && !recording}
-        aria-describedby="hotkey-help"
-        onclick={() => { if (recording) void stop(); else void start(); }}
-      >
-        {#if recording}
-          <span class="live">{held.length ? `${held.map(display).join(" + ")} + …` : t("hotkey.press")}</span>
-        {:else}
-          <kbd>{display(hotkey)}</kbd>
-        {/if}
-      </button>
-      <span id="hotkey-help" class="help">{recording ? t("hotkey.cancel", { key: keyLabel("Esc") }) : t("hotkey.click_then_press")}</span>
-      <SaveMark state={saveState} />
-    </div>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    {#if warning && !recording}<p class="hint">{warning}</p>{/if}
-    {#if runtimeError}<p class="error">{runtimeError}</p>{/if}
+<div class="setting hotkey-row" data-setting="hotkey" data-save-row="open.hotkey">
+  <span class="setting-copy">
+    <strong id="hotkey-title">{t("tips.hotkey")}</strong>
+    <small id="hotkey-help">{recording ? t("hotkey.cancel", { key: keyLabel("Esc") }) : t("hotkey.click_then_press")}</small>
+    {#if error}<small class="error" role="alert">{error}</small>{/if}
+    {#if warning && !recording}<small>{warning}</small>{/if}
+    {#if runtimeError}<small class="error">{runtimeError}</small>{/if}
     {#if runtime && !recording}
-      {#if runtime.error}
-        <p class="error">{runtime.error}{#if runtime.detail} ({runtime.detail}){/if}</p>
-      {/if}
-      {#if runtime.overridden}<p class="hint">NIANLAI_HOTKEY = {display(runtime.requested)}</p>{/if}
-      {#if runtime.disabled}<p class="hint">NIANLAI_G0_AUTOCYCLE</p>{/if}
+      {#if runtime.error}<small class="error">{runtime.error}{#if runtime.detail} ({runtime.detail}){/if}</small>{/if}
+      {#if runtime.overridden}<small>NIANLAI_HOTKEY = {display(runtime.requested)}</small>{/if}
+      {#if runtime.disabled}<small>NIANLAI_G0_AUTOCYCLE</small>{/if}
     {/if}
-  </div>
-</section>
+  </span>
+  <SaveMark state={saveState} />
+  <button
+    type="button"
+    class="recorder"
+    class:recording
+    disabled={disabled && !recording}
+    aria-labelledby="hotkey-title hotkey-keys"
+    aria-describedby="hotkey-help"
+    onclick={() => { if (recording) void stop(); else void start(); }}
+  >
+    {#if recording}
+      <span id="hotkey-keys">{held.length ? `${held.map(display).join(" + ")} + …` : t("hotkey.press")}</span>
+    {:else}
+      <kbd id="hotkey-keys">{display(hotkey)}</kbd>
+    {/if}
+  </button>
+</div>
 
 <style>
-  .hotkey-group { display: grid; gap: 8px; }
-  h3 { margin: 0; color: var(--hand-ink-2); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
-  .hotkey-card { display: grid; gap: 8px; padding: 16px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card); }
-  .recorder-row { display: flex; align-items: center; gap: 12px; }
-  .recorder { min-width: 216px; min-height: 40px; display: flex; align-items: center; justify-content: center; padding: 8px 16px; border: 1px solid var(--hand-key-line); border-radius: 4px; background: var(--hand-key); color: var(--hand-ink); font-size: 12px; cursor: pointer; }
-  .recorder:hover:not(:disabled) { border-color: var(--hand-seal); }
-  .recorder.recording { border-color: var(--hand-seal); background: var(--hand-card-back); }
-  .recorder:focus-visible { outline: 2px solid var(--hand-seal); outline-offset: 2px; }
-  .recorder:disabled { opacity: .65; cursor: default; }
-  .recorder-row :global([data-save-mark]) { margin-left: auto; }
-  kbd { font: 600 12px var(--font-mono); }
-  .live { color: var(--hand-ink-2); font: 12px var(--font-mono); }
-  .help { color: var(--hand-ink-2); font-size: 12px; }
-  p { margin: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-  .hint { color: var(--hand-ink-2); }
-  .error { color: var(--state-critical); }
+  .recorder { min-width: 150px; min-height: 32px; flex: none; display: flex; align-items: center; justify-content: center; padding: 4px 14px; border: 1px solid var(--hand-line-strong); border-radius: 6px; background: var(--hand-key); color: var(--hand-ink); font-size: 13px; }
+  .recorder:hover:not(:disabled) { background: var(--hand-card-back); }
+  .recorder.recording { border-color: var(--hand-seal); background: var(--hand-key); color: var(--hand-seal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hand-seal) 16%, transparent); }
+  .recorder:disabled { opacity: .6; }
+  kbd { font: 600 13px var(--font-mono); }
 </style>

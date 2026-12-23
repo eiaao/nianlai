@@ -76,31 +76,26 @@
   </div>
   <div class="setting">
     <span class="setting-copy"><strong>{t("backup.save_to")}</strong><small class="path" title={path ?? ""}>{path ?? t("backup.choose_on_export")}</small></span>
-    <button type="button" class="ghost" disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={choose}>{path ? t("common.change") : t("common.choose")}</button>
-    <button type="button" class="primary" class:done={phase === "done"} disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={run}>
+    <button type="button" class="btn" disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={choose}>{path ? t("common.change") : t("common.choose")}</button>
+    <button type="button" class="btn primary" class:done={phase === "done"} disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={run}>
       {#if phase === "working"}<span class="spinner" aria-hidden="true"></span>{t("backup.exporting")}{:else if phase === "done"}<svg viewBox="0 0 16 16" aria-hidden="true"><path class="tick" d="M3.5 8.5l3 3 6-7" /></svg>{t("backup.exported")}{:else}{t("backup.export")}{/if}
     </button>
   </div>
   {#if result}
     <div class="setting result" role="status">
       <span class="setting-copy"><strong>{t("backup.exported")} · {size(result.bytes)}</strong><small>{contents(result)}{#if result.missing_images}<br />{t("backup.images_lost", { count: result.missing_images })}{/if}</small></span>
-      <button type="button" class="link" onclick={() => result && ipc.revealInExplorer(result.path).catch((value) => { error = message(value); })}>{isMac ? t("backup.reveal_mac") : t("backup.reveal")}</button>
+      <button type="button" class="btn link" onclick={() => result && ipc.revealInExplorer(result.path).catch((value) => { error = message(value); })}>{isMac ? t("backup.reveal_mac") : t("backup.reveal")}</button>
     </div>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
 
 <style>
-  .page-intro :global(b) { color: var(--settings-text); font-weight: 600; }
-  .num { color: var(--settings-text); font: 600 13px var(--font-mono); white-space: nowrap; }
+  .page-intro :global(b) { color: var(--hand-ink); font-weight: 600; }
+  .num { font-size: 13px; font-weight: 600; white-space: nowrap; }
   .path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); }
-  button { min-height: 28px; flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 12px; border: 1px solid var(--settings-line); border-radius: var(--radius-sm); background: var(--settings-selected); font-size: 12px; white-space: nowrap; }
-  button.ghost { background: transparent; }
-  button.primary { border-color: var(--settings-accent); color: var(--settings-accent); font-weight: 600; }
-  button.primary.done { background: var(--settings-accent); color: var(--settings-card); }
-  button.link { border: 0; background: transparent; color: var(--settings-accent); text-decoration: underline; text-underline-offset: 2px; }
-  button:disabled { opacity: .6; }
-  button.primary.done:disabled { opacity: 1; }
+  .primary.done { border-color: var(--state-success); background: var(--state-success-bg); color: var(--state-success); }
+  .primary.done:disabled { opacity: 1; }
   svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   /* 对勾、转圈和 rise/draw/spin 关键帧在 settings.css；这里只改时长。 */
   .tick { animation-duration: 360ms; animation-delay: 60ms; }
