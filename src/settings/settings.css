@@ -41,23 +41,64 @@ button:disabled { cursor: default; }
   [data-settings-scroll]::-webkit-scrollbar-thumb:hover { background-color: Highlight; }
 }
 
-/* 各设置分区共用的版式。 */
-.page { display: grid; gap: 20px; }
-h2 { margin: 0 0 8px; font: 600 15px var(--font-ui); }
-.page-intro { margin: 0; color: var(--hand-ink-2); font-size: 12px; line-height: 1.7; }
-.group { display: grid; gap: 8px; }
-.group-title { color: var(--hand-ink-2); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
-.card { border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-card); }
-.setting { min-height: 64px; display: flex; align-items: center; gap: 16px; padding: 16px; border-bottom: 1px solid var(--hand-line); }
+/* 各设置分区共用的版式：内容最宽 700px 居中；每行名字在左、控件在右。 */
+.page { width: 100%; max-width: 700px; display: grid; gap: 22px; margin: 0 auto; }
+h2 { margin: 0; font: 600 13px var(--font-ui); }
+.page-intro, .footnote { margin: 0 2px; color: var(--hand-ink-3); font-size: 12px; line-height: 1.7; }
+.group { min-width: 0; display: grid; gap: 8px; }
+.group-title { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 2px; color: var(--hand-ink-2); font-size: 13px; font-weight: 600; }
+.group-title em { color: var(--hand-ink-3); font-size: 12px; font-style: normal; font-weight: 400; text-align: right; }
+.card { min-width: 0; overflow: hidden; border: 1px solid var(--hand-line-strong); border-radius: 8px; background: var(--hand-card); }
+.setting { position: relative; min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--hand-line); }
 .setting:last-child { border-bottom: 0; }
-.setting-copy { min-width: 0; flex: 1; }
-.setting-copy strong { display: block; font-size: 13px; font-weight: 600; }
-.setting-copy small { display: block; margin-top: 4px; color: var(--hand-ink-2); font-size: 12px; line-height: 1.5; }
-select { min-width: 152px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--hand-line-strong); border-radius: 4px; background: var(--hand-key); color: var(--hand-ink); font-size: 12px; }
-select:disabled { opacity: .65; }
+label.setting, summary.setting { cursor: pointer; }
+label.setting:hover, summary.setting:hover { background: color-mix(in srgb, var(--hand-card-back) 30%, transparent); }
+.setting-copy { min-width: 0; flex: 1 1 200px; }
+.setting-copy strong { display: block; font-size: 13px; font-weight: 500; line-height: 1.5; }
+.setting-copy small { display: block; margin-top: 2px; color: var(--hand-ink-3); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.setting-copy small.ok { color: var(--state-success); }
+.setting-copy small.error { color: var(--state-critical); }
+/* 保存中和已保存显示在页面标题旁；行里只留给读屏软件，没保存上时才在这一行下面写出原因。 */
+.setting > .save-mark:not(.failed) { position: absolute; width: 1px; height: 1px; min-width: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.setting > .save-mark.failed { flex: 1 0 100%; order: 9; justify-content: flex-start; }
+
+/* 下拉框、按钮：全部 32px 高。 */
+select { min-width: 150px; max-width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--hand-line-strong); border-radius: 6px; background: var(--hand-key); color: var(--hand-ink); font-size: 13px; }
+select:disabled { opacity: .6; }
+.btn { min-height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 14px; border: 1px solid var(--hand-line-strong); border-radius: 6px; background: var(--hand-key); color: var(--hand-ink); font-size: 13px; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--hand-card-back); }
+.btn:disabled { opacity: .6; }
+.btn.primary { border-color: var(--hand-seal); background: var(--hand-seal); color: var(--hand-on-seal); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--hand-seal) 88%, var(--hand-ink)); }
+.btn.danger { color: var(--state-critical); }
+.btn.link { min-height: 24px; padding: 0; border: 0; background: none; color: var(--hand-ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.btns { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 8px; }
 
 /* 开关（checkbox role=switch），各页共用。 */
-.switch { width: 32px; height: 20px; flex: none; accent-color: var(--hand-seal); }
+.switch { appearance: none; position: relative; width: 38px; height: 22px; flex: none; margin: 0; border-radius: 11px; background: color-mix(in srgb, var(--hand-ink) 38%, transparent); cursor: pointer; transition: background-color 160ms; }
+.switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform 160ms; }
+.switch:checked { background: var(--hand-seal); }
+.switch:checked::after { transform: translateX(16px); }
+.switch:disabled { opacity: .5; cursor: default; }
+html[data-motion="none"] .switch, html[data-motion="none"] .switch::after,
+html[data-reduce-motion="true"] .switch, html[data-reduce-motion="true"] .switch::after { transition: none; }
+
+/* 点开才显示的部分。 */
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after { content: ""; width: 7px; height: 7px; flex: none; margin: 0 4px; border-right: 1.5px solid var(--hand-ink-3); border-bottom: 1.5px solid var(--hand-ink-3); transform: rotate(-45deg); }
+details[open] > summary::after { transform: rotate(45deg) translate(-2px, -2px); }
+details > summary.setting { border-bottom: 0; }
+details[open] > summary.setting { border-bottom: 1px solid var(--hand-line); }
+.setting-count { flex: none; color: var(--hand-ink-3); font-size: 12px; }
+
+@media (forced-colors: active) {
+  .card, .btn, select { border-color: ButtonText; }
+  .switch { border: 1px solid ButtonText; background: Canvas; }
+  .switch::after { left: 2px; top: 2px; background: ButtonText; forced-color-adjust: none; }
+  .switch:checked { background: Highlight; forced-color-adjust: none; }
+  .switch:checked::after { background: HighlightText; }
+}
 
 /* 备份导出/导入共用的动效：转圈、画对勾、淡入。 */
 .spinner { width: var(--spinner-size, 12px); height: var(--spinner-size, 12px); border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }

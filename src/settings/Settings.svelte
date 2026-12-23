@@ -6,7 +6,7 @@
   import GeneralPage from "./GeneralPage.svelte";
   import CapturePage from "./CapturePage.svelte";
   import StoragePage from "./StoragePage.svelte";
-  import InteractionPage from "./InteractionPage.svelte";
+  import OpenPage from "./OpenPage.svelte";
   import OrganizePage from "./OrganizePage.svelte";
   import AboutPage from "./AboutPage.svelte";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
@@ -19,21 +19,31 @@
   } from "../lib/preferences";
 
   const pages: { id: SettingsPageId; icon: string }[] = [
-    { id: "general", icon: '<path d="M3.5 6h8M15.5 6h1M3.5 14h1M8.5 14h8"/><circle cx="13.5" cy="6" r="2"/><circle cx="6.5" cy="14" r="2"/>' },
-    { id: "fav", icon: '<rect x="4.75" y="2.75" width="10.5" height="14.5" rx="2"/><path d="M8 6.5h4v4H8z"/>' },
-    { id: "privacy", icon: '<path d="M10 2.75l6 2.4v4.4c0 3.6-2.6 6.3-6 7.2-3.4-.9-6-3.6-6-7.2v-4.4z"/><path d="M7.5 10l1.8 1.8 3.2-3.4"/>' },
-    { id: "data", icon: '<path d="M2.75 7L10 3.25 17.25 7 10 10.75z"/><path d="M2.75 10.5L10 14.25l7.25-3.75M2.75 14L10 17.75 17.25 14"/>' },
-    { id: "habits", icon: '<rect x="5.75" y="2.75" width="8.5" height="14.5" rx="4.25"/><path d="M10 2.75V8"/>' },
-    { id: "about", icon: '<circle cx="10" cy="10" r="7.25"/><path d="M10 9v5M10 6.3v.2"/>' },
+    { id: "general", icon: '<path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/>' },
+    { id: "open", icon: '<rect x="3" y="5" width="14" height="10" rx="2"/><path d="M6 8.5h.01M9 8.5h.01M12 8.5h.01M14.5 8.5h.01M7 12h6"/>' },
+    { id: "fav", icon: '<path d="M10 3l2.1 4.4 4.9.6-3.6 3.3.9 4.8L10 13.8l-4.3 2.3.9-4.8L3 8l4.9-.6z"/>' },
+    { id: "privacy", icon: '<path d="M10 2.5l6 2.2v4.6c0 3.8-2.5 6.6-6 8.2-3.5-1.6-6-4.4-6-8.2V4.7z"/><path d="M7.5 10l1.8 1.8 3.4-3.6"/>' },
+    { id: "data", icon: '<path d="M10 3l7 3.5-7 3.5-7-3.5zM3 10l7 3.5 7-3.5M3 13.5L10 17l7-3.5"/>' },
+    { id: "about", icon: '<circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.5h.01"/>' },
   ];
   const pageName = (id: SettingsPageId) => {
     switch (id) {
       case "general": return t("settings.general");
+      case "open": return t("settings.open");
       case "fav": return t("settings.favorites");
       case "privacy": return t("settings.privacy");
       case "data": return t("settings.data");
-      case "habits": return t("settings.habits");
       case "about": return t("settings.about");
+    }
+  };
+  const viewName = (view: StorageView) => {
+    switch (view) {
+      case "main": return "";
+      case "trash": return t("trash.title");
+      case "snapshots": return t("storage.all_snapshots");
+      case "images": return t("storage.images");
+      case "export": return t("backup.export_title");
+      case "import": return t("storage.import_title");
     }
   };
   const IDLE_MARK: SaveMarkState = { phase: "idle", message: "", error: "" };
@@ -188,6 +198,17 @@
   }
 
   function row(key: string): SaveMarkState { return saveStates[key] ?? IDLE_MARK; }
+  // 标题旁显示最近一次保存的结果。逐行保存的页面，失败写在出错的那一行；记录和数据两页整页共用一个标记。
+  let lastSaved = $state("");
+  const pageMark = $derived(page === "privacy" || page === "data");
+  const headMark = $derived.by(() => {
+    const mark = row(pageMark ? page : lastSaved);
+    return !pageMark && mark.phase === "failed" ? IDLE_MARK : mark;
+  });
+  function markAutostart(state: SaveMarkState) {
+    saveStates["general.autostart"] = state;
+    if (state.phase !== "idle") lastSaved = "general.autostart";
+  }
   function clearMarkTimer(key: string) {
     const timer = markTimers.get(key);
     if (timer !== undefined) clearTimeout(timer);
@@ -230,6 +251,7 @@
     const operation: SaveOperation = { id: ++nextOperation, key, update, message, status: "pending" };
     operations.push(operation);
     latestByKey.set(key, operation.id);
+    lastSaved = key;
     clearMarkTimer(key);
     saveStates[key] = { phase: "saving", message, error: "" };
     recomputeSettings();
@@ -245,7 +267,6 @@
 
   const saveCapture = (update: SettingsUpdate, message: string) => save("privacy", update, message);
   const saveStorage = (update: SettingsUpdate, message: string) => save("data", update, message);
-  const saveInteraction = (key: string, update: SettingsUpdate, message: string) => save(key, update, message);
 
   onMount(async () => {
     try {
@@ -270,6 +291,10 @@
     }).catch(() => {});
     return () => { disposed = true; stop?.(); };
   });
+  // 内容滚上去之后，标题下面才画一条线。
+  let scrolled = $state(false);
+  $effect(() => { void page; void storageView; scrolled = false; });
+
   onDestroy(() => { for (const key of markTimers.keys()) clearMarkTimer(key); });
 </script>
 
@@ -277,9 +302,10 @@
 
 <section class="settings" aria-label={t("app.title.settings")}>
   <nav class="nav" aria-label={t("settings.title")}>
-    <div class="nav-brand"><span class="nav-mark">拈</span><span><strong>{t("app.name")}</strong><small>{t("app.slogan")}</small></span></div>
+    <div class="nav-brand"><span class="nav-mark" aria-hidden="true">拈</span><strong>{t("app.name")}</strong></div>
     <div class="nav-pages">
-      {#each pages as entry}
+      {#each pages as entry (entry.id)}
+        {#if entry.id === "about"}<hr />{/if}
         <button type="button" data-page={entry.id} class:active={page === entry.id} aria-current={page === entry.id ? "page" : undefined} onclick={() => show(entry.id)}>
           <svg viewBox="0 0 20 20" aria-hidden="true">{@html entry.icon}</svg><span>{pageName(entry.id)}</span>
           {#if entry.id === "about" && update?.show_dot}<i class="update-dot" data-update-dot role="img" aria-label={t("settings.update_dot")}></i>{/if}
@@ -290,9 +316,15 @@
   </nav>
 
   <main class="main" data-settings-page data-page={page} data-storage-view={storageView} data-settings-loading={loading ? "true" : "false"}>
-    <header class="main-head">
-      <h1>{pageName(page)}</h1>
-      {#if page === "privacy" || page === "data" || page === "fav"}<div data-save-row={page}><SaveMark state={row(page)} /></div>{/if}
+    <header class="main-head" class:scrolled>
+      <div class="head-inner">
+        <h1>
+          {#if page === "data" && storageView !== "main"}
+            <button type="button" class="back" onclick={() => { storageView = "main"; }}>{pageName(page)}</button><span class="crumb-mark" aria-hidden="true">›</span>{viewName(storageView)}
+          {:else}{pageName(page)}{/if}
+        </h1>
+        <div data-save-row={pageMark ? page : undefined} data-head-mark aria-hidden={pageMark ? undefined : "true"}><SaveMark state={headMark} /></div>
+      </div>
     </header>
     {#if showBanner}
       <div class="update-banner" data-update-banner role="status">
@@ -305,17 +337,17 @@
     {/if}
     {#if loading}<p class="load-status" role="status">{t("common.reading")}</p>{/if}
     {#if loadError}<p class="load-error" role="alert">{loadError}</p>{/if}
-    <div class="content" data-settings-scroll>
+    <div class="content" data-settings-scroll onscroll={(event) => { scrolled = event.currentTarget.scrollTop > 0; }}>
       {#if page === "general"}
-        <GeneralPage {language} {hotkey} {winV} {interaction} {preferences} {systemReduced} {recordHotkey} {hotkeyRequest} onRecordHotkeyConsumed={() => { recordHotkey = false; hotkeyRequest = undefined; }} disabled={loading} onsave={save} saveState={row} />
+        <GeneralPage {language} {preferences} {systemReduced} disabled={loading} onsave={save} saveState={row} onautostart={markAutostart} />
+      {:else if page === "open"}
+        <OpenPage {hotkey} {winV} {interaction} {reuseToTop} {recordHotkey} {hotkeyRequest} onRecordHotkeyConsumed={() => { recordHotkey = false; hotkeyRequest = undefined; }} disabled={loading} onsave={save} saveState={row} />
       {:else if page === "privacy"}
         <CapturePage {capture} disabled={loading} onsave={saveCapture} />
       {:else if page === "data"}
         <StoragePage maxMb={snapshotMaxMb} {cleanup} disabled={loading} onsave={saveStorage} bind:view={storageView} />
       {:else if page === "fav"}
         <OrganizePage disabled={loading} />
-      {:else if page === "habits"}
-        <InteractionPage {interaction} {reuseToTop} disabled={loading} onsave={saveInteraction} saveState={row} />
       {:else}
         <AboutPage {guide} {update} disabled={loading} onsave={save} saveState={row} openRecovery={aboutGuideOpen} onopenguide={openAboutGuide} dealPending={aboutGuideDealPending} ondeal={dealAboutGuide} />
       {/if}
@@ -324,18 +356,20 @@
 </section>
 
 <style>
-  .settings { width: 100%; height: 100%; display: grid; grid-template-columns: 184px minmax(0, 1fr); overflow: hidden; border: 1px solid var(--hand-line-strong); border-radius: 8px; background: var(--hand-paper); color: var(--hand-ink); }
-  .nav { min-height: 0; display: flex; flex-direction: column; padding: 20px 12px 16px; border-right: 1px solid var(--hand-line); background: var(--hand-card-back); }
-  .nav-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; padding: 0 8px 20px; border-bottom: 1px solid var(--hand-line); }
-  .nav-mark { width: 32px; height: 32px; display: grid; place-items: center; flex: none; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 20px var(--font-display); }
-  .nav-brand > span:last-child { min-width: 0; display: grid; gap: 4px; }
-  .nav-brand strong { font: 600 20px var(--font-display); letter-spacing: .08em; }
-  .nav-brand small { color: var(--hand-ink-2); font-size: 12px; line-height: 1.4; text-wrap: balance; }
-  .nav-pages { display: grid; gap: 8px; }
-  .nav-pages > button { min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--hand-ink-2); text-align: left; font-size: 13px; box-shadow: none; }
-  .nav-pages > button:hover { border-color: var(--hand-line); background: var(--hand-paper); }
-  .nav-pages > button.active { border-color: var(--hand-line-strong); border-left: 4px solid var(--hand-seal); background: var(--hand-card); color: var(--hand-ink); font-weight: 600; box-shadow: var(--hand-row-shadow); }
-  .nav-pages svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .settings { width: 100%; height: 100%; display: grid; grid-template-columns: 176px minmax(0, 1fr); overflow: hidden; border: 1px solid var(--hand-line-strong); border-radius: 8px; background: var(--hand-paper); color: var(--hand-ink); }
+  .nav { min-height: 0; display: flex; flex-direction: column; overflow-y: auto; padding: 20px 10px 14px; border-right: 1px solid var(--hand-line); background: var(--hand-card-back); scrollbar-width: thin; }
+  .nav-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 18px; }
+  .nav-mark { width: 28px; height: 28px; display: grid; place-items: center; flex: none; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 15px var(--font-display); }
+  .nav-brand strong { font: 600 20px var(--font-display); letter-spacing: .06em; }
+  .nav-pages { display: grid; gap: 2px; }
+  .nav-pages hr { width: calc(100% - 20px); margin: 6px 10px; border: 0; border-top: 1px solid var(--hand-line); }
+  .nav-pages > button { min-height: 36px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--hand-ink-2); text-align: left; font-size: 13px; line-height: 1.3; }
+  .nav-pages > button > span { min-width: 0; }
+  .nav-pages > button:hover { background: color-mix(in srgb, var(--hand-card) 55%, transparent); }
+  .nav-pages > button.active { background: var(--hand-card); color: var(--hand-ink); font-weight: 600; box-shadow: var(--hand-row-shadow); }
+  .nav-pages > button.active svg { color: var(--hand-seal); }
+  .nav-pages > button:focus-visible { outline-offset: -2px; }
+  .nav-pages svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .nav-pages > button { position: relative; }
   /* 新版本提示点：琥珀色（--update），配一圈缓慢的呼吸光晕；关闭动画或系统减少动画时只保留静止的点。 */
   .update-dot { width: 7px; height: 7px; margin-left: auto; flex: none; border-radius: 50%; background: var(--update); animation: update-breathe 2.8s ease-in-out infinite; }
@@ -344,26 +378,27 @@
     50% { opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--update) 22%, transparent); }
   }
   :global(html[data-motion="none"]) .update-dot, :global(html[data-reduce-motion="true"]) .update-dot { animation: none; opacity: 1; }
-  .update-banner { flex: none; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 24px; border-bottom: 1px solid var(--hand-line); background: var(--update-bg); color: var(--update); font-size: 13px; }
+  .update-banner { flex: none; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 28px; border-bottom: 1px solid var(--hand-line); background: var(--update-bg); color: var(--update); font-size: 13px; }
   .update-banner > span { font-weight: 600; }
   .banner-link { min-height: 24px; padding: 0 4px; border: 0; background: transparent; color: inherit; font-size: 13px; text-decoration: underline; box-shadow: none; }
   .banner-close { width: 24px; height: 24px; margin-left: auto; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: inherit; box-shadow: none; }
   .banner-close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
   .banner-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-  .nav-foot { margin-top: auto; padding: 16px 8px 0; border-top: 1px solid var(--hand-line); color: var(--hand-ink-2); font-size: 12px; line-height: 1.6; }
-  .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--hand-paper); }
-  .main-head { min-height: 64px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 24px; border-bottom: 1px solid var(--hand-line); }
+  .nav-foot { margin-top: auto; padding: 16px 10px 0; color: var(--hand-ink-3); font-size: 12px; line-height: 1.5; }
+  .main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--hand-paper); }
+  .main-head { flex: none; padding: 0 28px; border-bottom: 1px solid transparent; }
+  .main-head.scrolled { border-bottom-color: var(--hand-line); }
+  .head-inner { min-height: 60px; max-width: 700px; display: flex; align-items: center; gap: 12px; margin: 0 auto; }
   .main-head h1 { margin: 0; color: var(--hand-ink); font: 600 20px var(--font-ui); }
-  .content { flex: 1; min-height: 0; overflow: auto; padding: 24px; }
-  .load-status, .load-error { flex: none; margin: 0; padding: 12px 24px; border-bottom: 1px solid var(--hand-line); font-size: 13px; line-height: 1.6; }
+  .back { padding: 0; border: 0; background: none; color: var(--hand-ink-3); font-weight: 400; }
+  .back:hover { color: var(--hand-ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+  .crumb-mark { margin: 0 8px; color: var(--hand-ink-3); font-weight: 400; }
+  .content { flex: 1; min-height: 0; overflow: auto; padding: 4px 28px 32px; }
+  .load-status, .load-error { flex: none; margin: 0; padding: 10px 28px; font-size: 13px; line-height: 1.6; }
   .load-status { color: var(--hand-ink-2); }
   .load-error { background: var(--state-critical-bg); color: var(--state-critical); }
-  @media (max-width: 1000px) {
-    .settings { grid-template-columns: 168px minmax(0, 1fr); }
-    .content { padding: 20px; }
-  }
-  @media (max-width: 720px) {
-    .main-head, .content, .load-status, .load-error { padding-left: 16px; padding-right: 16px; }
+  @media (max-width: 800px) {
+    .main-head, .content, .load-status, .load-error { padding-left: 20px; padding-right: 20px; }
   }
   @media (forced-colors: active) {
     .nav-pages > button.active { outline: 2px solid Highlight; outline-offset: -2px; }

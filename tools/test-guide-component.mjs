@@ -103,7 +103,7 @@ before(async () => {
   const debugPort = await freePort();
   const ipcPath = resolve(root, "tools/guideTestIpc.mjs").replace(/\\/g, "/");
   vite = await createServer({
-    configFile: false, root, plugins: [svelte()], clearScreen: false, logLevel: "error",
+    configFile: false, root, plugins: [svelte()], clearScreen: false, logLevel: "error", cacheDir: join(temporary, "vite"),
     resolve: { alias: [
       { find: "@tauri-apps/api/core", replacement: ipcPath },
       { find: "@tauri-apps/api/event", replacement: ipcPath },

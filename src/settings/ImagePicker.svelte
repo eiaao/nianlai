@@ -5,6 +5,7 @@
   import * as ipc from "../lib/ipc";
   import type { ImageItem } from "../lib/ipc";
   import { message, shortTime, size } from "./format";
+  import { lazyThumb } from "./thumbs";
 
   let { disabled, onchange }: { disabled: boolean; onchange: () => void } = $props();
 
@@ -38,31 +39,6 @@
     }
   }
   onMount(() => { void load(); });
-
-  // 缩略图滚到视野里才取，一次只取几张，避免一开页面就解码几百张图。
-  const queue: number[] = [];
-  let running = 0;
-  function pump() {
-    while (running < 3 && queue.length) {
-      const id = queue.shift()!;
-      running += 1;
-      ipc.getThumbnail(id)
-        .then((url) => { thumbs[id] = url; })
-        .catch(() => { thumbs[id] = null; })
-        .finally(() => { running -= 1; pump(); });
-    }
-  }
-  function lazy(node: HTMLElement, id: number) {
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting) && !(id in thumbs) && !queue.includes(id)) {
-        queue.push(id);
-        pump();
-        observer.disconnect();
-      }
-    }, { rootMargin: "120px" });
-    observer.observe(node);
-    return { destroy: () => observer.disconnect() };
-  }
 
   function toggle(item: ImageItem, event: MouseEvent) {
     if (item.favorite) return;
@@ -100,15 +76,15 @@
   }
 </script>
 
-<div><p class="page-intro">{t("images.intro")}</p></div>
+<p class="page-intro">{t("images.intro")}</p>
 
 <div class="card picker">
   <div class="toolbar">
     <label>{t("images.sort")} <select bind:value={order}><option value="size">{t("images.largest")}</option><option value="time">{t("images.newest")}</option></select></label>
     <label>{t("images.range")} <select bind:value={range}><option value="all">{t("images.any_time")}</option><option value="30">{t("storage.older", { count: 30 })}</option><option value="90">{t("storage.older", { count: 90 })}</option></select></label>
     <span class="grow"></span>
-    <button type="button" disabled={busy || !shown.length} onclick={() => { selected = new Set(shown.filter((item) => !item.favorite).map((item) => item.id)); }}>{t("images.select_all")}</button>
-    <button type="button" disabled={busy || !selected.size} onclick={() => { selected = new Set(); }}>{t("stack.clear")}</button>
+    <button type="button" class="btn" disabled={busy || !shown.length} onclick={() => { selected = new Set(shown.filter((item) => !item.favorite).map((item) => item.id)); }}>{t("images.select_all")}</button>
+    <button type="button" class="btn" disabled={busy || !selected.size} onclick={() => { selected = new Set(); }}>{t("stack.clear")}</button>
   </div>
   {#if error}<p class="note error">{error}</p>{/if}
   {#if items === null}
@@ -120,7 +96,7 @@
       {#each shown as item (item.id)}
         <button type="button" class="thumb" class:on={selected.has(item.id)} class:fav={item.favorite} role="option" aria-selected={selected.has(item.id)}
           disabled={busy || disabled || item.favorite} title={item.favorite ? t("images.favorite_kept") : `${size(item.bytes)} · ${shortTime(item.copied_ms)}`}
-          use:lazy={item.id} onclick={(event) => toggle(item, event)}>
+          use:lazyThumb={{ id: item.id, done: (url) => { thumbs[item.id] = url; } }} onclick={(event) => toggle(item, event)}>
           {#if thumbs[item.id]}<img src={thumbs[item.id]} alt="" />{:else if thumbs[item.id] === null}<span class="broken">{t("images.no_preview")}</span>{/if}
           {#if !item.favorite}<b>{selected.has(item.id) ? "✓" : ""}</b>{/if}
           <span class="label">{item.favorite ? `★ ${t("panel.favorites")}` : `${size(item.bytes)} · ${shortTime(item.copied_ms)}`}</span>
@@ -131,16 +107,16 @@
   <div class="toolbar foot">
     <span>{notice || (picked.length ? `${t("images.selected", { count: picked.length })} · ${size(pickedBytes)}` : t("storage.image_count", { count: shown.length }))}</span>
     <span class="grow"></span>
-    <button type="button" class="primary" disabled={busy || disabled || !picked.length} onclick={trash}>{busy ? t("images.moving") : t("menu.trash")}</button>
+    <button type="button" class="btn primary" disabled={busy || disabled || !picked.length} onclick={trash}>{busy ? t("images.moving") : t("menu.trash")}</button>
   </div>
 </div>
 
 <style>
   .picker { display: flex; flex-direction: column; }
-  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--settings-line); color: var(--settings-muted); font-size: 12px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--settings-line); color: var(--settings-muted); font-size: 12px; }
   .toolbar.foot { border-top: 1px solid var(--settings-line); border-bottom: 0; }
   .toolbar label { display: flex; align-items: center; gap: 6px; }
-  .toolbar select { min-width: 0; min-height: 28px; }
+  .toolbar select { min-width: 0; }
   .grow { flex: 1; }
   .note { margin: 0; padding: 14px 16px; color: var(--settings-muted); font-size: 12px; }
   .note.error { color: var(--state-critical); }
@@ -152,9 +128,6 @@
   .thumb b { position: absolute; right: 4px; top: 4px; width: 15px; height: 15px; display: grid; place-items: center; border: 1px solid var(--settings-line); border-radius: var(--radius-sm); background: var(--settings-card); color: var(--settings-accent); font-size: 12px; }
   .thumb .label { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; background: color-mix(in srgb, var(--settings-card) 82%, transparent); color: var(--settings-text); font: 12px var(--font-mono); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .broken { position: absolute; inset: 0; display: grid; place-items: center; color: var(--settings-muted); font-size: 12px; }
-  button { min-height: 28px; padding: 3px 12px; border: 1px solid var(--settings-line); border-radius: var(--radius-sm); background: var(--settings-selected); font-size: 12px; }
-  button.primary { border-color: var(--settings-accent); color: var(--settings-accent); font-weight: 600; }
-  button:disabled { opacity: .6; }
   .thumb:disabled { opacity: 1; }
   .thumb.fav:disabled { opacity: .45; }
 </style>

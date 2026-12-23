@@ -14,6 +14,8 @@
     saveState: SaveMarkState;
   } = $props();
 
+  // 行里有时还有一个按钮；写明 id，点名字才总是切换开关。
+  const id = $props.id();
   let runtime = $state<WinVStatus | null>(null);
   let restarting = $state(false);
   let confirming = $state(false);
@@ -51,14 +53,14 @@
   });
 </script>
 
-<div class="card setting" data-save-row="general.win-v">
+<label class="setting" for={id} data-save-row="open.win-v">
   <span class="setting-copy"><strong>{t("winv.title")}</strong><small data-win-v-status={status}>{hint}</small>
     {#if confirming}<small>{t("winv.confirm_hint")}</small>{/if}
     {#if error}<small class="error">{error}</small>{/if}</span>
   <SaveMark state={saveState} />
   {#if needsRestart}
-    <button type="button" data-action="restart-explorer" disabled={disabled || restarting} onclick={restart}>{restarting ? t("winv.restarting") : confirming ? t("winv.confirm") : t("winv.restart")}</button>
+    <button type="button" class="btn" data-action="restart-explorer" disabled={disabled || restarting} onclick={restart}>{restarting ? t("winv.restarting") : confirming ? t("winv.confirm") : t("winv.restart")}</button>
   {/if}
-  <input class="switch" type="checkbox" role="switch" data-setting="win-v" aria-label={t("winv.title")} checked={enabled} {disabled}
+  <input {id} class="switch" type="checkbox" role="switch" data-setting="win-v" aria-label={t("winv.title")} checked={enabled} {disabled}
     onchange={(event) => { void toggle(event.currentTarget.checked); }} />
-</div>
+</label>

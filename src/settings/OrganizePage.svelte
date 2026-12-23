@@ -1,7 +1,7 @@
 <script lang="ts">
   import { keyLabel, primary } from "../lib/platform";
   // 收藏：真实收藏顺序（E03）、标题和备注（E04）。读取与结构操作共用一个队列，
-  // 每张牌的草稿由 FavoriteCard 各自串行保存；移出与撤销只调用既有收藏 IPC。
+  // 每条的草稿由 FavoriteRow 各自串行保存；移出与撤销只调用既有收藏 IPC。
   import { onMount, tick } from "svelte";
   import { flip } from "svelte/animate";
   import { t } from "../lib/i18n.svelte";
@@ -10,7 +10,7 @@
   import { reducedMotion } from "../lib/preferences";
   import { cardKind, imageSize } from "../lib/cards";
   import { message } from "./format";
-  import FavoriteCard from "./FavoriteCard.svelte";
+  import FavoriteRow from "./FavoriteRow.svelte";
 
   let { disabled }: { disabled: boolean } = $props();
 
@@ -26,10 +26,12 @@
   let orderPhase = $state<"idle" | "saving" | "saved" | "failed">("idle");
   let orderTimer: ReturnType<typeof setTimeout> | undefined;
   let undo = $state<UndoState | null>(null);
-  let cards = $state<Record<number, FavoriteCard | null | undefined>>({});
-  let openCards = $state<Record<number, boolean>>({});
-  let busyCards = $state<Record<number, boolean>>({});
-  let grid = $state<HTMLOListElement>();
+  let rows = $state<Record<number, FavoriteRow | null | undefined>>({});
+  let openRows = $state<Record<number, boolean>>({});
+  let busyRows = $state<Record<number, boolean>>({});
+  let list = $state<HTMLOListElement>();
+  let undoHover = $state(false);
+  let undoFocus = $state(false);
   let undoButton = $state<HTMLButtonElement>();
   let emptyState = $state<HTMLParagraphElement>();
   let drag = $state<DragState | null>(null);
@@ -37,7 +39,7 @@
   let disposed = false;
   let structural: Promise<void> = Promise.resolve();
 
-  const liveCards = () => Object.values(cards).filter((card): card is FavoriteCard => !!card);
+  const liveRows = () => Object.values(rows).filter((row): row is FavoriteRow => !!row);
 
   function serialize(operation: () => Promise<void>) {
     const run = async () => {
@@ -67,7 +69,7 @@
     disposed = false;
     void serialize(load);
     const refresh = () => {
-      if (!drag && !liveCards().some((card) => card.isOpen())) void serialize(load);
+      if (!drag && !liveRows().some((row) => row.isOpen())) void serialize(load);
     };
     window.addEventListener("focus", refresh);
     return () => {
@@ -88,12 +90,12 @@
     if (items) items = items.map((entry) => entry.id === updated.id ? updated : entry);
   }
 
-  function flipped(id: number, value: boolean) {
-    openCards[id] = value;
+  function opened(id: number, value: boolean) {
+    openRows[id] = value;
   }
 
   async function flushDrafts() {
-    const results = await Promise.all(liveCards().map((card) => card.flush()));
+    const results = await Promise.all(liveRows().map((row) => row.flush()));
     return results.every(Boolean);
   }
 
@@ -141,7 +143,7 @@
       next.splice(to, 0, ...next.splice(from, 1));
       items = next;
       await tick();
-      grid?.querySelector<HTMLElement>(`[data-id="${id}"] [data-favorite-front]`)?.focus();
+      list?.querySelector<HTMLElement>(`[data-id="${id}"] [data-favorite-front]`)?.focus();
       await commitOrder(next, before);
     });
   }
@@ -154,12 +156,12 @@
       event.preventDefault();
       const at = items.findIndex((entry) => entry.id === id) + (event.key === "ArrowUp" ? -1 : 1);
       const target = items[at];
-      if (target) grid?.querySelector<HTMLElement>(`[data-id="${target.id}"] [data-favorite-front]`)?.focus();
+      if (target) list?.querySelector<HTMLElement>(`[data-id="${target.id}"] [data-favorite-front]`)?.focus();
     }
   }
 
   function startDrag(event: PointerEvent, id: number) {
-    if (event.button !== 0 || disabled || memberBusy || !items || !grid || drag) return;
+    if (event.button !== 0 || disabled || memberBusy || !items || !list || drag) return;
     event.preventDefault();
     const front = event.currentTarget as HTMLElement;
     front.setPointerCapture?.(event.pointerId);
@@ -178,13 +180,17 @@
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
     drag.moved = true;
     const target = document.elementsFromPoint(event.clientX, event.clientY)
-      .map((node) => node.closest<HTMLElement>("[data-favorite-card][data-id]"))
+      .map((node) => node.closest<HTMLElement>("[data-favorite-row][data-id]"))
       .find((node) => node && Number(node.dataset.id) !== drag!.id);
     const targetId = Number(target?.dataset.id);
     if (!targetId) return;
     const from = items.findIndex((entry) => entry.id === drag!.id);
     const to = items.findIndex((entry) => entry.id === targetId);
     if (from < 0 || to < 0 || from === to) return;
+    // 换过去之后指针要落在自己这一行里才换：有的行正展开着、比别的高，否则会来回跳。
+    const box = target!.getBoundingClientRect();
+    const height = list?.querySelector(`[data-id="${drag.id}"]`)?.getBoundingClientRect().height ?? drag.height;
+    if (from < to ? event.clientY < box.bottom - height : event.clientY > box.top + height) return;
     const next = [...items];
     next.splice(to, 0, ...next.splice(from, 1));
     items = next;
@@ -195,7 +201,7 @@
     const finished = drag;
     drag = null;
     if (!finished.moved) {
-      void cards[finished.id]?.open();
+      void rows[finished.id]?.toggle();
       return;
     }
     void serialize(async () => {
@@ -208,14 +214,14 @@
   }
 
   function remove(id: number) {
-    if (disabled || memberBusy || busyCards[id] || !items?.some((item) => item.id === id)) return;
+    if (disabled || memberBusy || busyRows[id] || !items?.some((item) => item.id === id)) return;
     if (drag) {
       orderPhase = "failed";
       orderError = t("favorites.finish_drag");
       return;
     }
-    // 从点击同步锁牌，之后 flush、reorder、setFavorite 的任何在途窗口都不接受晚到编辑。
-    busyCards[id] = true;
+    // 从点击起锁住这一条，之后 flush、reorder、setFavorite 的任何在途窗口都不接受晚到编辑。
+    busyRows[id] = true;
     memberBusy = true;
     void serialize(async () => {
       let removed = false;
@@ -228,15 +234,15 @@
         await ipc.setFavorite(id, false);
         const item = items.find((entry) => entry.id === id);
         if (!item) throw new Error(t("err.item_gone"));
-        openCards[id] = false;
+        openRows[id] = false;
         items = items.filter((entry) => entry.id !== id);
         undo = { item, ids, error: "", busy: false };
         orderPhase = "idle";
         removed = true;
-        delete busyCards[id];
+        delete busyRows[id];
         memberBusy = false;
         await tick();
-        const nextFront = grid?.querySelector<HTMLElement>("[data-favorite-front]");
+        const nextFront = list?.querySelector<HTMLElement>("[data-favorite-front]");
         if (nextFront) nextFront.focus();
         else if (undoButton) undoButton.focus();
         else emptyState?.focus();
@@ -245,10 +251,18 @@
         orderError = `${t("err.favorite")} · ${message(value)}`;
       } finally {
         memberBusy = false;
-        if (!removed) busyCards[id] = false;
+        if (!removed) busyRows[id] = false;
       }
     });
   }
+
+  // 移出提示过 8 秒自己收起；指着它、焦点在它上面、正在撤销或没撤销成时留着。
+  $effect(() => {
+    if (!undo) { undoHover = false; undoFocus = false; return; }
+    if (undo.busy || undo.error || undoHover || undoFocus) return;
+    const timer = setTimeout(() => { undo = null; }, 8000);
+    return () => clearTimeout(timer);
+  });
 
   function restore() {
     const snapshot = undo;
@@ -274,7 +288,7 @@
           undo = null;
           orderSaved();
           await tick();
-          grid?.querySelector<HTMLElement>(`[data-id="${snapshot.item.id}"] [data-favorite-front]`)?.focus();
+          list?.querySelector<HTMLElement>(`[data-id="${snapshot.item.id}"] [data-favorite-front]`)?.focus();
         } catch (value) {
           // 收藏可能已经恢复、顺序可能仍在末尾；重读真实状态，不能把快照当成事实。
           await reloadMembers(items ?? []);
@@ -290,23 +304,7 @@
 
 <svelte:window onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} />
 
-<section class="page favorite-page">
-  <div class="favorite-heading">
-    <div><h2>{t("panel.favorites")}</h2><p class="page-intro">{t("favorites.intro")}</p></div>
-    <span class="order-status" data-order-status data-phase={orderPhase} role={orderPhase === "failed" ? "alert" : "status"}>
-      {#if orderPhase === "saving"}{t("common.saving")}{:else if orderPhase === "saved"}✓ {t("common.saved")}{:else if orderPhase === "failed"}{orderError}{/if}
-    </span>
-  </div>
-
-  <div class="favorite-help"><span>{t("favorites.help_drag")}</span><span>{t("favorites.help_edit")}</span><span>{t("favorites.help_keys", { up: keyLabel("Alt+↑"), down: keyLabel("Alt+↓") })}</span></div>
-
-  {#if undo}
-    <div class="undo" class:failed={!!undo.error} data-favorite-undo role={undo.error ? "alert" : "status"}>
-      <span>{undo.error || `${t("favorites.removed")} ·`}</span>
-      <button type="button" bind:this={undoButton} data-action="undo-favorite" disabled={undo.busy || memberBusy || !!drag} onclick={restore}>{t("common.undo")}</button>
-    </div>
-  {/if}
-
+<section class="page favorite-page" class:with-undo={!!undo} aria-label={t("panel.favorites")}>
   {#if loadError}<p class="load-error" role="alert">{loadError}</p>{/if}
   {#if orderError && orderPhase !== "failed"}<p class="load-error" role="alert">{orderError}</p>{/if}
   {#if items === null}
@@ -314,74 +312,93 @@
   {:else if !items.length}
     <p class="empty" data-favorite-empty bind:this={emptyState} tabindex="-1">{t("panel.no_favorites", { key: keyLabel("Ctrl+D") })}</p>
   {:else}
-    <ol class="favorite-grid" data-favorite-grid bind:this={grid} aria-label={t("panel.favorites")} aria-busy={memberBusy} class:dragging={!!drag?.moved}>
-      {#each items as item, index (item.id)}
-        <li
-          data-favorite-card
-          data-id={item.id}
-          data-kind={cardKind(item)}
-          data-flipped={openCards[item.id] ? "true" : "false"}
-          aria-posinset={index + 1}
-          aria-setsize={items.length}
-          class:drag-source={drag?.id === item.id && drag.moved}
-          animate:flip={{ duration: drag || reducedMotion() || document.documentElement.dataset.motion === "none" ? 0 : 200 }}
-        >
-          <FavoriteCard
-            bind:this={cards[item.id]}
-            {item} {index} {disabled}
-            dragging={drag?.id === item.id && drag.moved}
-            busy={!!busyCards[item.id]}
-            structureDisabled={!!drag || memberBusy}
-            onsaved={savedLabel}
-            onremove={remove}
-            onflip={flipped}
-            onfrontkey={frontKey}
-            onstartdrag={startDrag}
-          />
-        </li>
-      {/each}
-    </ol>
+    <div class="group">
+      <div class="group-title">
+        <h2>{t("favorites.help_drag")}</h2>
+        <em class="order-status" data-order-status data-phase={orderPhase} role={orderPhase === "failed" ? "alert" : "status"}>
+          {#if orderPhase === "saving"}{t("common.saving")}{:else if orderPhase === "saved"}✓ {t("common.saved")}{:else if orderPhase === "failed"}{orderError}{:else}{t("common.items", { count: items.length })}{/if}
+        </em>
+      </div>
+      <ol class="card" data-favorite-list bind:this={list} aria-label={t("panel.favorites")} aria-busy={memberBusy} class:dragging={!!drag?.moved}>
+        {#each items as item, index (item.id)}
+          <li
+            data-favorite-row
+            data-id={item.id}
+            data-kind={cardKind(item)}
+            data-open={openRows[item.id] ? "true" : "false"}
+            aria-posinset={index + 1}
+            aria-setsize={items.length}
+            class:drag-source={drag?.id === item.id && drag.moved}
+            animate:flip={{ duration: drag || reducedMotion() || document.documentElement.dataset.motion === "none" ? 0 : 200 }}
+          >
+            <FavoriteRow
+              bind:this={rows[item.id]}
+              {item} {index} {disabled}
+              dragging={drag?.id === item.id && drag.moved}
+              busy={!!busyRows[item.id]}
+              structureDisabled={!!drag || memberBusy}
+              onsaved={savedLabel}
+              onremove={remove}
+              onopen={opened}
+              onfrontkey={frontKey}
+              onstartdrag={startDrag}
+            />
+          </li>
+        {/each}
+      </ol>
+    </div>
+    <p class="footnote">{t("favorites.intro")} {t("favorites.help_keys", { up: keyLabel("Alt+↑"), down: keyLabel("Alt+↓") })}</p>
   {/if}
-  <p class="favorite-rule">{t("favorites.rule")}</p>
 </section>
+
+{#if undo}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="undo" class:failed={!!undo.error} data-favorite-undo role={undo.error ? "alert" : "status"}
+    onpointerenter={() => { undoHover = true; }} onpointerleave={() => { undoHover = false; }}
+    onfocusin={() => { undoFocus = true; }} onfocusout={() => { undoFocus = false; }}>
+    <span class="undo-text">{undo.error || t("favorites.removed")}</span>
+    {#if !undo.error}<span class="undo-name">{undo.item.title || original(undo.item)}</span>{/if}
+    <button type="button" bind:this={undoButton} data-action="undo-favorite" disabled={undo.busy || memberBusy || !!drag} onclick={restore}>{t("common.undo")}</button>
+  </div>
+{/if}
 
 {#if drag?.moved}
   {@const item = items?.find((entry) => entry.id === drag?.id)}
   {#if item}
     <div class="drag-ghost" aria-hidden="true" style={`transform:translate(${drag.x - drag.grabX}px,${drag.y - drag.grabY}px);width:${drag.width}px;height:${drag.height}px`}>
-      <span>{(items?.findIndex((entry) => entry.id === item.id) ?? -1) + 1}</span><strong>{item.title || original(item)}</strong><small>{t("favorites.drop")}</small>
+      <span>{(items?.findIndex((entry) => entry.id === item.id) ?? -1) + 1}</span><strong>{item.title || original(item)}</strong>
     </div>
   {/if}
 {/if}
 
 <style>
   .favorite-page { gap: 16px; }
-  .favorite-heading { display: flex; align-items: start; gap: 16px; }
-  .favorite-heading > div { min-width: 0; }
-  .order-status { max-width: 280px; margin-left: auto; padding-top: 4px; color: var(--hand-ink-2); font-size: 12px; line-height: 1.6; text-align: right; }
   .order-status[data-phase="saved"] { color: var(--state-success); }
-  .order-status[data-phase="failed"] { color: var(--state-critical); text-align: left; }
-  .favorite-help { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--hand-ink-2); font-size: 12px; line-height: 20px; }
-  .favorite-help span + span::before { content: "·"; margin-right: 16px; }
-  .favorite-grid { display: grid; grid-template-columns: repeat(4, minmax(136px, 1fr)); gap: 16px; margin: 0; padding: 4px; list-style: none; }
-  .favorite-grid.dragging { user-select: none; cursor: grabbing; }
-  .favorite-grid > li { min-width: 0; }
-  .favorite-grid > li.drag-source { outline: 1px dashed var(--hand-seal); outline-offset: 4px; border-radius: 8px; }
-  .favorite-grid > li.drag-source :global(.favorite-card) { opacity: .25; }
+  .order-status[data-phase="failed"] { color: var(--state-critical); }
+  ol { margin: 0; padding: 0; list-style: none; }
+  ol.dragging { user-select: none; cursor: grabbing; }
+  li { border-bottom: 1px solid var(--hand-line); }
+  li:last-child { border-bottom: 0; }
+  li.drag-source { background: var(--hand-card-back); }
+  li.drag-source > :global(*) { opacity: .25; }
   .empty, .load-error { margin: 0; padding: 24px; border: 1px solid var(--hand-line); border-radius: 8px; background: var(--hand-card); color: var(--hand-ink-2); font-size: 13px; line-height: 1.7; }
   .load-error { border-color: var(--state-critical); color: var(--state-critical); }
-  .favorite-rule { margin: 0; color: var(--hand-ink-2); font-size: 12px; line-height: 1.7; }
-  .undo { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 32px; padding: 4px 4px 4px 12px; border-radius: 4px; background: var(--hand-ink); color: var(--hand-paper); font-size: 12px; }
-  .undo.failed { background: var(--state-critical-bg); color: var(--state-critical); outline: 1px solid var(--state-critical); }
-  .undo button { min-height: 24px; padding: 0 8px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; font-size: 12px; }
-  .drag-ghost { position: fixed; left: 0; top: 0; z-index: 100; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--hand-seal); border-radius: 8px; background: var(--hand-card); box-shadow: var(--hand-lift); pointer-events: none; transform-origin: center; }
-  .drag-ghost > span { width: 24px; height: 24px; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 15px/24px var(--font-ui); text-align: center; }
-  .drag-ghost strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-  .drag-ghost small { margin-top: auto; color: var(--hand-ink-2); font-size: 12px; }
-  @media (max-width: 1100px) { .favorite-grid { grid-template-columns: repeat(3, minmax(136px, 1fr)); } }
-  @media (max-width: 900px) { .favorite-grid { grid-template-columns: repeat(2, minmax(136px, 1fr)); } }
+  /* 浮在窗口底部，不挤动列表；页尾留出同样的高度，滚到底时不会被挡住。 */
+  .with-undo { padding-bottom: 48px; }
+  .undo { position: absolute; left: 50%; bottom: 20px; z-index: 50; display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(460px, calc(100% - 40px)); min-height: 44px; padding: 6px 8px 6px 16px; border-radius: 8px; background: var(--hand-card); box-shadow: var(--hand-lift); color: var(--hand-ink); font-size: 13px; line-height: 1.5; transform: translateX(-50%); animation: undo-in 180ms ease-out; }
+  .undo-text { flex: none; }
+  .undo-name { min-width: 0; overflow: hidden; color: var(--hand-ink-3); text-overflow: ellipsis; white-space: nowrap; }
+  .undo.failed .undo-text { min-width: 0; flex: 0 1 auto; color: var(--state-critical); overflow-wrap: anywhere; }
+  .undo button { min-height: 32px; flex: none; margin-left: 8px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--hand-seal); font-size: 13px; font-weight: 600; }
+  .undo button:hover:not(:disabled) { background: var(--hand-card-back); }
+  .undo button:disabled { opacity: .6; }
+  @keyframes undo-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+  :global(html[data-motion="none"]) .undo, :global(html[data-reduce-motion="true"]) .undo { animation: none; }
+  .drag-ghost { position: fixed; left: 0; top: 0; z-index: 100; display: flex; align-items: center; gap: 12px; padding: 8px 16px; border: 1px solid var(--hand-seal); border-radius: 8px; background: var(--hand-card); box-shadow: var(--hand-lift); pointer-events: none; }
+  .drag-ghost > span { min-width: 22px; height: 22px; flex: none; border-radius: 4px; background: var(--hand-seal); color: var(--hand-on-seal); font: 600 12px/22px var(--font-ui); text-align: center; }
+  .drag-ghost strong { overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   @media (forced-colors: active) {
-    .undo, .undo.failed { background: Canvas; color: CanvasText; outline: 1px solid CanvasText; }
+    .undo { outline: 1px solid CanvasText; }
     .drag-ghost { border-color: Highlight; }
   }
 </style>

@@ -30,7 +30,7 @@
 </span>
 
 <style>
-  .save-mark { min-width: 72px; display: inline-flex; align-items: center; justify-content: flex-end; flex: none; color: var(--hand-ink-2); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+  .save-mark { display: inline-flex; align-items: center; justify-content: flex-end; flex: none; color: var(--hand-ink-2); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
   .saved { color: var(--state-success); }
   .failed { color: var(--state-critical); text-align: left; }
   @media (forced-colors: active) { .save-mark { color: CanvasText; } }

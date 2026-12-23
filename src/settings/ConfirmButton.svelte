@@ -122,7 +122,7 @@
 
 <span class="wrap">
   <button bind:this={button} type="button" class="confirm-button {phase}" class:danger disabled={disabled || phase === "working"}
-    style={width && !reduced() ? `width:${width + 26}px` : undefined} onclick={press} onblur={() => { if (phase === "armed") reset(); }}>
+    style={width && !reduced() ? `width:${width + 30}px` : undefined} onclick={press} onblur={() => { if (phase === "armed") reset(); }}>
     {#key phase === "working" ? "done" : phase}
       <span class="text">
         {#if phase === "idle"}{label}
@@ -141,7 +141,8 @@
 
 <style>
   .wrap { position: relative; display: inline-flex; flex: none; flex-direction: column; align-items: flex-end; }
-  .confirm-button { position: relative; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; padding: 3px 12px; border: 1px solid var(--settings-line); border-radius: var(--radius-sm); background: var(--settings-selected); font-size: 12px; white-space: nowrap; transition: width 220ms cubic-bezier(.3,.8,.3,1), border-color 160ms, color 160ms, background-color 160ms; }
+  .confirm-button { position: relative; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; padding: 4px 14px; border: 1px solid var(--hand-line-strong); border-radius: 6px; background: var(--hand-key); font-size: 13px; white-space: nowrap; transition: width 220ms cubic-bezier(.3,.8,.3,1), border-color 160ms, color 160ms, background-color 160ms; }
+  .confirm-button:hover:not(:disabled) { background: var(--hand-card-back); }
   .confirm-button:disabled { opacity: .6; }
   .confirm-button.working:disabled { opacity: 1; }
   .confirm-button.armed { border-color: var(--state-caution); background: color-mix(in srgb, var(--state-caution) 10%, var(--settings-card)); color: var(--state-caution); font-weight: 600; }
@@ -153,7 +154,7 @@
   .check { width: 13px; height: 13px; flex: none; }
   .check path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 16; stroke-dashoffset: 16; animation: draw 320ms 60ms cubic-bezier(.4,0,.2,1) forwards; }
   /* 量宽度用的隐藏层：自身不占地方，也不撑出横向滚动条。 */
-  .measure { position: absolute; right: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; white-space: nowrap; font-size: 12px; font-weight: 600; }
+  .measure { position: absolute; right: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; white-space: nowrap; font-size: 13px; font-weight: 600; }
   .measure span { position: absolute; display: inline-flex; gap: 5px; }
   .error { margin-top: 3px; color: var(--state-critical); font-size: 12px; }
   :global(.fly-chip) { position: fixed; z-index: 1000; padding: 2px 8px; border-radius: 999px; background: var(--settings-accent); color: var(--settings-card); font: 600 12px var(--font-mono); pointer-events: none; box-shadow: 0 4px 12px color-mix(in srgb, var(--settings-accent) 35%, transparent); }

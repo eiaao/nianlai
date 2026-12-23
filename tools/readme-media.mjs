@@ -241,11 +241,12 @@ async function settingsScenes() {
   const { server, base } = await viteFor("tools/settingsPagesIpc.mjs");
   try {
     // 设置页沿用 settingsPagesIpc 的测试数据；收藏、数据页的数据太“测试”，README 只放这两页。
-    for (const page of ["general", "privacy"]) {
-      await navigate(`${base}/tools/settingsPagesTest.html?test=readme&lang=${lang}#${page}`, 1120, 680);
+    for (const page of ["open", "privacy"]) {
+      await navigate(`${base}/tools/settingsPagesTest.html?test=readme&lang=${lang}#${page}`, 940, 680);
       await waitFor(() => cdp.evaluate(`document.querySelector("[data-settings-loading='false']") !== null`), "设置加载");
       await cdp.evaluate(`window.__settingsPagesTest.save("general.appearance", { theme: "light", feedback: { motion: "spring", follow_system: false } }, "外观已保存并应用")`);
-      await sleep(400);
+      if (page === "privacy") await cdp.evaluate(`window.__settingsPagesTest.save("privacy", { capture: { excluded_apps: ["1Password.exe", "Bitwarden.exe", "KeePass.exe", "KeePassXC.exe"] } }, "名单已保存")`);
+      await sleep(1800); // 等“已保存”消失
       await settle();
       await shot(`settings-${page}`);
     }

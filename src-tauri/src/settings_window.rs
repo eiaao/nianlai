@@ -9,8 +9,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// 设置窗口的标签。`lib.rs` 的关闭处理按它区分：关设置窗口只销毁这个窗口，不退出程序。
 pub const LABEL: &str = "settings";
-const DEFAULT_SIZE: (f64, f64) = (1120.0, 680.0);
-const MIN_SIZE: (f64, f64) = (860.0, 560.0);
+const DEFAULT_SIZE: (f64, f64) = (940.0, 680.0);
+const MIN_SIZE: (f64, f64) = (760.0, 560.0);
 
 fn page_url(page: Option<&str>) -> String {
     match page {
@@ -62,8 +62,8 @@ mod tests {
 
     #[test]
     fn settings_window_uses_resizable_six_page_shell_sizes() {
-        assert_eq!(DEFAULT_SIZE, (1120.0, 680.0));
-        assert_eq!(MIN_SIZE, (860.0, 560.0));
+        assert_eq!(DEFAULT_SIZE, (940.0, 680.0));
+        assert_eq!(MIN_SIZE, (760.0, 560.0));
         assert!(MIN_SIZE.0 <= DEFAULT_SIZE.0 && MIN_SIZE.1 <= DEFAULT_SIZE.1);
     }
 
