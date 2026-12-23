@@ -10,6 +10,7 @@
 //
 // release-notes/<版本>.md 的结构：`## 通用`、`## Windows`、`## macOS` 三节，每节是 `- ` 列表，任何一节都可以省略。
 // 某平台的更新说明 = 通用 + 该平台那一节。
+// 英文写在同一个文件的 `## Common (en)`、`## Windows (en)`、`## macOS (en)` 三节，非中文界面显示；0.1.5 起，有中文的节必须有英文。
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -20,7 +21,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 客户端只认这个前缀下的安装包地址（见 src-tauri/src/update/feed.rs）。
 export const DOWNLOAD_PREFIX = "https://github.com/eiaao/nianlai/releases/download/";
 export const MAX_VERSIONS = 5;
-const SECTIONS = new Map([["通用", "common"], ["Windows", "windows"], ["macOS", "macos"]]);
+const SECTIONS = new Map([
+  ["通用", "common"], ["Windows", "windows"], ["macOS", "macos"],
+  ["Common (en)", "common_en"], ["Windows (en)", "windows_en"], ["macOS (en)", "macos_en"],
+]);
+const LAST_CHINESE_ONLY = "0.1.4";
 const PLATFORMS = ["windows", "macos"];
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -50,7 +55,7 @@ export function compareVersions(a, b) {
 
 /** 解析一个 release-notes 文件；结构不对就抛错（发布前必须修）。 */
 export function parseNotes(markdown, label = "更新说明") {
-  const sections = { common: [], windows: [], macos: [] };
+  const sections = { common: [], windows: [], macos: [], common_en: [], windows_en: [], macos_en: [] };
   let current = null;
   for (const [index, raw] of markdown.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
     const line = raw.trim();
@@ -58,7 +63,7 @@ export function parseNotes(markdown, label = "更新说明") {
     const heading = /^##\s+(.+)$/.exec(line);
     if (heading) {
       const key = SECTIONS.get(heading[1].trim());
-      if (!key) throw new Error(`${label} 第 ${index + 1} 行：未知的小节“${heading[1]}”，只能是 通用 / Windows / macOS`);
+      if (!key) throw new Error(`${label} 第 ${index + 1} 行：未知的小节“${heading[1]}”，只能是 ${[...SECTIONS.keys()].join(" / ")}`);
       current = key;
       continue;
     }
@@ -74,9 +79,10 @@ export function parseNotes(markdown, label = "更新说明") {
   return sections;
 }
 
-/** 某平台的条目：通用在前，平台专属在后。 */
-export function itemsFor(sections, platform) {
-  return [...sections.common, ...sections[platform]];
+/** 某平台的条目：通用在前，平台专属在后。english 为真时取英文。 */
+export function itemsFor(sections, platform, english = false) {
+  const suffix = english ? "_en" : "";
+  return [...sections[`common${suffix}`], ...sections[`${platform}${suffix}`]];
 }
 
 export function noteVersions(dir) {
@@ -94,6 +100,11 @@ export function checkVersion(dir, version) {
   if (!sections.common.length && !sections.windows.length && !sections.macos.length) {
     throw new Error(`release-notes/${version}.md 没有任何更新条目`);
   }
+  if (compareVersions(version, LAST_CHINESE_ONLY) > 0) {
+    for (const [title, key] of [["Common (en)", "common"], ["Windows (en)", "windows"], ["macOS (en)", "macos"]]) {
+      if (sections[key].length && !sections[`${key}_en`].length) throw new Error(`release-notes/${version}.md 缺少英文小节“## ${title}”`);
+    }
+  }
   return sections;
 }
 
@@ -108,10 +119,11 @@ export function buildNotes(dir, version, platform) {
     .filter((candidate) => compareVersions(candidate, version) <= 0)
     .sort((a, b) => compareVersions(b, a))
     .slice(0, MAX_VERSIONS)
-    .map((candidate) => ({
-      version: candidate,
-      items: itemsFor(parseNotes(readFileSync(join(dir, `${candidate}.md`), "utf8"), `release-notes/${candidate}.md`), platform),
-    }))
+    .map((candidate) => {
+      const sections = parseNotes(readFileSync(join(dir, `${candidate}.md`), "utf8"), `release-notes/${candidate}.md`);
+      const english = itemsFor(sections, platform, true);
+      return { version: candidate, items: itemsFor(sections, platform), ...(english.length && { items_en: english }) };
+    })
     .filter((note) => note.items.length);
 }
 

@@ -1,14 +1,15 @@
 import type { GuideCardId, GuideSettings, HistoryItem } from "./ipc";
+import { t } from "./i18n.svelte";
 import { isMac } from "./platform";
 
 export const GUIDE_CARD_IDS: readonly GuideCardId[] = ["t1", "t2", "t3", "t4"];
 export const GUIDE_CARD_RESERVED_IDS: Readonly<Record<GuideCardId, number>> = { t1: -1, t2: -2, t3: -3, t4: -4 };
-export const GUIDE_CARD_COPY: Readonly<Record<GuideCardId, { title: string; body: string }>> = {
-  t1: { title: "按数字，直接贴", body: "每一行左边有数字，按一下就贴过去。现在按 1 试试。" },
-  t2: { title: "它记什么", body: `文字、图片、文件都能记。排除名单里的应用会跳过。想停一会儿，点${isMac ? "菜单栏" : "托盘"}图标选“暂停记录”。` },
-  t3: { title: "呼出键", body: "" },
-  t4: { title: "开机时启动", body: "" },
-};
+export const guideCardCopy = (id: GuideCardId): { title: string; body: string } => ({
+  t1: { title: t("tips.digits"), body: t("tips.digits_body") },
+  t2: { title: t("tips.records"), body: isMac ? t("tips.records_body_mac") : t("tips.records_body") },
+  t3: { title: t("tips.hotkey"), body: "" },
+  t4: { title: t("tips.autostart"), body: "" },
+})[id];
 
 export function defaultGuideSettings(): GuideSettings {
   return { version: 1, phase: "await_copy", baseline_ms: null, baseline_total: 0, sample_id: null, cards_dealt: false, dismissed: [] };
@@ -28,7 +29,7 @@ export function normalizePanelGuide(value?: GuideSettings): GuideSettings {
 }
 
 export function guideCardItem(id: GuideCardId): HistoryItem {
-  const copy = GUIDE_CARD_COPY[id];
+  const copy = guideCardCopy(id);
   return {
     id: GUIDE_CARD_RESERVED_IDS[id], guide_id: id, kind: "文本",
     preview: copy.body || copy.title, title: copy.title,

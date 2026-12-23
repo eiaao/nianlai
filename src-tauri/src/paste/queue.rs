@@ -1,5 +1,6 @@
 //! 逐张粘贴的确定性状态机与剪贴板写入租约；本模块不调用桌面 API。
 use super::outcome::{Outcome, PasteResult, Reason};
+use nianlai_i18n::t;
 use std::{
     collections::VecDeque,
     sync::{
@@ -21,11 +22,11 @@ pub const MAX_ITEMS: usize = 32;
 /// 入队前的检查：给用户看的中文提示，命令和面板共用。
 pub fn validate_ids(ids: &[usize]) -> Result<(), &'static str> {
     if ids.is_empty() {
-        Err("先选要粘贴的内容")
+        Err(t!(QUEUE_EMPTY))
     } else if ids.len() > MAX_ITEMS {
-        Err("一次最多粘贴 32 张，减少后再试")
+        Err(t!(QUEUE_OVER_LIMIT))
     } else if ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len() {
-        Err("选的内容有重复，请重新选择")
+        Err(t!(QUEUE_DUPLICATE))
     } else {
         Ok(())
     }
@@ -84,20 +85,14 @@ impl Stop {
     pub fn message(self) -> Option<&'static str> {
         match self {
             Self::Done | Self::Cancelled | Self::Escape => None,
-            Self::InstallFailed => Some("逐张放接收不到按键，收起再呼出一次"),
-            Self::Timeout => Some("两分钟没粘贴，逐张放已停止。重新选择剩下的"),
-            Self::ItemTimeout => {
-                Some("这张等了十秒还没贴完，逐张放已停止。先看看那个程序，再试一次")
-            }
-            Self::ClipboardChanged => Some("剪贴板刚被改过，逐张放已停止，新内容已保留"),
-            Self::WriteFailed => Some("没放进剪贴板，逐张放已停止。再试一次"),
-            Self::SubmissionUncertain => {
-                Some("不确定这张贴上没有，逐张放已停止。先看看那个程序，别贴两遍")
-            }
-            Self::Elevated => {
-                Some("那个程序权限更高，只复制了当前这张，逐张放已停止。按 Ctrl+V 贴上")
-            }
-            Self::WorkerFailed => Some("逐张放没启动好，已停止。收起再呼出一次"),
+            Self::InstallFailed => Some(t!(QUEUE_INSTALL_FAILED)),
+            Self::Timeout => Some(t!(QUEUE_TIMEOUT)),
+            Self::ItemTimeout => Some(t!(QUEUE_STUCK)),
+            Self::ClipboardChanged => Some(t!(QUEUE_CLIPBOARD_CHANGED)),
+            Self::WriteFailed => Some(t!(QUEUE_WRITE_FAILED)),
+            Self::SubmissionUncertain => Some(t!(QUEUE_UNKNOWN)),
+            Self::Elevated => Some(t!(QUEUE_ELEVATED)),
+            Self::WorkerFailed => Some(t!(QUEUE_WORKER_FAILED)),
         }
     }
 }
@@ -218,12 +213,12 @@ impl State {
             Phase::Busy(_) if self.pending + 1 < self.ids.len() => {
                 self.last_activity = now;
                 self.pending += 1;
-                self.error = Some("正在粘贴，已记下这次 Ctrl+V");
+                self.error = Some(t!(QUEUE_BUSY));
                 Demand::Buffered
             }
             Phase::Busy(_) => {
                 self.last_activity = now;
-                self.error = Some("剩下的都已记下，等粘贴完");
+                self.error = Some(t!(QUEUE_ALL_QUEUED));
                 Demand::Full
             }
             _ => Demand::Inactive,
@@ -279,9 +274,9 @@ impl State {
             self.ids.pop_front();
             self.skipped += 1;
             self.error = Some(if result.reason == Some(Reason::FilesMissing) {
-                "原文件不在了，跳过了"
+                t!(QUEUE_FILES_SKIPPED)
             } else {
-                "这张已经删了，跳过了"
+                t!(QUEUE_GONE_SKIPPED)
             });
             if self.ids.is_empty() {
                 let message = self.error;
@@ -298,8 +293,8 @@ impl State {
             self.phase = Phase::Ready;
             self.pending = 0;
             self.error = Some(match result.reason {
-                Some(Reason::InvalidTarget) => "请先点回要粘贴的位置，再按 Ctrl+V；Esc 取消",
-                _ => "这张没贴上，按 Ctrl+V 再试；Esc 取消",
+                Some(Reason::InvalidTarget) => t!(QUEUE_CLICK_TARGET),
+                _ => t!(QUEUE_ITEM_FAILED),
             });
             Finished::Ready
         }
@@ -619,7 +614,7 @@ mod tests {
         );
         assert_eq!(state.ids, [2, 3]);
         assert_eq!(state.skipped, 1);
-        assert_eq!(state.error, Some("这张已经删了，跳过了"));
+        assert_eq!(state.error, Some("这条已经删了，跳过了"));
         assert_eq!(state.request(Duration::ZERO), Demand::Start(2));
         assert_eq!(state.finish(2, &sent(), Duration::ZERO), Finished::Ready);
         assert_eq!(state.request(Duration::ZERO), Demand::Start(3));
@@ -659,35 +654,40 @@ mod tests {
         let full: Vec<_> = (0..MAX_ITEMS).collect();
         assert_eq!(validate_ids(&full), Ok(()));
         let over: Vec<_> = (0..=MAX_ITEMS).collect();
-        assert_eq!(validate_ids(&over), Err("一次最多粘贴 32 张，减少后再试"));
+        assert_eq!(validate_ids(&over), Err("一次最多粘贴 32 条，减少后再试"));
         assert_eq!(validate_ids(&[3, 4, 3]), Err("选的内容有重复，请重新选择"));
     }
 
     #[test]
     fn stop_messages_explain_the_result_and_next_step() {
         for (stop, expected) in [
-            (Stop::InstallFailed, "逐张放接收不到按键，收起再呼出一次"),
-            (Stop::Timeout, "两分钟没粘贴，逐张放已停止。重新选择剩下的"),
+            (
+                Stop::InstallFailed,
+                "接收不到按键，没开始粘贴。收起再呼出一次",
+            ),
+            (Stop::Timeout, "两分钟没粘贴，已停止。重新选择剩下的"),
             (
                 Stop::ItemTimeout,
-                "这张等了十秒还没贴完，逐张放已停止。先看看那个程序，再试一次",
+                "这条等了十秒还没贴完，已停止。先看看那个程序，再试一次",
             ),
             (
                 Stop::ClipboardChanged,
-                "剪贴板刚被改过，逐张放已停止，新内容已保留",
+                "剪贴板刚被改过，已停止粘贴，新内容已保留",
             ),
-            (Stop::WriteFailed, "没放进剪贴板，逐张放已停止。再试一次"),
+            (Stop::WriteFailed, "没放进剪贴板，已停止粘贴。再试一次"),
             (
                 Stop::SubmissionUncertain,
-                "不确定这张贴上没有，逐张放已停止。先看看那个程序，别贴两遍",
+                "不确定这条贴上没有，已停止。先看看那个程序，别贴两遍",
             ),
             (
                 Stop::Elevated,
-                "那个程序权限更高，只复制了当前这张，逐张放已停止。按 Ctrl+V 贴上",
+                "那个程序权限更高，只复制了当前这条，已停止。按 Ctrl+V 贴上",
             ),
-            (Stop::WorkerFailed, "逐张放没启动好，已停止。收起再呼出一次"),
+            (Stop::WorkerFailed, "粘贴没启动好，已停止。收起再呼出一次"),
         ] {
-            assert_eq!(stop.message(), Some(expected));
+            // Mac 上写的是 ⌘V。
+            let message = stop.message().map(|text| text.replace("⌘V", "Ctrl+V"));
+            assert_eq!(message.as_deref(), Some(expected));
         }
     }
 
@@ -857,6 +857,6 @@ mod tests {
             ),
             Finished::Stopped(Stop::Done)
         );
-        assert_eq!(state.error, Some("这张已经删了，跳过了"));
+        assert_eq!(state.error, Some("这条已经删了，跳过了"));
     }
 }

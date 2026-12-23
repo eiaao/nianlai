@@ -8,6 +8,7 @@ use crate::{
     settings::Store,
     settings_window,
 };
+use nianlai_i18n::t;
 #[cfg(windows)]
 pub(crate) use platform::theme::window_message;
 use platform::theme::{current_small_icon_width, taskbar_uses_light_theme};
@@ -68,10 +69,10 @@ fn hotkey_label(value: &str) -> String {
     };
     let mut parts = Vec::new();
     for (modifier, label) in [
-        (Modifiers::CONTROL, "Ctrl"),
-        (Modifiers::ALT, "Alt"),
-        (Modifiers::SHIFT, "Shift"),
-        (Modifiers::SUPER, "Win"),
+        (Modifiers::CONTROL, t!(KEY_CTRL)),
+        (Modifiers::ALT, t!(KEY_ALT)),
+        (Modifiers::SHIFT, t!(KEY_SHIFT)),
+        (Modifiers::SUPER, t!(KEY_WIN)),
     ] {
         if shortcut.mods.contains(modifier) {
             parts.push(label.to_owned());
@@ -89,7 +90,10 @@ fn hotkey_label(value: &str) -> String {
             .filter(|key| key.len() == 1)
             .map(str::to_owned)
             .or_else(|| key.strip_prefix("Digit").map(str::to_owned))
-            .or_else(|| key.strip_prefix("Numpad").map(|key| format!("小键盘{key}")))
+            .or_else(|| {
+                key.strip_prefix("Numpad")
+                    .map(|key| t!(KEY_NUMPAD, key = key))
+            })
             .unwrap_or(key),
     };
     parts.push(key);
@@ -101,7 +105,7 @@ fn open_panel_label(hotkey: &str) -> String {
     let label = hotkey_label(hotkey);
     #[cfg(target_os = "macos")]
     let label = platform::theme::hotkey_label(&label);
-    format!("打开拈来\t{label}")
+    t!(TRAY_OPEN, hotkey = label)
 }
 
 /// refresh 与测试共用同一 setter 路径；测试用 fake sink 观察真实刷新调用，而非另算标签自证。
@@ -112,9 +116,9 @@ fn refresh_open_panel_label(hotkey: &str, set_text: impl FnOnce(String)) {
 // 静态文字由生产构造与测试共同读取；动态状态和暂停文字仍由 tray_view 刷新。
 fn static_menu_label(id: &str) -> Option<&'static str> {
     match id {
-        IGNORE_NEXT => Some("下一次复制不记"),
-        AUTOSTART => Some("开机时启动"),
-        ABOUT => Some("关于拈来"),
+        IGNORE_NEXT => Some(t!(TRAY_IGNORE_NEXT)),
+        AUTOSTART => Some(t!(TRAY_AUTOSTART)),
+        ABOUT => Some(t!(TRAY_ABOUT)),
         _ => None,
     }
 }
@@ -174,27 +178,27 @@ pub fn tray_view(health: &HealthSnapshot, paused: bool, ignore_next: bool) -> Tr
     match decision.state {
         TrayState::Error => TrayView {
             state: TrayState::Error,
-            status_line: "出了点问题 · 点托盘图标看看".into(),
+            status_line: t!(TRAY_STATUS_ERROR).into(),
             pause_label: if paused {
-                "继续记录"
+                t!(TRAY_RESUME)
             } else {
-                "暂停记录"
+                t!(TRAY_PAUSE)
             },
-            tooltip: "拈来 · 出了点问题，点开看看",
+            tooltip: t!(TRAY_TOOLTIP_ERROR),
             ignore_next,
         },
         TrayState::Paused => TrayView {
             state: TrayState::Paused,
-            status_line: "已暂停 · 现在复制的不会记下".into(),
-            pause_label: "继续记录",
-            tooltip: "拈来 · 已暂停，现在复制的不会记下",
+            status_line: t!(TRAY_STATUS_PAUSED).into(),
+            pause_label: t!(TRAY_RESUME),
+            tooltip: t!(TRAY_TOOLTIP_PAUSED),
             ignore_next,
         },
         TrayState::Recording => TrayView {
             state: TrayState::Recording,
-            status_line: format!("正在记录 · 今天记下 {} 条", health.recorded_today),
-            pause_label: "暂停记录",
-            tooltip: "拈来 · 正在记录",
+            status_line: t!(TRAY_STATUS_RECORDING, count = health.recorded_today),
+            pause_label: t!(TRAY_PAUSE),
+            tooltip: t!(TRAY_TOOLTIP_RECORDING),
             ignore_next,
         },
     }
@@ -286,7 +290,30 @@ struct TrayMenuItems {
     status: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     ignore: CheckMenuItem<Wry>,
+    settings: MenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
+    about: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
+
+/// 语言变了：换掉固定的菜单文字，会变的那几项随 `refresh` 一起换。
+pub fn relabel(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(items) = handle.try_state::<TrayMenuItems>() {
+            let _ = items.ignore.set_text(t!(TRAY_IGNORE_NEXT));
+            let _ = items.settings.set_text(t!(TRAY_SETTINGS));
+            let _ = items.autostart.set_text(t!(TRAY_AUTOSTART));
+            let _ = items.about.set_text(t!(TRAY_ABOUT));
+            let _ = items.quit.set_text(t!(TRAY_QUIT));
+        }
+        if let Some(menu) = handle.try_state::<UpdateMenu>()
+            && let Some((version, item)) = menu.item.lock().unwrap().as_ref()
+        {
+            let _ = item.set_text(update_label(version));
+        }
+        let _ = refresh(&handle);
+    });
 }
 
 /// 托盘菜单里“有新版本 x.y.z”这一项：版本变化时增删，点击打开设置的“关于”页。
@@ -296,7 +323,7 @@ struct UpdateMenu {
 }
 
 fn update_label(version: &str) -> String {
-    format!("有新版本 {version}")
+    t!(TRAY_UPDATE, version = version)
 }
 
 /// `version` 为 None 时移除这一项。可在任意线程调用，菜单操作转到主线程执行。
@@ -349,7 +376,7 @@ pub fn get_autostart(app: AppHandle) -> Result<bool, String> {
     }
     query.map_err(|error| {
         record(&app, "开机自启：状态查询失败");
-        format!("没读到开机启动状态，再试一次（{error}）")
+        t!(AUTOSTART_READ_FAILED, error = error)
     })
 }
 
@@ -373,18 +400,18 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     }
     write.map_err(|error| {
         record(&app, "开机自启：设置未完成，已重新查询状态");
-        format!("开机启动没改成，再试一次（{error}）")
+        t!(AUTOSTART_WRITE_FAILED, error = error)
     })?;
     query.map_err(|error| {
         record(&app, "开机自启：设置后回读失败");
-        format!("没读到开机启动状态，再试一次（{error}）")
+        t!(AUTOSTART_READ_FAILED, error = error)
     })
 }
 
 pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error::Error>> {
     logger.event("单实例：主实例", json!({}));
     // 第一行只说状态，不可点；暂停/故障时它和图标一起变。
-    let status = MenuItem::with_id(app, STATUS, "正在打开 · 稍等", false, None::<&str>)?;
+    let status = MenuItem::with_id(app, STATUS, t!(TRAY_OPENING), false, None::<&str>)?;
     let open = MenuItem::with_id(
         app,
         OPEN_PANEL,
@@ -392,7 +419,7 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
         true,
         OPEN_PANEL_ACCELERATOR,
     )?;
-    let settings = MenuItem::with_id(app, SETTINGS, "设置…", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, SETTINGS, t!(TRAY_SETTINGS), true, None::<&str>)?;
     let about = MenuItem::with_id(
         app,
         ABOUT,
@@ -410,9 +437,9 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
         state.checked,
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(app, QUIT, "退出", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT, t!(TRAY_QUIT), true, None::<&str>)?;
     // A09：暂停只在内存里，重启后自动恢复记录；菜单原位换字，不靠勾选。
-    let pause = MenuItem::with_id(app, PAUSE, "暂停记录", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, PAUSE, t!(TRAY_PAUSE), true, None::<&str>)?;
     let ignore = CheckMenuItem::with_id(
         app,
         IGNORE_NEXT,
@@ -487,7 +514,10 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
         status: status.clone(),
         pause: pause.clone(),
         ignore: ignore.clone(),
+        settings: settings.clone(),
         autostart: autostart.clone(),
+        about: about.clone(),
+        quit: quit.clone(),
     });
     let menu_autostart = autostart.clone();
     #[cfg(windows)]
@@ -498,7 +528,7 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
     TrayIconBuilder::with_id("nianlai")
         // Mac 按模板图绘制（只用透明度，随菜单栏深浅变色）；Windows / Linux 上与 icon() 相同。
         .icon_templated(initial)
-        .tooltip("拈来")
+        .tooltip(t!(APP_NAME))
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -519,9 +549,9 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
                 record(
                     app,
                     if paused {
-                        "采集：已暂停记录"
+                        "采集：已暂停记录" // i18n:allow 只进日志
                     } else {
-                        "采集：已恢复记录"
+                        "采集：已恢复记录" // i18n:allow 只进日志
                     },
                 );
             }
@@ -531,9 +561,9 @@ pub fn setup(app: &AppHandle, logger: &Logger) -> Result<(), Box<dyn std::error:
                 record(
                     app,
                     if ignore {
-                        "采集：将忽略下一次复制"
+                        "采集：将忽略下一次复制" // i18n:allow 只进日志
                     } else {
-                        "采集：取消忽略下一次复制"
+                        "采集：取消忽略下一次复制" // i18n:allow 只进日志
                     },
                 );
             }
@@ -716,7 +746,7 @@ fn open_panel_on_main(app: &impl OpenPanelContext) {
 /// 同 open_panel_on_main，但把失败原因交回调用方（引导需要据此提示用户）。
 fn try_open_panel_on_main(app: &impl OpenPanelContext) -> Result<(), &'static str> {
     if !app.controller_ready() {
-        return Err("面板：尚未初始化，已跳过呼出");
+        return Err("面板：尚未初始化，已跳过呼出"); // i18n:allow 只进日志
     }
     // 可见性检查和既有 Toggle 派发在同一主线程执行，重复打开不会反向隐藏。
     match app.panel_visibility() {
@@ -724,10 +754,10 @@ fn try_open_panel_on_main(app: &impl OpenPanelContext) -> Result<(), &'static st
         PanelVisibility::Hidden => {
             let action = toggle_action(app.capture_target());
             app.dispatch_panel(action)
-                .map_err(|_| "面板：呼出请求未完成")
+                .map_err(|_| "面板：呼出请求未完成") // i18n:allow 只进日志
         }
-        PanelVisibility::Missing => Err("面板：未找到既有显示入口"),
-        PanelVisibility::Unavailable => Err("面板：可见状态查询失败，已跳过呼出"),
+        PanelVisibility::Missing => Err("面板：未找到既有显示入口"), // i18n:allow 只进日志
+        PanelVisibility::Unavailable => Err("面板：可见状态查询失败，已跳过呼出"), // i18n:allow 只进日志
     }
 }
 
@@ -757,7 +787,7 @@ fn guide_open_panel_entry(app: &impl OpenPanelContext) -> Result<(), String> {
                 handle
                     .dispatch_panel(hide)
                     .and_then(|()| handle.dispatch_panel(toggle_action(handle.capture_target())))
-                    .map_err(|_| "面板：呼出请求未完成")
+                    .map_err(|_| "面板：呼出请求未完成") // i18n:allow 只进日志
             } else {
                 try_open_panel_on_main(&handle)
             };
@@ -769,11 +799,11 @@ fn guide_open_panel_entry(app: &impl OpenPanelContext) -> Result<(), String> {
         .is_err()
     {
         app.record("面板：主线程呼出请求未完成");
-        return Err("面板没打开，选好能打字的地方后再试一次".into());
+        return Err(t!(GUIDE_OPEN_FAILED).into());
     }
     match receiver.recv_timeout(std::time::Duration::from_secs(3)) {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(_)) | Err(_) => Err("面板没打开，选好能打字的地方后再试一次".into()),
+        Ok(Err(_)) | Err(_) => Err(t!(GUIDE_OPEN_FAILED).into()),
     }
 }
 
@@ -782,7 +812,7 @@ pub async fn guide_open_panel(app: AppHandle) -> Result<(), String> {
     // 异步命令不在主线程上跑，可以安全等主线程回结果。
     tauri::async_runtime::spawn_blocking(move || guide_open_panel_entry(&app))
         .await
-        .map_err(|_| "面板没打开，选好能打字的地方后再试一次".to_owned())?
+        .map_err(|_| t!(GUIDE_OPEN_FAILED).to_owned())?
 }
 
 #[derive(Debug, PartialEq, Eq)]

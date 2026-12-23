@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { dateOptions, KIND_OPTIONS } from "../cards";
+  import { dateOptions, kindOptions } from "../cards";
+  import { t } from "../i18n.svelte";
   import { displayHotkey, isMac, keyLabel } from "../platform";
   import type { PanelState } from "../state.svelte";
   import type { PasteMode } from "../ipc";
 
   let { panel }: { panel: PanelState } = $props();
-  const dates = $derived([{ label: "不限", patch: { since_ms: undefined, before_ms: undefined } }, ...dateOptions(panel.openedAt)]);
+  const dates = $derived([{ label: t("filter.any"), patch: { since_ms: undefined, before_ms: undefined } }, ...dateOptions(panel.openedAt)]);
   const digits = $derived(panel.guideTips.some((tip) => tip.guide_id === "t1"));
   const help = $derived(panel.guideTips.find((tip) => tip.guide_id === "t2"));
   const hotkey = $derived(panel.guideTips.find((tip) => tip.guide_id === "t3"));
@@ -33,65 +34,65 @@
 
 <svelte:window onblur={closePopups} />
 {#if panel.menu || panel.filterOpen}
-  <button class="backdrop" type="button" tabindex="-1" aria-label="收起操作" onpointerdown={keepFocus} onclick={closePopups}></button>
+  <button class="backdrop" type="button" tabindex="-1" aria-label={t("menu.close")} onpointerdown={keepFocus} onclick={closePopups}></button>
 {/if}
 {#if panel.filterOpen && panel.mode === "search"}
-  <section class="tools filters" data-hit aria-label="筛选历史" onwheel={(e) => e.stopPropagation()}>
-    <div><b>类型</b>
-      {#each ["", ...KIND_OPTIONS.map((option) => option.label)] as kind}
-        <button type="button" tabindex="-1" aria-pressed={(panel.filter.kind ?? "") === kind} onpointerdown={keepFocus}
-          onclick={() => panel.filter = { ...panel.filter, kind: kind || undefined }}>{kind || "不限"}</button>
+  <section class="tools filters" data-hit aria-label={t("filter.title")} onwheel={(e) => e.stopPropagation()}>
+    <div><b>{t("filter.type")}</b>
+      {#each [{ label: t("filter.any"), patch: { kind: undefined } }, ...kindOptions()] as { label, patch }}
+        <button type="button" tabindex="-1" aria-pressed={panel.filter.kind === patch.kind} onpointerdown={keepFocus}
+          onclick={() => panel.filter = { ...panel.filter, ...patch }}>{label}</button>
       {/each}
     </div>
-    <div><b>时间</b>
+    <div><b>{t("filter.time")}</b>
       {#each dates as date}
         <button type="button" tabindex="-1" aria-pressed={panel.filter.since_ms === date.patch.since_ms} onpointerdown={keepFocus}
           onclick={() => panel.filter = { ...panel.filter, ...date.patch }}>{date.label}</button>
       {/each}
     </div>
-    <div><b>来源</b>
-      <button type="button" tabindex="-1" aria-pressed={!panel.filter.source} onpointerdown={keepFocus} onclick={() => panel.filter = { ...panel.filter, source: undefined }}>不限</button>
+    <div><b>{t("filter.source")}</b>
+      <button type="button" tabindex="-1" aria-pressed={!panel.filter.source} onpointerdown={keepFocus} onclick={() => panel.filter = { ...panel.filter, source: undefined }}>{t("filter.any")}</button>
       {#each panel.sources as { label, patch } (patch.source)}
         <button type="button" tabindex="-1" title={patch.source} aria-pressed={panel.filter.source === patch.source} onpointerdown={keepFocus}
           onclick={() => panel.filter = { ...panel.filter, ...patch }}>{label}</button>
       {/each}
     </div>
     <footer>
-      <span>也可以直接打“昨天”“图片”或程序名，再按 {keyLabel("Tab")}</span>
-      <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={() => panel.filter = {}}>重置</button>
-      <button type="button" class="done" tabindex="-1" onpointerdown={keepFocus} onclick={closePopups}>完成</button>
+      <span>{t("filter.tip", { key: keyLabel("Tab") })}</span>
+      <button type="button" tabindex="-1" onpointerdown={keepFocus} onclick={() => panel.filter = {}}>{t("filter.reset")}</button>
+      <button type="button" class="done" tabindex="-1" onpointerdown={keepFocus} onclick={closePopups}>{t("common.done")}</button>
     </footer>
   </section>
 {:else if panel.menu && panel.currentItem?.id === panel.menu.id}
-  <section class="tools actions" aria-label="条目操作" data-hit style:left={panel.menu.x + "px"} style:top={panel.menu.y + "px"}>
+  <section class="tools actions" aria-label={t("menu.title")} data-hit style:left={panel.menu.x + "px"} style:top={panel.menu.y + "px"}>
     {@render action(panel.pasteLabel, "↵", (e) => useRow("paste", e))}
-    {@render action("只复制", "Shift+↵", (e) => useRow("copy", e))}
+    {@render action(t("menu.copy_only"), "Shift+↵", (e) => useRow("copy", e))}
     {#if textual}
-      {@render action(manual ? "复制纯文本" : "粘贴为纯文本", "Ctrl+↵", (e) => useRow("text", e))}
-      {@render action(manual ? "去换行后复制" : "去换行粘贴", "Ctrl+J", (e) => useRow("flat", e))}
-      {#if !manual}{@render action("逐字键入", "", (e) => useRow("type", e), "不用粘贴，一个字一个字打进去。适合远程桌面和禁止粘贴的输入框；换行会按回车")}{/if}
-      {@render action("编辑", "Ctrl+E", () => { closePopups(); panel.startEdit(); })}
+      {@render action(manual ? t("panel.copy_plain") : t("menu.paste_plain"), "Ctrl+↵", (e) => useRow("text", e))}
+      {@render action(manual ? t("menu.copy_flat") : t("menu.paste_flat"), "Ctrl+J", (e) => useRow("flat", e))}
+      {#if !manual}{@render action(t("menu.type"), "", (e) => useRow("type", e), t("menu.type_tip"))}{/if}
+      {@render action(t("editor.title"), "Ctrl+E", () => { closePopups(); panel.startEdit(); })}
     {/if}
-    {@render action(panel.previewOpen ? "收回预览" : "放大预览", "Tab", () => { closePopups(); panel.togglePreview(); })}
-    {@render action(panel.currentItem.favorite ? "取消收藏" : "收藏", panel.stack.length ? "" : "Ctrl+D", () => { const id = panel.menu!.id; closePopups(); void panel.toggleFavorite(id); })}
+    {@render action(panel.previewOpen ? t("preview.shrink") : t("preview.enlarge"), "Tab", () => { closePopups(); panel.togglePreview(); })}
+    {@render action(panel.currentItem.favorite ? t("panel.unfavorite") : t("panel.favorite"), panel.stack.length ? "" : "Ctrl+D", () => { const id = panel.menu!.id; closePopups(); void panel.toggleFavorite(id); })}
     {#if !panel.currentItem.favorite}
-      {@render action("移到回收站", panel.stack.length ? "" : panel.mode === "search" ? "Ctrl+Del" : isMac ? "Backspace" : "Delete", () => { closePopups(); panel.deleteItem(); })}
+      {@render action(t("menu.trash"), panel.stack.length ? "" : panel.mode === "search" ? "Ctrl+Del" : isMac ? "Backspace" : "Delete", () => { closePopups(); panel.deleteItem(); })}
     {/if}
   </section>
 {/if}
 
 {#if panel.guideTips.length && panel.mode === "quick" && panel.handList === "recent" && !panel.previewOpen}
-  <aside class="tools tips" data-hit aria-label="新手提示">
+  <aside class="tools tips" data-hit aria-label={t("tips.title")}>
     <div class="advice">
-      {#if digits}<span data-guide-id="t1">按数字直接贴，{keyLabel("Ctrl+F")} 搜数字。</span>{/if}
-      {#if help}<span data-guide-id="t2" title={help.preview}>右键看更多操作。</span>{/if}
+      {#if digits}<span data-guide-id="t1">{t("tips.digits_short", { key: keyLabel("Ctrl+F") })}</span>{/if}
+      {#if help}<span data-guide-id="t2" title={help.preview}>{t("tips.more")}</span>{/if}
     </div>
     {#if hotkey}
-      <div data-guide-id="t3"><button type="button" data-guide-hotkey tabindex="-1" onpointerdown={keepFocus} onclick={() => panel.openGuideHotkeySettings(hotkey!)}>换呼出键 {displayHotkey(panel.hotkey)}</button></div>
+      <div data-guide-id="t3"><button type="button" data-guide-hotkey tabindex="-1" onpointerdown={keepFocus} onclick={() => panel.openGuideHotkeySettings(hotkey!)}>{t("tips.change_hotkey", { hotkey: displayHotkey(panel.hotkey) })}</button></div>
     {/if}
     {#if startup}
       <div data-guide-id="t4">
-        <label>开机启动<input type="checkbox" role="switch" tabindex="-1" data-guide-autostart checked={panel.autostart}
+        <label>{t("tips.autostart_short")}<input type="checkbox" role="switch" tabindex="-1" data-guide-autostart checked={panel.autostart}
           disabled={!panel.autostartReady || panel.autostartBusy} onpointerdown={keepFocus}
           onchange={(event) => {
             const requested = event.currentTarget.checked;
@@ -101,7 +102,7 @@
         {#if panel.autostartError}<span role="alert" data-hit>{panel.autostartError}</span>{/if}
       </div>
     {/if}
-    <button type="button" aria-label="不再显示新手提示" tabindex="-1" onpointerdown={keepFocus} onclick={panel.dismissGuide}>知道了</button>
+    <button type="button" aria-label={t("tips.dismiss")} tabindex="-1" onpointerdown={keepFocus} onclick={panel.dismissGuide}>{t("common.got_it")}</button>
   </aside>
 {/if}
 

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { displayHotkey, isMac, keyLabel } from "../lib/platform";
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
+  import Rich from "../lib/Rich.svelte";
+  import { briefOf } from "../lib/cards";
   import * as ipc from "../lib/ipc";
   import {
     GuideFlow,
@@ -37,7 +40,7 @@
   const sample = $derived(snapshot?.items.find((item) => item.id === visibleGuide.sample_id) ?? null);
   const reduced = $derived(preferences.motion === "none" || (preferences.followSystemMotion && systemReduced));
   const currentStep = $derived(visibleGuide.phase === "await_copy" ? 1 : visibleGuide.phase === "await_show" ? 2 : 3);
-  const retryOpen = $derived(flow.notice?.kind === "paste_failed" || flow.notice?.message.startsWith("面板已收起") === true);
+  const retryOpen = $derived(flow.notice?.kind === "paste_failed" || flow.notice?.message === t("guide.panel_closed"));
   const needsOpen = $derived(visibleGuide.phase === "await_paste"
     && (flow.session === null || !flow.targetConfirmed || retryOpen));
 
@@ -104,9 +107,9 @@
       }
     } catch (error) {
       if (destroyed) return;
-      const fallback = effect.type === "copy_sample" ? "示例没复制成，再试一次"
-        : effect.type === "open_panel" ? "面板没打开，选好能打字的地方后再试一次"
-          : effect.type === "close_guide" ? "纸笺没能关闭，可以再试一次" : "没能完成这一步，再试一次";
+      const fallback = effect.type === "copy_sample" ? t("guide.sample_failed")
+        : effect.type === "open_panel" ? t("guide.open_failed")
+          : effect.type === "close_guide" ? t("guide.close_failed") : t("err.generic");
       runtimeError = errorMessage(error, fallback);
     }
   }
@@ -126,7 +129,7 @@
         if (!destroyed) {
           dispatch({
             type: "persist_failed", token: effect.token,
-            message: errorMessage(error, "没保存上，还是原来的设置"),
+            message: errorMessage(error, t("err.settings_kept")),
           });
         }
       }
@@ -145,7 +148,7 @@
         dispatch({ type: flow.baselineReady ? "history_changed" : "baseline", snapshot: next });
       }
     } catch (error) {
-      if (!destroyed) runtimeError = errorMessage(error, "还没读到复制记录或健康状态，再试一次");
+      if (!destroyed) runtimeError = errorMessage(error, t("guide.read_failed"));
     }
   }
 
@@ -160,7 +163,7 @@
       if (destroyed) unlisten();
       else unlisteners.push(unlisten);
     }).catch((error) => {
-      if (!destroyed) runtimeError = errorMessage(error, "纸笺没能收到后续状态，请重新打开");
+      if (!destroyed) runtimeError = errorMessage(error, t("guide.listen_failed"));
     });
   }
 
@@ -184,10 +187,10 @@
       flow = pending ? { ...restored, pending, nextToken } : restored;
       animationSeen = flow.guide.phase !== "await_copy";
     } else {
-      loadError = errorMessage(settingsResult.reason, "还没读到设置，再试一次");
+      loadError = errorMessage(settingsResult.reason, t("guide.settings_failed"));
     }
     if (captureResult.status === "rejected") {
-      runtimeError = errorMessage(captureResult.reason, "还没读到记录开关，再试一次");
+      runtimeError = errorMessage(captureResult.reason, t("guide.read_failed"));
     }
     if (historyResult.status === "fulfilled") {
       snapshot = historyResult.value;
@@ -197,18 +200,18 @@
         if (settingsResult.status === "fulfilled" && health.store !== "loading") {
           dispatch({ type: "restore", snapshot: historyResult.value });
         } else if (settingsResult.status === "rejected") {
-          loadError = `${loadError}；没有可信基线，暂未改动引导进度`;
+          loadError = loadError;
         }
         // restore 的普通保存会清掉旧提示；最后写入真实类型化健康，暂停/故障不能被基线保存掩盖。
         dispatch({ type: "health_changed", health, paused });
       }
     } else {
-      const message = errorMessage(historyResult.reason, "还没读到复制记录，再试一次");
-      loadError = `${loadError ? `${loadError}；` : ""}还没读到复制记录：${message}`;
+      const reason = errorMessage(historyResult.reason, "");
+      loadError ||= t("guide.read_failed") + (reason ? ` (${reason})` : "");
     }
     if (healthResult.status === "rejected") {
-      const message = errorMessage(healthResult.reason, "还没读到健康状态，再试一次");
-      loadError = `${loadError ? `${loadError}；` : ""}没有可信健康状态，暂未改动引导进度：${message}`;
+      const reason = errorMessage(healthResult.reason, "");
+      loadError ||= t("guide.read_failed") + (reason ? ` (${reason})` : "");
     }
     loaded = true;
     acceptEvents = settingsResult.status === "fulfilled";
@@ -226,7 +229,7 @@
     if (rect.width <= 0 || rect.height <= 0) return;
     void ipc.setGuideHitRegions([{ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }], devicePixelRatio)
       .catch((error) => {
-        if (!destroyed) runtimeError = errorMessage(error, "纸笺的点击范围没能更新，请重新打开");
+        if (!destroyed) runtimeError = errorMessage(error, t("guide.listen_failed"));
       });
   }
 
@@ -258,7 +261,7 @@
         && flow.session === null && flow.notice?.kind === "paste_failed") {
         void ipc.macAccessibilityStatus()
           .then((enabled) => { if (!destroyed && flow.lastSession === session && flow.notice?.kind === "paste_failed") accessibilityNeeded = !enabled; })
-          .catch(() => { if (!destroyed && flow.lastSession === session && flow.notice?.kind === "paste_failed") runtimeError = "辅助功能权限没读到，请重新呼出试试"; });
+          .catch(() => { if (!destroyed && flow.lastSession === session && flow.notice?.kind === "paste_failed") runtimeError = t("about.accessibility_failed"); });
       }
     });
     bind(ipc.onCaptureChanged, ({ paused }) => {
@@ -307,18 +310,18 @@
     data-animation-count={animationCount}
     bind:this={paper}
     role="dialog"
-    aria-label="拈来首次启动"
+    aria-label={t("app.title.guide")}
   >
     <header class="topline">
-      <span class="brand">拈来 · 首次启动</span>
+      <span class="brand">{t("app.title.guide")}</span>
       <div class="window-actions">
-        <button type="button" class="quiet" data-action="skip-guide" aria-label="跳过整份引导" onclick={() => dispatch({ type: "skip_guide" })}>跳过</button>
-        <button type="button" class="close" data-action="close-guide" aria-label="关闭纸笺并跳过整份引导" onclick={() => dispatch({ type: "close_guide" })}>×</button>
+        <button type="button" class="quiet" data-action="skip-guide" aria-label={t("guide.skip_all")} onclick={() => dispatch({ type: "skip_guide" })}>{t("guide.skip")}</button>
+        <button type="button" class="close" data-action="close-guide" aria-label={t("guide.skip_all")} onclick={() => dispatch({ type: "close_guide" })}>×</button>
       </div>
     </header>
 
-    <ol class="steps" aria-label="首次启动进度">
-      {#each ["复制一句", "看它记下", "呼出贴出"] as label, index}
+    <ol class="steps" aria-label={t("guide.progress")}>
+      {#each [t("guide.step_copy"), t("guide.step_saved"), t("guide.step_paste")] as label, index}
         <li class:active={currentStep === index + 1} class:done={currentStep > index + 1} aria-current={currentStep === index + 1 ? "step" : undefined}>
           <span>{index + 1}</span>{label}
         </li>
@@ -327,61 +330,61 @@
 
     <div class="content">
       {#if visibleGuide.phase === "await_copy"}
-        <p class="eyebrow">第一拍 · 复制</p>
-        <h1>先复制一句话</h1>
-        <p>选中能打字的地方的一句话，按 <kbd>{keyLabel("Ctrl")}</kbd> + <kbd>C</kbd>。拈来真实记下后，才会进入下一拍。</p>
+        <p class="eyebrow">{t("guide.one_label")}</p>
+        <h1>{t("guide.copy_title")}</h1>
+        <p><Rich tag="kbd" text={t("guide.copy_body", { key: keyLabel("Ctrl+C") })} /></p>
         <div class="actions">
-          <button type="button" class="primary" data-action="copy-sample" disabled={!loaded} onclick={() => dispatch({ type: "copy_sample" })}>帮我复制一句</button>
+          <button type="button" class="primary" data-action="copy-sample" disabled={!loaded} onclick={() => dispatch({ type: "copy_sample" })}>{t("guide.copy_for_me")}</button>
         </div>
       {:else if visibleGuide.phase === "await_show"}
-        <p class="eyebrow">第二拍 · 记下了</p>
-        <h1>这句已经记下</h1>
-        {#if sample}<blockquote data-sample>{sample.preview || "这条没有文字摘要"}</blockquote>{/if}
-        <p><strong>先点一下能打字的地方，再呼出拈来。</strong>比如点一下记事本里要写文字的位置。</p>
-        <p class="hint">确认后打开面板；你的呼出键是 <kbd>{displayHotkey(hotkey)}</kbd>。</p>
+        <p class="eyebrow">{t("guide.two_label")}</p>
+        <h1>{t("guide.saved_title")}</h1>
+        {#if sample}<blockquote data-sample>{briefOf(sample) || t("guide.no_text")}</blockquote>{/if}
+        <p><strong>{t("guide.click_first")}</strong> {t("guide.click_example")}</p>
+        <p class="hint"><Rich tag="kbd" text={t("guide.your_hotkey", { hotkey: displayHotkey(hotkey) })} /></p>
         <div class="actions">
-          <button type="button" class="primary" data-action="confirm-target" aria-label="我已选好位置，呼出拈来" disabled={!loaded} onclick={() => dispatch({ type: "input_target_confirmed" })}>我已选好位置</button>
+          <button type="button" class="primary" data-action="confirm-target" aria-label={t("guide.target_ready")} disabled={!loaded} onclick={() => dispatch({ type: "input_target_confirmed" })}>{t("guide.target_ready")}</button>
         </div>
       {:else if visibleGuide.phase === "await_paste"}
-        <p class="eyebrow">第三拍 · 贴出</p>
-        <h1>这是你的第一手牌</h1>
-        {#if sample}<blockquote data-sample>{sample.preview || "这条没有文字摘要"}</blockquote>{/if}
+        <p class="eyebrow">{t("guide.three_label")}</p>
+        <h1>{t("guide.paste_title")}</h1>
+        {#if sample}<blockquote data-sample>{briefOf(sample) || t("guide.no_text")}</blockquote>{/if}
         {#if needsOpen}
-          <p><strong>先点一下能打字的地方，再呼出拈来。</strong>光标闪动时，就可以再试一次。</p>
+          <p><strong>{t("guide.click_first")}</strong> {t("guide.cursor_blinks")}</p>
           <div class="actions">
             <button
               type="button"
               class="primary"
               data-action={retryOpen ? "retry-paste" : "confirm-target"}
-              aria-label="我已选好位置，再试一次"
+              aria-label={t("guide.target_ready")}
               disabled={!loaded}
               onclick={() => dispatch({ type: "input_target_confirmed" })}
-            >{retryOpen ? "再试一次" : "我已选好位置"}</button>
+            >{retryOpen ? t("err.try_again") : t("guide.target_ready")}</button>
           </div>
         {:else}
-          <p>第 1 张就是上面这条。按 <kbd>1</kbd>，把它贴进你刚选好的位置。</p>
-          <p class="hint">在面板里选中刚复制的内容，按回车试试。</p>
+          <p><Rich tag="kbd" text={t("guide.press_first")} /></p>
+          <p class="hint">{t("guide.or_enter")}</p>
         {/if}
       {:else if visibleGuide.phase === "completed"}
-        <p class="eyebrow">完成</p>
-        <h1>三拍都完成了</h1>
-        <p>进度已经保存。下次呼出时，列表下方会显示新手提示。</p>
+        <p class="eyebrow">{t("common.done")}</p>
+        <h1>{t("guide.finished_title")}</h1>
+        <p>{t("guide.finished_body")}</p>
       {:else}
-        <p class="eyebrow">已跳过</p>
-        <h1>以后可以再看</h1>
-        <p>这次选择已经保存，不会显示新手提示。</p>
+        <p class="eyebrow">{t("guide.skipped")}</p>
+        <h1>{t("guide.skipped_title")}</h1>
+        <p>{t("guide.skipped_body")}</p>
       {/if}
 
       {#if flow.pending}
-        <p class="saving" role="status">正在保存这一步…</p>
+        <p class="saving" role="status">{t("common.saving")}</p>
       {/if}
       {#if flow.notice}
         <div class:problem={flow.notice.kind !== "info"} class="notice" role={flow.notice.kind === "info" ? "status" : "alert"}>
-          <p>{accessibilityNeeded ? "在‘系统设置 › 隐私与安全性 › 辅助功能’里打开拈来，就能直接贴进去" : flow.notice.message}</p>
-          {#if accessibilityNeeded}<button type="button" class="text-button" onclick={() => { void ipc.macOpenAccessibilitySettings().catch(() => { runtimeError = "系统设置没打开，请手动打开辅助功能设置"; }); }}>去设置</button>{/if}
+          <p>{accessibilityNeeded ? t("guide.accessibility") : flow.notice.message}</p>
+          {#if accessibilityNeeded}<button type="button" class="text-button" onclick={() => { void ipc.macOpenAccessibilitySettings().catch(() => { runtimeError = t("feedback.open_accessibility"); }); }}>{t("feedback.open_settings")}</button>{/if}
           {#if flow.notice.settingsPage}
             <button type="button" class="text-button" data-action={`settings-${flow.notice.settingsPage}`} onclick={() => openSettings(flow.notice!.settingsPage!)}>
-              打开{flow.notice.settingsPage === "data" ? "数据与备份" : flow.notice.settingsPage === "privacy" ? "记录与隐私" : "通用"}设置
+              {t("feedback.open_settings")}
             </button>
           {/if}
         </div>
@@ -389,7 +392,7 @@
       {#if loadError}
         <div class="notice problem" role="alert">
           <p>{loadError}</p>
-          <button type="button" class="text-button" data-action="retry-load" onclick={retryLoad}>再试一次</button>
+          <button type="button" class="text-button" data-action="retry-load" onclick={retryLoad}>{t("common.retry")}</button>
         </div>
       {/if}
       {#if runtimeError}<p class="notice problem" role="alert">{runtimeError}</p>{/if}
@@ -397,10 +400,10 @@
     {#if visibleGuide.phase === "await_paste" || (flow.pending && flow.notice?.kind === "save_failed")}
       <div class="paper-actions">
         {#if visibleGuide.phase === "await_paste"}
-          <button type="button" class="quiet" data-action="skip-step" onclick={() => dispatch({ type: "skip_step" })}>跳过这一步</button>
+          <button type="button" class="quiet" data-action="skip-step" onclick={() => dispatch({ type: "skip_step" })}>{t("guide.skip_step")}</button>
         {/if}
         {#if flow.pending && flow.notice?.kind === "save_failed"}
-          <button type="button" class="primary" data-action="retry-persist" onclick={() => dispatch({ type: "retry_persist" })}>重试保存</button>
+          <button type="button" class="primary" data-action="retry-persist" onclick={() => dispatch({ type: "retry_persist" })}>{t("common.retry")}</button>
         {/if}
       </div>
     {/if}
@@ -415,7 +418,7 @@
   :global(button:focus-visible) { outline: 2px solid var(--hand-seal); outline-offset: 2px; }
   .guide-stage { position: relative; width: 100%; height: 100%; pointer-events: none; }
   .guide-paper {
-    position: absolute; left: 20px; bottom: 0; display: flex; flex-direction: column; width: 320px; max-height: 344px;
+    position: absolute; left: 20px; bottom: 0; display: flex; flex-direction: column; width: 320px; max-height: 424px;
     overflow: hidden; pointer-events: auto; padding: 12px 16px 16px;
     background: var(--hand-paper); color: var(--hand-ink); border: 1px solid var(--hand-line-strong);
     border-radius: 4px; box-shadow: var(--hand-lift); scrollbar-width: thin;
@@ -428,7 +431,7 @@
   button.primary { border-color: var(--hand-seal); background: var(--hand-seal); color: var(--hand-on-seal); font-weight: 600; }
   button.quiet, button.close { background: transparent; border-color: transparent; }
   button.close { width: 32px; padding: 0; font-size: 20px; line-height: 1; }
-  .steps { display: flex; gap: 8px; margin: 8px 0 12px; padding: 0; list-style: none; }
+  .steps { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 8px 0 12px; padding: 0; list-style: none; }
   .steps li { display: flex; align-items: center; gap: 4px; color: var(--hand-ink-3); font-size: 12px; white-space: nowrap; }
   .steps li span { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--hand-line-strong); border-radius: 50%; font-size: 12px; }
   .steps li.active { color: var(--hand-ink); font-weight: 600; }
@@ -441,7 +444,7 @@
   p { margin: 0; font-size: 13px; line-height: 1.65; }
   p.hint { color: var(--hand-ink-2); font-size: 12px; }
   blockquote { margin: 0; padding: 8px 12px; border-left: 2px solid var(--hand-line-strong); background: var(--hand-card); color: var(--hand-ink-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-  kbd { padding: 0 4px; border: 1px solid var(--hand-key-line); border-radius: 2px; background: var(--hand-key); font: 12px var(--font-mono); }
+  .content :global(kbd) { padding: 0 4px; border: 1px solid var(--hand-key-line); border-radius: 2px; background: var(--hand-key); font: 12px var(--font-mono); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .notice { padding: 8px; border-left: 2px solid var(--hand-line-strong); background: var(--hand-card); }
   .notice.problem { border-left-color: var(--state-caution); }

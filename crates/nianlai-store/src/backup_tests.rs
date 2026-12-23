@@ -656,14 +656,14 @@ fn tampering_fails_at_the_right_step_and_leaves_data_alone() {
     });
     let inspection = inspect_backup(&target.0, &bad);
     assert_eq!(failed_step(&inspection), "hashes");
-    assert!(inspection.steps[1].detail.contains("多出"));
+    assert!(inspection.steps[1].detail.contains("对不上"));
     check_untouched(&inspection);
     tamper(&file, &bad, |list| {
         list.retain(|(n, _)| n != "icons/other.png")
     });
     let inspection = inspect_backup(&target.0, &bad);
     assert_eq!(failed_step(&inspection), "hashes");
-    assert!(inspection.steps[1].detail.contains("缺少"));
+    assert!(inspection.steps[1].detail.contains("对不上"));
     check_untouched(&inspection);
     // 清单里的大小不符。
     tamper(&file, &bad, |list| {

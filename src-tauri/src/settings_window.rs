@@ -4,6 +4,7 @@
 //! `create: false` 再用代码建，窗口定义就分在两处），常驻的第二个 WebView2 渲染进程也会抬高
 //! 面板隐藏时的内存基线。页面是前端的第二个入口 `settings.html`。
 
+use nianlai_i18n::t;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// 设置窗口的标签。`lib.rs` 的关闭处理按它区分：关设置窗口只销毁这个窗口，不退出程序。
@@ -40,7 +41,7 @@ pub fn open_page(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     }
     let url = page_url(page);
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(url.into()))
-        .title("拈来 · 设置")
+        .title(t!(APP_TITLE_SETTINGS))
         .inner_size(DEFAULT_SIZE.0, DEFAULT_SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .resizable(true)

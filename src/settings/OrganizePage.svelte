@@ -4,6 +4,7 @@
   // 每张牌的草稿由 FavoriteCard 各自串行保存；移出与撤销只调用既有收藏 IPC。
   import { onMount, tick } from "svelte";
   import { flip } from "svelte/animate";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { HistoryItem } from "../lib/ipc";
   import { reducedMotion } from "../lib/preferences";
@@ -44,7 +45,7 @@
       catch (value) {
         if (!disposed) {
           orderPhase = "failed";
-          orderError = `操作没有完成，请重试 · ${message(value)}`;
+          orderError = `${t("err.generic")} · ${message(value)}`;
         }
       }
     };
@@ -58,7 +59,7 @@
       items = await ipc.getFavorites();
       loadError = "";
     } catch (value) {
-      loadError = `没读到收藏，关掉窗口再开试试 · ${message(value)}`;
+      loadError = `${t("favorites.reopen")} · ${message(value)}`;
     }
   }
 
@@ -78,9 +79,9 @@
 
   function original(item: HistoryItem) {
     const kind = cardKind(item);
-    if (kind === "image") return `图片${imageSize(item) ? ` · ${imageSize(item)}` : ""}`;
-    if (kind === "file") return item.file_names.join("、") || item.preview || "文件";
-    return item.preview || "（空文本）";
+    if (kind === "image") return `${t("kind.image")}${imageSize(item) ? ` · ${imageSize(item)}` : ""}`;
+    if (kind === "file") return item.file_names.join(", ") || item.preview || t("kind.file");
+    return item.preview || t("panel.blank");
   }
 
   function savedLabel(updated: HistoryItem) {
@@ -123,7 +124,7 @@
     } catch (value) {
       await reloadMembers(before);
       orderPhase = "failed";
-      orderError = `顺序没保存上，再拖一次 · ${message(value)}`;
+      orderError = `${t("favorites.order_failed")} · ${message(value)}`;
       return false;
     }
   }
@@ -210,7 +211,7 @@
     if (disabled || memberBusy || busyCards[id] || !items?.some((item) => item.id === id)) return;
     if (drag) {
       orderPhase = "failed";
-      orderError = "先结束拖动，再移出收藏或撤销";
+      orderError = t("favorites.finish_drag");
       return;
     }
     // 从点击同步锁牌，之后 flush、reorder、setFavorite 的任何在途窗口都不接受晚到编辑。
@@ -226,7 +227,7 @@
         if (!(await commitOrder(before, before, true))) return;
         await ipc.setFavorite(id, false);
         const item = items.find((entry) => entry.id === id);
-        if (!item) throw new Error("没有找到要移出的收藏");
+        if (!item) throw new Error(t("err.item_gone"));
         openCards[id] = false;
         items = items.filter((entry) => entry.id !== id);
         undo = { item, ids, error: "", busy: false };
@@ -241,7 +242,7 @@
         else emptyState?.focus();
       } catch (value) {
         orderPhase = "failed";
-        orderError = `没能移出收藏，再试一次 · ${message(value)}`;
+        orderError = `${t("err.favorite")} · ${message(value)}`;
       } finally {
         memberBusy = false;
         if (!removed) busyCards[id] = false;
@@ -254,7 +255,7 @@
     if (!snapshot || snapshot.busy || memberBusy) return;
     if (drag) {
       orderPhase = "failed";
-      orderError = "先结束拖动，再移出收藏或撤销";
+      orderError = t("favorites.finish_drag");
       return;
     }
     memberBusy = true;
@@ -265,7 +266,7 @@
           // 顺序不能反：先让 ID 回到收藏集合，再提交包含它的原完整列表。
           await ipc.setFavorite(snapshot.item.id, true);
         } catch (value) {
-          undo = { ...snapshot, busy: false, error: `撤销没完成，再试一次 · ${message(value)}` };
+          undo = { ...snapshot, busy: false, error: `${t("err.undo")} · ${message(value)}` };
           return;
         }
         try {
@@ -277,7 +278,7 @@
         } catch (value) {
           // 收藏可能已经恢复、顺序可能仍在末尾；重读真实状态，不能把快照当成事实。
           await reloadMembers(items ?? []);
-          undo = { ...snapshot, busy: false, error: `撤销没完成，再试一次 · ${message(value)}` };
+          undo = { ...snapshot, busy: false, error: `${t("err.undo")} · ${message(value)}` };
         }
       } finally {
         memberBusy = false;
@@ -291,29 +292,29 @@
 
 <section class="page favorite-page">
   <div class="favorite-heading">
-    <div><h2>收藏</h2><p class="page-intro">呼出后按 → 切换到收藏。排好顺序，手就能记住。</p></div>
+    <div><h2>{t("panel.favorites")}</h2><p class="page-intro">{t("favorites.intro")}</p></div>
     <span class="order-status" data-order-status data-phase={orderPhase} role={orderPhase === "failed" ? "alert" : "status"}>
-      {#if orderPhase === "saving"}正在保存…{:else if orderPhase === "saved"}✓ 已保存{:else if orderPhase === "failed"}{orderError}{/if}
+      {#if orderPhase === "saving"}{t("common.saving")}{:else if orderPhase === "saved"}✓ {t("common.saved")}{:else if orderPhase === "failed"}{orderError}{/if}
     </span>
   </div>
 
-  <div class="favorite-help"><span>拖动换位置，数字跟着位置走</span><span>点一张翻到背面，写标题和备注</span><span>选中后 {keyLabel("Alt+↑")} / {keyLabel("Alt+↓")} 也能换位置</span></div>
+  <div class="favorite-help"><span>{t("favorites.help_drag")}</span><span>{t("favorites.help_edit")}</span><span>{t("favorites.help_keys", { up: keyLabel("Alt+↑"), down: keyLabel("Alt+↓") })}</span></div>
 
   {#if undo}
     <div class="undo" class:failed={!!undo.error} data-favorite-undo role={undo.error ? "alert" : "status"}>
-      <span>{undo.error || "已移出收藏 ·"}</span>
-      <button type="button" bind:this={undoButton} data-action="undo-favorite" disabled={undo.busy || memberBusy || !!drag} onclick={restore}>撤销</button>
+      <span>{undo.error || `${t("favorites.removed")} ·`}</span>
+      <button type="button" bind:this={undoButton} data-action="undo-favorite" disabled={undo.busy || memberBusy || !!drag} onclick={restore}>{t("common.undo")}</button>
     </div>
   {/if}
 
   {#if loadError}<p class="load-error" role="alert">{loadError}</p>{/if}
   {#if orderError && orderPhase !== "failed"}<p class="load-error" role="alert">{orderError}</p>{/if}
   {#if items === null}
-    {#if !loadError}<p class="empty">正在读取…</p>{/if}
+    {#if !loadError}<p class="empty">{t("common.reading")}</p>{/if}
   {:else if !items.length}
-    <p class="empty" data-favorite-empty bind:this={emptyState} tabindex="-1">还没有收藏的。呼出后选一张，按 {keyLabel("Ctrl+D")}</p>
+    <p class="empty" data-favorite-empty bind:this={emptyState} tabindex="-1">{t("panel.no_favorites", { key: keyLabel("Ctrl+D") })}</p>
   {:else}
-    <ol class="favorite-grid" data-favorite-grid bind:this={grid} aria-label="收藏" aria-busy={memberBusy} class:dragging={!!drag?.moved}>
+    <ol class="favorite-grid" data-favorite-grid bind:this={grid} aria-label={t("panel.favorites")} aria-busy={memberBusy} class:dragging={!!drag?.moved}>
       {#each items as item, index (item.id)}
         <li
           data-favorite-card
@@ -341,14 +342,14 @@
       {/each}
     </ol>
   {/if}
-  <p class="favorite-rule">数字对应当前位置。复制、粘贴不会改变收藏顺序，原内容也不能在这里改。</p>
+  <p class="favorite-rule">{t("favorites.rule")}</p>
 </section>
 
 {#if drag?.moved}
   {@const item = items?.find((entry) => entry.id === drag?.id)}
   {#if item}
     <div class="drag-ghost" aria-hidden="true" style={`transform:translate(${drag.x - drag.grabX}px,${drag.y - drag.grabY}px);width:${drag.width}px;height:${drag.height}px`}>
-      <span>{(items?.findIndex((entry) => entry.id === item.id) ?? -1) + 1}</span><strong>{item.title || original(item)}</strong><small>松开保存位置</small>
+      <span>{(items?.findIndex((entry) => entry.id === item.id) ?? -1) + 1}</span><strong>{item.title || original(item)}</strong><small>{t("favorites.drop")}</small>
     </div>
   {/if}
 {/if}

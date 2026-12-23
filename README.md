@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nianlai.top/"><b>官网 nianlai.top</b></a> · <a href="#下载">下载</a> · <a href="#使用">使用</a> · <a href="#数据与隐私">数据与隐私</a> · <a href="#反馈与参与">反馈与参与</a> · <a href="#english">English</a>
+  <a href="https://nianlai.top/"><b>官网 nianlai.top</b></a> · <a href="#下载">下载</a> · <a href="#使用">使用</a> · <a href="#数据与隐私">数据与隐私</a> · <a href="#反馈与参与">反馈与参与</a> · <a href="README.en.md">English</a>
 </p>
 
 拈来是一个开源的剪贴板历史工具（Windows，macOS Beta）：复制过的内容都留在本机，按一下快捷键呼出，挑一条直接粘贴到你正在用的程序里。呼出面板时**不抢焦点**，光标还在原来的位置；打字就能搜，中文也能搜。
@@ -37,6 +37,7 @@
 - **收藏**：常用的内容设为收藏后单独一栏（← → 切换）、顺序固定，可以加标题和备注，不随历史过期。
 - **选中就看得全**：列表按时间分组，标着来源程序的图标；选中哪条，右边就显示它的全文、大图或颜色。深浅主题跟随系统。
 - **保留格式**：文字、富文本、图片、文件都按原格式记录，并显示来源程序的图标。
+- **11 种界面语言**：简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Português、Русский、Italiano，默认跟随系统，可在设置的“通用”页里换。
 - **本地优先**：数据只存在本机，不上传。
 
 ## 看一看
@@ -121,15 +122,15 @@
 | ← → | 切换“最近”和“收藏” |
 | 直接打字 | 搜索最近和收藏。最后一个词是类型、时间或程序名时，按 Tab 只看这一类，搜索框空着时 Backspace 去掉。按 Ctrl+F 或点击搜索框后，首位也能输入数字。Ctrl+1–7 取用对应结果 |
 | Ctrl+Enter | 粘贴为纯文本 |
-| Shift+Enter | 只复制当前一张，不粘贴（有已选时不执行，会提示） |
+| Shift+Enter | 只复制当前这条，不粘贴（有已选时不执行，会提示） |
 | Tab | 放大预览（长文、原图），再按收回；放大时 ↑ ↓ 滚动，← → 换一条，Z 切换原图 |
 | 空格 | 多选，再按一次取消，行里标着顺序；Backspace 放回最后选的一条。搜索时空格用来打字 |
-| Ctrl+Shift+Enter | 已选的逐张放：之后每按一次 Ctrl+V 粘贴下一张，Esc 结束 |
+| Ctrl+Shift+Enter | 已选的逐条粘贴：之后每按一次 Ctrl+V 粘贴下一条，Esc 结束 |
 | Ctrl+E | 编辑当前这条（文字和富文本） |
 | Ctrl+J | 去掉换行，接成一行再粘贴 |
 | 右键 | 只复制、纯文本粘贴、去换行粘贴、逐字键入、编辑、放大预览、收藏等，菜单里标着快捷键 |
 | Ctrl+D | 设为收藏 / 取消收藏；有已选时对全部已选生效 |
-| Delete | 把当前这张放进回收站，有已选时一起删（收藏的要按住不放，进度走满才删）；搜索时用 Ctrl+Delete |
+| Delete | 把当前这条放进回收站，有已选时一起删（收藏的要按住不放，进度走满才删）；搜索时用 Ctrl+Delete |
 | Ctrl+Z | 快速模式可连续撤销删除和编辑。搜索中刚删除时优先撤销删除，继续打字后恢复文字撤销 |
 | Esc | 依次关闭浮层、清空搜索与筛选、清空已选、收起面板 |
 
@@ -168,10 +169,6 @@
 ## 反馈与参与
 
 问题和建议欢迎提 [Issue](https://github.com/eiaao/nianlai/issues)。想从源码构建或参与开发，见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-## English
-
-Nianlai (拈来) is an open-source clipboard history manager for Windows and macOS. Press <kbd>Ctrl</kbd>+<kbd>`</kbd> to open the panel **without stealing focus**, type to search (including Chinese), and press Enter or 1–7 to paste straight into the app you were using. Everything stays on your machine. The only network request is an optional update check that downloads one small version file from GitHub (can be turned off in Settings > About); nothing is uploaded. Downloads are on [Releases](https://github.com/eiaao/nianlai/releases): a portable zip for Windows x64, and a macOS 13+ Beta as a universal DMG (unsigned; allow it under Accessibility to paste directly). On macOS the default hotkey is <kbd>Control</kbd>+<kbd>`</kbd>. Website: [nianlai.top](https://nianlai.top/) — try it right in the browser.
 
 ## 许可证
 

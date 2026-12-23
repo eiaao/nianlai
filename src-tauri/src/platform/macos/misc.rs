@@ -62,11 +62,12 @@ pub mod hash {
 }
 
 pub mod dialog {
+    use nianlai_i18n::t;
     use std::{path::Path, process::Command};
 
     pub fn error(text: &str) {
         rfd::MessageDialog::new()
-            .set_title("拈来")
+            .set_title(t!(APP_NAME))
             .set_description(text)
             .set_level(rfd::MessageLevel::Error)
             .show();
@@ -77,14 +78,14 @@ pub mod dialog {
         save: bool,
         default_name: &str,
     ) -> Result<Option<String>, String> {
-        let dialog = rfd::FileDialog::new().add_filter("拈来备份", &["nianlai-backup"]);
+        let dialog = rfd::FileDialog::new().add_filter(t!(BACKUP_FILTER), &["nianlai-backup"]);
         let file = if save {
             dialog
-                .set_title("导出备份")
+                .set_title(t!(BACKUP_EXPORT_TITLE))
                 .set_file_name(default_name)
                 .save_file()
         } else {
-            dialog.set_title("选择要导入的备份").pick_file()
+            dialog.set_title(t!(BACKUP_IMPORT_TITLE)).pick_file()
         };
         Ok(file.map(|path| path.to_string_lossy().into_owned()))
     }
@@ -94,11 +95,11 @@ pub mod dialog {
             .arg("-R")
             .arg(path)
             .status()
-            .map_err(|error| format!("无法打开访达：{error}"))?;
+            .map_err(|error| format!("{}: {error}", t!(ERR_FINDER)))?;
         if status.success() {
             Ok(())
         } else {
-            Err("无法打开访达".into())
+            Err(t!(ERR_FINDER).into())
         }
     }
 }
@@ -106,7 +107,7 @@ pub mod dialog {
 pub mod memory {
     // macOS 没有 Windows 进程树采样，这里不需要。
     pub fn sample() -> serde_json::Value {
-        serde_json::json!({"error": "macOS 暂不采样"})
+        serde_json::json!({"error": "macOS 暂不采样"}) // i18n:allow 只进日志
     }
 }
 
@@ -178,7 +179,7 @@ pub mod webview {
 pub mod ime {
     // macOS 没有 Windows 输入法窗口，这里不需要。
     pub fn query(_window: usize) -> serde_json::Value {
-        serde_json::json!({"error": "macOS 不读取 Windows 输入法状态"})
+        serde_json::json!({"error": "macOS 不读取 Windows 输入法状态"}) // i18n:allow 只进日志
     }
 
     // macOS 没有 Windows 输入法窗口，这里不需要。
@@ -309,9 +310,9 @@ pub mod monitor {
     }
 
     pub(crate) fn current_target_screen() -> Result<(NSPoint, NSRect, f64), String> {
-        let mtm = MainThreadMarker::new().ok_or("显示器查询需要在主线程执行")?;
+        let mtm = MainThreadMarker::new().ok_or("显示器查询需要在主线程执行")?; // i18n:allow 只进日志
         let screens = NSScreen::screens(mtm);
-        let primary = screens.firstObject().ok_or("没有可用的显示器")?;
+        let primary = screens.firstObject().ok_or("没有可用的显示器")?; // i18n:allow 只进日志
         let primary_top = primary.frame().origin.y + primary.frame().size.height;
         let mouse = NSEvent::mouseLocation();
         let mouse = NSPoint::new(mouse.x, primary_top - mouse.y);

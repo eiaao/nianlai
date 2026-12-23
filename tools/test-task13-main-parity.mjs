@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { i18nModule } from "./i18nTest.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -74,14 +75,17 @@ async function compilePanel(baseline) {
   const guideCardsPath = join(temporary, "guideCards.mjs");
   const panelActionsPath = join(temporary, "panelActions.mjs");
   const platformPath = join(temporary, "platform.mjs");
+  const i18nPath = join(temporary, "i18n.mjs");
   const statePath = join(temporary, "state.mjs");
+  const link = (text) => text.replace(/(from\s+)"\.\/(platform|i18n\.svelte)"/g, (_, prefix, name) => prefix + JSON.stringify(pathToFileURL(name === "platform" ? platformPath : i18nPath).href));
+  writeFileSync(i18nPath, i18nModule());
   writeFileSync(ipcPath, IPC);
   const transpile = (text) => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, useDefineForClassFields: true } }).outputText;
-  writeFileSync(cardsPath, transpile(source("src/lib/cards.ts", baseline)));
+  writeFileSync(cardsPath, link(transpile(source("src/lib/cards.ts", baseline))));
   writeFileSync(preferencesPath, transpile(source("src/lib/preferences.ts", baseline)));
-  if (!baseline) writeFileSync(platformPath, transpile(source("src/lib/platform.ts", false)));
-  if (!baseline) writeFileSync(guideCardsPath, transpile(source("src/lib/guideCards.ts", false)).replace('"./platform"', JSON.stringify(pathToFileURL(platformPath).href)));
-  if (!baseline) writeFileSync(panelActionsPath, transpile(source("src/lib/panelActions.ts", false)));
+  if (!baseline) writeFileSync(platformPath, link(transpile(source("src/lib/platform.ts", false))));
+  if (!baseline) writeFileSync(guideCardsPath, link(transpile(source("src/lib/guideCards.ts", false))));
+  if (!baseline) writeFileSync(panelActionsPath, link(transpile(source("src/lib/panelActions.ts", false))));
   const stripped = transpile(source("src/lib/state.svelte.ts", baseline));
   const clientUrl = pathToFileURL(require.resolve("svelte/internal/client")).href;
   const imports = new Map([
@@ -90,9 +94,10 @@ async function compilePanel(baseline) {
     ["./cards", pathToFileURL(cardsPath).href], ["./guideCards", pathToFileURL(guideCardsPath).href],
     ["./panelActions", pathToFileURL(panelActionsPath).href],
     ["./platform", pathToFileURL(platformPath).href],
+    ["./i18n.svelte", pathToFileURL(i18nPath).href],
   ]);
   const compiled = compileModule(stripped, { filename: "state.svelte.js", generate: "client", dev: false }).js.code
-    .replace(/(from\s+)(["'])(svelte\/internal\/client|svelte|\.\/ipc|\.\/preferences|\.\/cards|\.\/guideCards|\.\/panelActions|\.\/platform)\2/g,
+    .replace(/(from\s+)(["'])(svelte\/internal\/client|svelte|\.\/ipc|\.\/preferences|\.\/cards|\.\/guideCards|\.\/panelActions|\.\/platform|\.\/i18n\.svelte)\2/g,
       (_, prefix, _quote, specifier) => prefix + JSON.stringify(imports.get(specifier)));
   writeFileSync(statePath, compiled);
   const [{ PanelState }, ipc] = await Promise.all([import(pathToFileURL(statePath).href), import(pathToFileURL(ipcPath).href)]);

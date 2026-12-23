@@ -6,6 +6,7 @@ mod guide_window;
 mod health;
 mod history;
 mod hotkey;
+mod language;
 mod log;
 mod panel;
 mod paste;
@@ -22,6 +23,7 @@ mod win_v;
 
 use app::Controller;
 use history::History;
+use nianlai_i18n::t;
 use panel::Action;
 use serde_json::json;
 use std::time::Instant;
@@ -72,10 +74,10 @@ fn open_data_directory_with(
     open: impl FnOnce(&std::path::Path) -> Result<(), String>,
 ) -> Result<(), String> {
     if path.as_os_str().is_empty() {
-        return Err("没读到存东西的目录".to_owned());
+        return Err(t!(ERR_DIR_UNKNOWN).to_owned());
     }
     if !path.is_dir() {
-        return Err("存东西的文件夹不存在，没法打开".to_owned());
+        return Err(t!(ERR_DIR_MISSING).to_owned());
     }
     open(path)
 }
@@ -86,7 +88,7 @@ fn open_directory(path: &std::path::Path) -> Result<(), String> {
         .arg(path)
         .spawn()
         .map(drop)
-        .map_err(|_| "文件夹没打开，再试一次".to_owned())
+        .map_err(|_| t!(ERR_DIR_OPEN).to_owned())
 }
 
 #[tauri::command]
@@ -94,7 +96,7 @@ async fn open_data_dir(app: AppHandle) -> Result<(), String> {
     let path = app.state::<Controller>().logger.directories.data.clone();
     tauri::async_runtime::spawn_blocking(move || open_data_directory_with(&path, open_directory))
         .await
-        .map_err(|_| "文件夹没打开，再试一次".to_owned())?
+        .map_err(|_| t!(ERR_DIR_OPEN).to_owned())?
 }
 
 #[tauri::command]
@@ -110,7 +112,7 @@ async fn set_settings(
     // 注册/注销由插件派回主线程；不能在主线程持锁等待它们完成。
     tauri::async_runtime::spawn_blocking(move || save_settings(&app, settings))
         .await
-        .map_err(|_| "设置没保存上，再试一次".to_owned())?
+        .map_err(|_| t!(ERR_SETTINGS_FAILED).to_owned())?
 }
 
 // 保存设置的编排：写盘 → 换呼出键 → 广播 → 即时生效 → 记日志。
@@ -122,11 +124,14 @@ fn save_settings(app: &AppHandle, update: serde_json::Value) -> Result<settings:
     let update_hotkey = update.get("hotkey").is_some();
     let update_history = update.get("history").is_some();
     let update_win_v = update.get("win_v").is_some();
+    let mut language_changed = false;
     let (saved, issues) = settings::save(
         &app.state::<settings::Store>(),
         update,
         |saved| hotkey.apply(&saved.hotkey),
         |saved| {
+            // 先换语言再通知：各窗口收到通知后会来取新的语言。
+            language_changed = language::apply(&saved.language);
             if let Err(error) = app.emit("settings:changed", saved) {
                 controller.logger.event(
                     "settings_broadcast_failed",
@@ -143,6 +148,9 @@ fn save_settings(app: &AppHandle, update: serde_json::Value) -> Result<settings:
     // 改了自动清理就马上按新规则清一次，设置页刷新后就能看到结果。
     if update_history {
         app.state::<History>().auto_cleanup();
+    }
+    if language_changed {
+        language::relabel(app);
     }
     if update_win_v {
         win_v::apply(app, saved.win_v, &controller.logger);
@@ -203,7 +211,7 @@ struct SnapshotState {
 fn store_directory(history: &History) -> Result<std::path::PathBuf, String> {
     history
         .store_directory()
-        .ok_or_else(|| "存东西的文件没打开，暂时不能使用存档".to_owned())
+        .ok_or_else(|| t!(STORE_NOT_OPEN).to_owned())
 }
 
 #[tauri::command]
@@ -224,7 +232,7 @@ async fn create_snapshot(history: State<'_, History>, app: AppHandle) -> Result<
         history::snapshots::manual(&directory, &app.state::<Controller>().logger)
     })
     .await
-    .map_err(|_| "存档没生成，再试一次".to_owned())?
+    .map_err(|_| t!(SNAPSHOT_FAILED).to_owned())?
 }
 
 #[tauri::command]
@@ -244,7 +252,7 @@ async fn restore_snapshot(
         )
     })
     .await
-    .map_err(|_| "恢复没完成，再试一次".to_owned())??;
+    .map_err(|_| t!(RESTORE_FAILED).to_owned())??;
     app.state::<Controller>()
         .logger
         .event("quit_source", json!({"source":"snapshot_restore"}));
@@ -287,7 +295,7 @@ async fn choose_backup(
         platform::dialog::choose_backup(owner, save, &name)
     })
     .await
-    .map_err(|_| "文件对话框没完成，再试一次".to_owned())?
+    .map_err(|_| t!(ERR_DIALOG).to_owned())?
 }
 #[tauri::command]
 async fn export_backup(
@@ -300,7 +308,7 @@ async fn export_backup(
 async fn reveal_in_explorer(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || history::backup::reveal(&path))
         .await
-        .map_err(|_| "没做成，再试一次".to_owned())?
+        .map_err(|_| t!(ERR_GENERIC).to_owned())?
 }
 #[tauri::command]
 async fn inspect_backup(
@@ -456,7 +464,7 @@ async fn blocking<T: Send + 'static>(
     let history = history.inner().clone();
     tauri::async_runtime::spawn_blocking(move || job(history))
         .await
-        .map_err(|_| "没做成，再试一次".to_owned())?
+        .map_err(|_| t!(ERR_GENERIC).to_owned())?
 }
 /// 文件条目的每个路径现在还在不在（预览用）；不是文件条目返回 None。
 #[tauri::command]
@@ -544,7 +552,7 @@ async fn copy_selection(app: AppHandle, id: usize, text: String) -> Result<(), S
         app.state::<Controller>().copy_selection(id, &text)
     })
     .await
-    .map_err(|_| "没复制成，再试一次".to_owned())?
+    .map_err(|_| t!(ERR_COPY_FAILED).to_owned())?
 }
 /// 完整预览开着时让钩子把 Z、Ctrl+C 交给面板。
 #[tauri::command]
@@ -612,7 +620,7 @@ fn start_queue(
     // 数量、重复在这里就用中文直接回给前端；面板里还会再查一次。
     paste::queue::validate_ids(&ids)?;
     if mode == paste::request::Mode::Copy {
-        return Err("逐张粘贴只支持粘贴模式，请重新选择。".into());
+        return Err(t!(QUEUE_PASTE_MODE_ONLY).into());
     }
     panel::dispatch(
         &app,
@@ -714,6 +722,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            language::get_language,
             set_settings,
             get_license_notices,
             #[cfg(target_os = "macos")]
@@ -806,6 +815,7 @@ pub fn run() {
             }
             let settings_file = settings::settings_path();
             let (store, issues) = settings::Store::load(settings_file.clone());
+            language::apply(&store.get().language);
             let resolved = settings::Resolved::new(store.get(), settings_file);
             let logger = log::Logger::with_settings(
                 &resolved.directories,
@@ -835,7 +845,7 @@ pub fn run() {
                 store.get().update.state(),
             ));
             app.manage(store);
-            let window = app.get_webview_window("panel").ok_or("panel 窗口不存在")?;
+            let window = app.get_webview_window("panel").ok_or("panel 窗口不存在")?; // i18n:allow 只进日志
             platform::window::no_activate(&window, true)?;
             platform::webview::initialize(&window)?;
             let plan = autocycle::Plan::from_env(&logger);

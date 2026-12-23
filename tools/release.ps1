@@ -37,6 +37,7 @@ $script:ReleaseTarget = 'x86_64-pc-windows-msvc'
 # 使用说明中的产品默认值集中在此处，方便与设置和托盘行为同步。
 $script:UsageDefaults = @{
     Hotkey = 'Ctrl+`（反引号键）'
+    HotkeyEnglish = 'Ctrl+` (the backtick key)'
     SettingsFile = '%APPDATA%\Nianlai\settings.json'
     DataDirectory = '%LOCALAPPDATA%\Nianlai\data'
     LogDirectory = '%LOCALAPPDATA%\Nianlai\logs'
@@ -239,6 +240,22 @@ try {
 $($script:UsageDefaults.Instance)
 $($script:UsageDefaults.AutoStart)
 便携版表示无需安装，历史数据仍保存在上述用户目录中。
+
+----------------------------------------
+
+Nianlai v$Version · Windows x64 portable
+
+To run: unzip everything into a folder you can write to and double-click nianlai.exe. There is nothing to install.
+It needs the Microsoft Edge WebView2 Runtime (included in Windows 11). If it is missing, install Microsoft's WebView2 Evergreen Runtime first.
+This version is not code-signed. If Windows SmartScreen stops it, make sure the file came from a source you trust, then choose "More info" and "Run anyway".
+
+To use: press $($script:UsageDefaults.HotkeyEnglish) to open the panel. You can change the hotkey in Settings from the tray menu.
+The language follows your system. You can choose another one in Settings, on the General page.
+Settings: $($script:UsageDefaults.SettingsFile)
+Data: $($script:UsageDefaults.DataDirectory)
+Logs: $($script:UsageDefaults.LogDirectory)
+To quit: right-click the tray icon and choose Quit, or press Ctrl+Alt+Shift+Q.
+To start Nianlai when you sign in, turn it on in the tray menu.
 "@
     Write-ReleaseText (Join-Path $payload '使用说明.txt') ($instructions + "`r`n")
 

@@ -1,12 +1,12 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte";
   import { keyLabel } from "../platform";
   import { onDestroy, tick, untrack } from "svelte";
   import * as ipc from "../ipc";
   import type { HistoryItem, ImageView, PathCheck, TextChunk } from "../ipc";
-  import { count } from "../format";
   import type { PanelState } from "../state.svelte";
-  import { cardKind, colorValue, isMono } from "../cards";
-  import { PANEL_ACTION_COPY } from "../panelActions";
+  import { briefOf, cardKind, colorValue, isMono } from "../cards";
+  import { panelActionCopy } from "../panelActions";
 
   // 预览的内容：全文、图片、颜色、文件。wide 是放大后的样子（图片用原图、可切原尺寸，文字可以选）；
   // compact 是只读提示里的小样子，只用列表里的摘要，不另外读库。
@@ -108,7 +108,7 @@
   });
   // 头部按全文的字数显示（摘要的字数不准）。
   $effect(() => { if (!compact) panel.fullChars = full?.total ?? null; });
-  const body = $derived(full?.text ?? item?.preview ?? "");
+  const body = $derived(full?.text || (item ? briefOf(item) : ""));
   // 特别长的文字不标命中：逐字拆开太慢。
   const parts = $derived(panel.hitWords.length && body.length <= HIT_CHUNK ? panel.highlights(body) : null);
   // 换了条目或搜索词：回到开头；第一次出现命中时滚过去。之后接着加载后文不再动滚动位置。
@@ -137,64 +137,64 @@
   const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 </script>
 
-{#snippet content()}{#if parts}{#each parts as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{:else}{body || "（空白）"}{/if}{/snippet}
+{#snippet content()}{#if parts}{#each parts as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{:else}{body || t("panel.blank")}{/if}{/snippet}
 
 <div bind:this={root} class="preview-swap" class:compact class:wide class:picture={kind === "image" && !item?.action}>
   {#if !item}
     <div class="empty-preview">
-      <strong>{panel.query ? `没找到“${panel.query}”` : "还没复制过东西"}</strong>
-      <p>{panel.query ? "换个短点的词试试。按 Esc 回到全部。".replace("Esc", keyLabel("Esc")) : "复制点什么，它就出现在这里。"}</p>
+      <strong>{panel.query ? t("preview.not_found", { query: panel.query }) : t("preview.nothing_yet")}</strong>
+      <p>{panel.query ? t("preview.not_found_hint", { key: keyLabel("Esc") }) : t("preview.nothing_yet_hint")}</p>
     </div>
   {:else}
     {#if item.favorite && item.note}<p class="favorite-note">{item.note}</p>{/if}
     {#if item.action}
-      <p class="preview-text">{PANEL_ACTION_COPY[item.action].body.replace("↵", keyLabel("↵"))}</p>
+      <p class="preview-text">{panelActionCopy(item.action).body.replace("↵", keyLabel("↵"))}</p>
     {:else if kind === "image"}
-      <div class="image-stage" class:original={!fit} bind:this={stage} use:measure use:pan role="img" aria-label={item.preview || "图片记录"}>
+      <div class="image-stage" class:original={!fit} bind:this={stage} use:measure use:pan role="img" aria-label={t("kind.image")}>
         {#if image}
           <img src={image.url} alt="" draggable="false" style={fit ? `width:${image.width * scale}px;height:${image.height * scale}px` : `width:${image.width}px;height:${image.height}px`} />
         {:else if imageFailed}
-          <span class="image-missing">这张图片没法显示</span>
+          <span class="image-missing">{t("preview.image_failed")}</span>
         {/if}
       </div>
     {:else if kind === "color" && color}
-      <div class="color-block" role="img" style={`background-color: ${color.hex}`} aria-label={`颜色 ${color.value}`}></div>
+      <div class="color-block" role="img" style={`background-color: ${color.hex}`} aria-label={color.value}></div>
       <div class="color-channels">HEX　{color.hex}<br>RGB　{color.rgb.join(", ")}<br>HSL　{color.hsl[0]}°, {color.hsl[1]}%, {color.hsl[2]}%</div>
     {:else if kind === "file"}
       <ul class="file-list">
         {#if paths}
           {#each paths as entry}
             <li class={entry.state}>
-              {#if entry.state === "missing"}<b class="file-state" aria-label="不在了">✕</b>{:else if entry.state === "unknown"}<b class="file-state" aria-label="连不上">?</b>{:else}<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 2.5h6l4 4v11H5v-15Z M11 2.5v4h4" stroke="currentColor"/></svg>{/if}
+              {#if entry.state === "missing"}<b class="file-state" aria-label={t("file.missing")}>✕</b>{:else if entry.state === "unknown"}<b class="file-state" aria-label={t("file.unknown")}>?</b>{:else}<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 2.5h6l4 4v11H5v-15Z M11 2.5v4h4" stroke="currentColor"/></svg>{/if}
               <span class="file-copy"><span>{fileName(entry.path)}</span><code>{entry.path}</code></span>
-              {#if entry.state === "missing"}<small>不在了</small>{:else if entry.state === "unknown"}<small>连不上</small>{/if}
+              {#if entry.state === "missing"}<small>{t("file.missing")}</small>{:else if entry.state === "unknown"}<small>{t("file.unknown")}</small>{/if}
             </li>
           {/each}
         {:else}
           {#each item.file_names as name}
             <li><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 2.5h6l4 4v11H5v-15Z M11 2.5v4h4" stroke="currentColor"/></svg><span>{name}</span></li>
           {:else}
-            <li><span>文件名称不可用</span></li>
+            <li><span>{t("file.no_names")}</span></li>
           {/each}
         {/if}
       </ul>
       {#if mark?.state === "missing"}
-        <p class="file-note">原文件不在了，贴不了</p>
+        <p class="file-note">{t("file.all_missing")}</p>
       {:else if mark?.state === "partial"}
-        <p class="file-note">有 {mark.missing} 个不在了，只贴剩下的 {mark.total - mark.missing} 个</p>
+        <p class="file-note">{t("file.some_missing", { missing: mark.missing, rest: mark.total - mark.missing })}</p>
       {:else if mark?.state === "unknown"}
-        <p class="file-note neutral">网络位置连不上，暂时不知道还在不在</p>
+        <p class="file-note neutral">{t("file.network")}</p>
       {:else}
-        <p class="preview-note">只记文件在哪，不存文件本身</p>
+        <p class="preview-note">{t("file.path_only")}</p>
       {/if}
     {:else}
       <p class="preview-text" class:mono={isMono(item.preview ?? "", kind)} class:selectable={wide}>{@render content()}</p>
       {#if full && full.shown < full.total}
-        <div class="cut" use:loadRest>先显示 {count(full.shown)} 字，往下滚看剩下的 {count(full.total - full.shown)} 字</div>
+        <div class="cut" use:loadRest>{t("preview.more", { shown: full.shown, rest: full.total - full.shown })}</div>
       {/if}
-      {#if rich}<p class="preview-note">这里只显示文字，不显示原来的格式</p>{/if}
+      {#if rich}<p class="preview-note">{t("preview.rich_note")}</p>{/if}
     {/if}
-    {#if item.partial}<p class="partial">有些格式没记下，这里只显示记下的部分</p>{/if}
+    {#if item.partial}<p class="partial">{t("preview.partial")}</p>{/if}
   {/if}
 </div>
 

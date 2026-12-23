@@ -21,6 +21,7 @@
 //! 子进程照常运行，只是没人再拉起它；任务管理器结束“拈来”结束的是子进程，守护者会把它当异常退出拉起一次。
 
 use crate::log;
+use nianlai_i18n::t;
 use serde_json::json;
 use std::{
     collections::VecDeque,
@@ -258,9 +259,13 @@ pub fn guard() -> Option<i32> {
         |exit| {
             journal.record(exit);
             if let Decision::GiveUp { attempts } = exit.decision {
-                crate::platform::dialog::error(&format!(
-                    "拈来连续异常退出 {attempts} 次，已停止自动重启。详细信息在 {}",
-                    journal.directory.display()
+                // 守护进程平时不读设置，这里现取一次语言。
+                let settings = crate::settings::settings_path();
+                crate::language::apply(&crate::settings::Store::load(settings).0.get().language);
+                crate::platform::dialog::error(&t!(
+                    APP_CRASHED,
+                    attempts = attempts,
+                    path = journal.directory.display()
                 ));
             }
         },

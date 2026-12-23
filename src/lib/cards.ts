@@ -1,13 +1,39 @@
 // 牌面与摆放的纯函数：类型判定、内容拆分、时间分组、列表几何。
 // 不依赖 DOM 和 Svelte，state.svelte.ts 与组件共用，tools/test-panel-key-repeat.mjs 直接测试。
 import type { HistoryItem, SearchFilter } from "./ipc";
+import { t, time } from "./i18n.svelte";
 
 /** 九种牌面。判定只用后端已有字段（kind、preview、file_names），文本类按内容推断。 */
 export type CardKind = "short" | "long" | "link" | "code" | "image" | "color" | "file" | "mail" | "number";
 
-export const KIND_NAME: Record<CardKind, string> = {
-  short: "文字", long: "长文", link: "网址", code: "代码", image: "图片", color: "颜色", file: "文件", mail: "邮箱", number: "号码",
-};
+export function kindName(kind: CardKind): string {
+  switch (kind) {
+    case "short": return t("kind.short");
+    case "long": return t("kind.long");
+    case "link": return t("kind.link");
+    case "code": return t("kind.code");
+    case "image": return t("kind.image");
+    case "color": return t("kind.color");
+    case "file": return t("kind.file");
+    case "mail": return t("kind.mail");
+    case "number": return t("kind.number");
+  }
+}
+
+/** 后端存的四种类型（“文本”“富文本”“图片”“文件”是内部代号，存在库里）对应的名字。 */
+export function typeName(kind: string): string {
+  switch (kind) {
+    case "文本": return t("type.text");
+    case "富文本": return t("type.rich");
+    case "图片": return t("type.image");
+    case "文件": return t("type.files");
+    default: return kind;
+  }
+}
+
+/** 列表摘要。没有纯文本的富文本，后端存的是固定的占位说明。 */
+export const briefOf = (item: Pick<HistoryItem, "preview">) =>
+  item.preview === "富文本（无纯文本预览）" ? t("panel.rich_only") : item.preview ?? "";
 
 const SHORT_LIMIT = 24;
 
@@ -117,12 +143,12 @@ export function cardKind(item: Pick<HistoryItem, "kind" | "preview" | "file_name
   return [...value].length <= SHORT_LIMIT && !value.includes("\n") ? "short" : "long";
 }
 
-export const fileExt = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? "文件").toUpperCase();
+export const fileExt = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? t("panel.file_mark")).toUpperCase();
 export const firstLine = (text: string) => text.split("\n").find((line) => line.trim()) ?? "";
-export const sourceName = (item: HistoryItem) => item.source_name?.trim() || item.source || "来源不明";
+export const sourceName = (item: HistoryItem) => item.source_name?.trim() || item.source || t("panel.unknown_source");
 /** 图片条目的“1280 × 720”；后端的预览文字形如“图片 1280×720”。 */
 export const imageSize = (item: HistoryItem) => (/(\d+)\s*[×x]\s*(\d+)/.exec(item.preview ?? "") ?? []).slice(1, 3).join(" × ");
-export const cardLabel = (item: HistoryItem) => item.title || firstLine(item.preview ?? "") || item.file_names[0] || "图片";
+export const cardLabel = (item: HistoryItem) => item.title || firstLine(item.preview ?? "") || item.file_names[0] || t("kind.image");
 
 /** 一行大约放得下这么宽（半角 1、全角 2），再往后的命中在行里看不见。 */
 export const ROW_UNITS = 36;
@@ -158,46 +184,45 @@ export function isMono(text: string, kind: CardKind) {
   return kind === "code" || middleCut(text) !== null || text.split("\n").filter((line) => /^(?:\t| {2,})\S/.test(line)).length >= 2;
 }
 
-const pad = (value: number) => String(value).padStart(2, "0");
-const clock = (date: Date) => `${date.getHours()}:${pad(date.getMinutes())}`;
+const clock = (millis: number) => time(millis, { hour: "numeric", minute: "2-digit" });
 const dayStart = (millis: number) => { const date = new Date(millis); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
 
 /** 牌脚 / 行尾的相对时间：刚刚、3 分钟前、2 小时前、昨天 14:51、4 天前、11月2日。 */
 export function relativeTime(millis: number, now = Date.now()) {
   const elapsed = Math.max(0, now - millis);
-  if (elapsed < 60_000) return "刚刚";
-  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`;
+  if (elapsed < 60_000) return t("time.now");
+  if (elapsed < 3_600_000) return t("time.minutes", { count: Math.floor(elapsed / 60_000) });
   const today = dayStart(now);
-  if (millis >= today) return `${Math.floor(elapsed / 3_600_000)} 小时前`;
-  if (millis >= today - 86_400_000) return `昨天 ${clock(new Date(millis))}`;
+  if (millis >= today) return t("time.hours", { count: Math.floor(elapsed / 3_600_000) });
+  if (millis >= today - 86_400_000) return t("time.yesterday", { time: clock(millis) });
   const days = Math.round((today - dayStart(millis)) / 86_400_000);
-  if (days < 7) return `${days} 天前`;
-  const date = new Date(millis);
-  return `${date.getMonth() + 1}月${date.getDate()}日`;
+  if (days < 7) return t("time.days", { count: days });
+  return time(millis, { month: "short", day: "numeric" });
 }
 
-export type TimeGroup = "收藏" | "刚才" | "今天上午" | "今天下午" | "昨天" | "这周早些时候" | "更早";
-
 /** 时间分组：一小时内“刚才”，今天按上午 / 下午，昨天，本周（周一起）更早的几天，其余“更早”。 */
-export function timeGroup(millis: number, now = Date.now()): TimeGroup {
-  if (now - millis < 3_600_000 && millis <= now) return "刚才";
+export function timeGroup(millis: number, now = Date.now()): string {
+  if (now - millis < 3_600_000 && millis <= now) return t("group.recent");
   const today = dayStart(now);
-  if (millis >= today) return new Date(millis).getHours() < 12 ? "今天上午" : "今天下午";
-  if (millis >= today - 86_400_000) return "昨天";
+  if (millis >= today) return new Date(millis).getHours() < 12 ? t("group.morning") : t("group.afternoon");
+  if (millis >= today - 86_400_000) return t("group.yesterday");
   const weekday = (new Date(now).getDay() + 6) % 7;
-  if (millis >= today - weekday * 86_400_000) return "这周早些时候";
-  return "更早";
+  if (millis >= today - weekday * 86_400_000) return t("group.week");
+  return t("group.older");
 }
 
 // ---------------- 用打字筛选 ----------------
 export type FilterOption = { label: string; words: string[]; patch: SearchFilter };
 
-/** 后端认的四种类型；words 是打字时认的说法。 */
-export const KIND_OPTIONS: FilterOption[] = [
-  { label: "文本", words: ["文本"], patch: { kind: "文本" } },
-  { label: "富文本", words: ["富文本"], patch: { kind: "富文本" } },
-  { label: "图片", words: ["图片", "截图"], patch: { kind: "图片" } },
-  { label: "文件", words: ["文件"], patch: { kind: "文件" } },
+// 打字时认的说法，文案里用逗号隔开；每个说法不能带空格。
+const wordList = (text: string) => text.toLowerCase().split(",").map((word) => word.trim()).filter(Boolean);
+
+/** 后端认的四种类型。 */
+export const kindOptions = (): FilterOption[] => [
+  { label: typeName("文本"), words: wordList(t("filter.words.text")), patch: { kind: "文本" } },
+  { label: typeName("富文本"), words: wordList(t("filter.words.rich")), patch: { kind: "富文本" } },
+  { label: typeName("图片"), words: wordList(t("filter.words.image")), patch: { kind: "图片" } },
+  { label: typeName("文件"), words: wordList(t("filter.words.files")), patch: { kind: "文件" } },
 ];
 
 /** 按本地日历日计算，跨夏令时也保持当地午夜的边界。 */
@@ -208,17 +233,17 @@ export function dateOptions(now: number): FilterOption[] {
     return date.setDate(date.getDate() + offset);
   };
   return [
-    { label: "今天", words: ["今天"], patch: { since_ms: day(0), before_ms: undefined } },
-    { label: "昨天", words: ["昨天"], patch: { since_ms: day(-1), before_ms: day(0) } },
-    { label: "近 7 天", words: ["近7天", "7天"], patch: { since_ms: day(-6), before_ms: undefined } },
-    { label: "近 30 天", words: ["近30天", "30天"], patch: { since_ms: day(-29), before_ms: undefined } },
+    { label: t("filter.today"), words: wordList(t("filter.words.today")), patch: { since_ms: day(0), before_ms: undefined } },
+    { label: t("filter.yesterday"), words: wordList(t("filter.words.yesterday")), patch: { since_ms: day(-1), before_ms: day(0) } },
+    { label: t("filter.week"), words: wordList(t("filter.words.week")), patch: { since_ms: day(-6), before_ms: undefined } },
+    { label: t("filter.month"), words: wordList(t("filter.words.month")), patch: { since_ms: day(-29), before_ms: undefined } },
   ];
 }
 
-/** 来源程序：按进程名去重，“来源不明”是显示文案，不能拿去查询。 */
+/** 来源程序：按进程名去重。 */
 export function sourceOptions(items: readonly HistoryItem[]): FilterOption[] {
   const names = new Map<string, string>();
-  for (const item of items) if (item.source && item.source !== "来源不明" && !names.has(item.source)) names.set(item.source, sourceName(item));
+  for (const item of items) if (item.source && !names.has(item.source)) names.set(item.source, sourceName(item));
   return [...names].map(([source, name]) => ({ label: name, words: [name.toLowerCase(), source.toLowerCase()], patch: { source } }));
 }
 
@@ -230,7 +255,7 @@ export function suggestFilter(query: string, filter: SearchFilter, now: number, 
   const word = query.trim().toLowerCase().split(/\s+/).at(-1) ?? "";
   if ([...word].length < 2) return null;
   const starts = (option: FilterOption) => option.words.some((name) => name.startsWith(word));
-  return (!filter.kind && KIND_OPTIONS.find(starts))
+  return (!filter.kind && kindOptions().find(starts))
     || (filter.since_ms === undefined && dateOptions(now).find(starts))
     || (!filter.source && sources.find((option) => option.words.some((name) => name.startsWith(word) || name.includes(` ${word}`))))
     || null;

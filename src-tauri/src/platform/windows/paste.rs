@@ -16,6 +16,7 @@ use crate::{
     },
     platform::{REPLAY_WAIT, ReplayKey, Target, key_state},
 };
+use nianlai_i18n::t;
 use serde_json::{Value, json};
 use std::{
     mem::size_of,
@@ -977,7 +978,7 @@ impl native::Backend for Native<'_> {
         if unknown {
             self.report["reason"] = json!("native_submission_unknown");
             self.report["passive_hint"] = json!(true);
-            self.report["hint_message"] = json!("不确定贴上没有，先看一眼，别贴两遍");
+            self.report["hint_message"] = json!(t!(PASTE_UNKNOWN));
         }
         let cleanup = (self.restore)(RestorePolicy::NativeAfterSubmit { unknown });
         self.report["native_cleanup"] = json!({"reply_received":cleanup.is_some()});

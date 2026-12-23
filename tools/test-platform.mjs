@@ -3,12 +3,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { catalog } from "./i18nTest.mjs";
+
+const messages = catalog();
 
 const source = ts.transpileModule(readFileSync(new URL("../src/lib/platform.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText;
 function labels(userAgent) {
-  const context = { navigator: { userAgent }, exports: {} };
+  const context = { navigator: { userAgent }, exports: {}, require: () => ({ t: (key, params) => messages[key].replace(/\{(\w+)\}/g, (_, name) => params[name]) }) };
   runInNewContext(source, context);
   return context.exports;
 }

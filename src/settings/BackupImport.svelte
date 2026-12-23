@@ -2,6 +2,7 @@
   // 导入备份（M2-4 / B07）：选文件 → 三步校验逐行打勾（转圈 → ✓）→ 选合并或覆盖（默认合并）→ 确认。
   // 任一步失败就停在那一步、写明原因，现有数据不动。合并完成后用滚动数字显示新增了多少条。
   import { onDestroy } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { BackupImported, BackupInspection, BackupStep } from "../lib/ipc";
   import { reducedMotion } from "../lib/preferences";
@@ -10,10 +11,10 @@
 
   let { disabled, onchange }: { disabled: boolean; onchange: () => void } = $props();
 
-  const STEPS: { id: BackupStep["id"]; label: string }[] = [
-    { id: "manifest", label: "读取清单" },
-    { id: "hashes", label: "核对文件" },
-    { id: "database", label: "检查存东西的文件" },
+  const STEPS: { id: BackupStep["id"]; label: () => string }[] = [
+    { id: "manifest", label: () => t("backup.check_manifest") },
+    { id: "hashes", label: () => t("backup.check_files") },
+    { id: "database", label: () => t("backup.check_database") },
   ];
 
   let phase = $state<"pick" | "checking" | "ready" | "failed" | "working" | "merged" | "restarting">("pick");
@@ -108,13 +109,13 @@
   }
 </script>
 
-<p class="page-intro">{#if inspection}{inspection.file_name} · 导出于 {time(inspection.exported_ms)} · 来自 {inspection.app_version}{:else}选一个 .nianlai-backup 文件。导入时会先检查，有问题就什么都不动。{/if}</p>
+<p class="page-intro">{#if inspection}{inspection.file_name} · {t("backup.exported_at", { time: time(inspection.exported_ms), version: inspection.app_version })}{:else}{t("backup.import_intro")}{/if}</p>
 
 {#if phase === "pick"}
   <div class="card">
     <div class="setting">
-      <span class="setting-copy"><strong>选择备份文件</strong><small>可以是这台电脑或别的电脑上导出的；旧版本的备份会先在临时区升级</small></span>
-      <button type="button" class="primary" {disabled} onclick={pick}>选择…</button>
+      <span class="setting-copy"><strong>{t("backup.choose_file")}</strong><small>{t("backup.choose_hint")}</small></span>
+      <button type="button" class="primary" {disabled} onclick={pick}>{t("common.choose")}</button>
     </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
@@ -126,8 +127,8 @@
         <span class="mark" aria-hidden="true">
           {#if state === "running"}<span class="spinner"></span>{:else if state === "ok"}<svg viewBox="0 0 16 16"><path class="tick" d="M3.5 8.5l3 3 6-7" /></svg>{:else if state === "failed"}<svg viewBox="0 0 16 16"><path class="cross" d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>{/if}
         </span>
-        <strong>{step.label}</strong>
-        <small>{state === "ok" || state === "failed" ? inspection?.steps[index]?.detail : state === "running" ? "正在检查…" : ""}</small>
+        <strong>{step.label()}</strong>
+        <small>{state === "ok" || state === "failed" ? inspection?.steps[index]?.detail : state === "running" ? t("common.checking") : ""}</small>
       </div>
     {/each}
   </div>
@@ -135,40 +136,40 @@
   {#if phase === "failed"}
     <div class="card">
       <div class="setting">
-        <span class="setting-copy"><strong class="bad">这个备份有问题，什么都没动</strong><small>换一个备份文件再试；如果文件是从别处拷来的，确认拷贝完整</small></span>
-        <button type="button" onclick={reset}>换一个文件</button>
+        <span class="setting-copy"><strong class="bad">{t("backup.bad")}</strong><small>{t("backup.bad_hint")}</small></span>
+        <button type="button" onclick={reset}>{t("backup.another_file")}</button>
       </div>
     </div>
   {:else if inspection?.ok && (phase === "ready" || phase === "working")}
-    <div class="choices" role="radiogroup" aria-label="导入方式">
+    <div class="choices" role="radiogroup" aria-label={t("backup.mode")}>
       <button type="button" class="choice" role="radio" aria-checked={mode === "merge"} disabled={phase === "working"} onclick={() => { mode = "merge"; armed = false; }}>
         <span class="radio" aria-hidden="true"></span>
-        <span class="copy"><strong>合并</strong><small>把备份里有、现在没有的内容加进来；同样的内容只留一份。收藏追加在现有收藏后面。</small></span>
-        <span class="figure">{#if nothingNew}没有新内容{:else}新增 {count(inspection.merge?.new_items ?? 0)} 张{#if inspection.merge?.new_favorites} · 收藏 +{count(inspection.merge.new_favorites)}{/if}{/if}</span>
+        <span class="copy"><strong>{t("backup.merge")}</strong><small>{t("backup.merge_hint")}</small></span>
+        <span class="figure">{#if nothingNew}{t("backup.nothing_new")}{:else}+{t("common.items", { count: inspection.merge?.new_items ?? 0 })}{#if inspection.merge?.new_favorites} · +{t("backup.favorites_count", { count: inspection.merge.new_favorites })}{/if}{/if}</span>
       </button>
       <button type="button" class="choice" role="radio" aria-checked={mode === "overwrite"} disabled={phase === "working"} onclick={() => { mode = "overwrite"; }}>
         <span class="radio" aria-hidden="true"></span>
-        <span class="copy"><strong>覆盖</strong><small>用备份替换现在的全部内容。替换前先把现在的另存成一份“回去之前”存档，然后拈来重新打开。</small></span>
-        <span class="figure">替换为 {count(inspection.overwrite?.items ?? 0)} 张</span>
+        <span class="copy"><strong>{t("backup.overwrite")}</strong><small>{t("backup.overwrite_hint")}</small></span>
+        <span class="figure">{t("common.items", { count: inspection.overwrite?.items ?? 0 })}</span>
       </button>
     </div>
     <div class="actions">
       {#if error}<span class="error inline" role="alert">{error}</span>{/if}
-      <button type="button" disabled={phase === "working"} onclick={reset}>取消</button>
-      <button type="button" class="primary" class:armed disabled={disabled || phase === "working" || (mode === "merge" && nothingNew)} title={mode === "merge" && nothingNew ? "备份里的内容这里都有了" : undefined} onclick={confirm}>
-        {#if phase === "working"}<span class="spinner" aria-hidden="true"></span>{mode === "merge" ? "正在合并…" : "正在准备…"}{:else if mode === "merge"}合并{:else if armed}再点一次，换成备份{:else}覆盖并重启{/if}
+      <button type="button" disabled={phase === "working"} onclick={reset}>{t("common.cancel")}</button>
+      <button type="button" class="primary" class:armed disabled={disabled || phase === "working" || (mode === "merge" && nothingNew)} title={mode === "merge" && nothingNew ? t("backup.all_here") : undefined} onclick={confirm}>
+        {#if phase === "working"}<span class="spinner" aria-hidden="true"></span>{mode === "merge" ? t("backup.merging") : t("backup.preparing")}{:else if mode === "merge"}{t("backup.merge")}{:else if armed}{t("backup.overwrite_confirm")}{:else}{t("backup.overwrite_action")}{/if}
         {#if armed}<i class="countdown" aria-hidden="true"></i>{/if}
       </button>
     </div>
   {:else if phase === "merged" && result}
     <div class="card done" role="status">
       <div class="setting">
-        <span class="setting-copy"><strong>合并完成：新增 <span class="big"><RollingNumber value={shown} /></span> 张复制内容{result.added_favorites ? ` · 收藏 +${result.added_favorites}` : ""}</strong><small>{result.added_items ? "新内容按原来的复制时间排好" : "备份里的内容这里都有了，没有新增"}</small></span>
-        <button type="button" onclick={reset}>再导入一个</button>
+        <span class="setting-copy"><strong>{t("backup.merged")} <span class="big"><RollingNumber value={shown} /></span>{result.added_favorites ? ` · +${t("backup.favorites_count", { count: result.added_favorites })}` : ""}</strong><small>{result.added_items ? t("backup.merged_hint") : t("backup.all_here")}</small></span>
+        <button type="button" onclick={reset}>{t("backup.import_another")}</button>
       </div>
     </div>
   {:else if phase === "restarting"}
-    <div class="card"><p class="note">已登记覆盖。{result?.auto_restart ? "拈来正在重新打开" : "拈来即将退出，请手动重新打开"}，之后就是备份里的内容；原来的另存成了“回去之前”存档，在“全部存档”里。</p></div>
+    <div class="card"><p class="note">{result?.auto_restart ? t("about.restarting_now") : t("snapshot.will_quit")} {t("backup.scheduled")}</p></div>
   {/if}
 {/if}
 

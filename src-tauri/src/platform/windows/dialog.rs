@@ -1,3 +1,4 @@
+use nianlai_i18n::t;
 use windows::{
     Win32::UI::WindowsAndMessaging::{
         MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
@@ -11,7 +12,7 @@ pub fn error(text: &str) {
         let _ = MessageBoxW(
             None,
             &HSTRING::from(text),
-            &HSTRING::from("拈来"),
+            &HSTRING::from(t!(APP_NAME)),
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST,
         );
     }
@@ -29,10 +30,10 @@ pub fn choose_backup(
     std::thread::Builder::new()
         .name("backup-dialog".into())
         .spawn(move || unsafe { run_dialog(owner, save, &name) })
-        .map_err(|_| "无法打开文件对话框".to_owned())?
+        .map_err(|_| t!(ERR_DIALOG_OPEN).to_owned())?
         .join()
-        .map_err(|_| "文件对话框异常退出".to_owned())?
-        .map_err(|error| format!("文件对话框出错（{error}）"))
+        .map_err(|_| t!(ERR_DIALOG_CRASHED).to_owned())?
+        .map_err(|error| t!(ERR_DIALOG_ERROR, error = error))
 }
 
 unsafe fn run_dialog(
@@ -74,7 +75,7 @@ unsafe fn run_dialog(
                 )?
                 .cast()?
             };
-            let label = HSTRING::from("拈来备份 (*.nianlai-backup)");
+            let label = HSTRING::from(format!("{} (*.nianlai-backup)", t!(BACKUP_FILTER)));
             let pattern = HSTRING::from("*.nianlai-backup");
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
                 pszName: PCWSTR(label.as_ptr()),
@@ -83,9 +84,9 @@ unsafe fn run_dialog(
             dialog.SetFileTypeIndex(1)?;
             dialog.SetDefaultExtension(&HSTRING::from("nianlai-backup"))?;
             dialog.SetTitle(&HSTRING::from(if save {
-                "导出备份"
+                t!(BACKUP_EXPORT_TITLE)
             } else {
-                "选择要导入的备份"
+                t!(BACKUP_IMPORT_TITLE)
             }))?;
             if save && !default_name.is_empty() {
                 dialog.SetFileName(&HSTRING::from(default_name))?;
@@ -135,5 +136,5 @@ pub fn reveal(path: &std::path::Path) -> Result<(), String> {
         .raw_arg(format!("/select,\"{}\"", path.display()))
         .spawn()
         .map(drop)
-        .map_err(|_| "无法打开资源管理器".to_owned())
+        .map_err(|_| t!(ERR_EXPLORER).to_owned())
 }

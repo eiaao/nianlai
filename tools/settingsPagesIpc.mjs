@@ -265,6 +265,7 @@ function readAutostart() {
 export async function invoke(command, args = {}) {
   invocations.push({ command, args: clone(args) });
   switch (command) {
+    case "get_language": return { current: new URLSearchParams(location.search).get("lang") ?? "zh-CN", choices: [["zh-CN", "简体中文"], ["en-US", "English"], ["zh-TW", "繁體中文"], ["ja-JP", "日本語"], ["ko-KR", "한국어"], ["es-ES", "Español"], ["fr-FR", "Français"], ["de-DE", "Deutsch"], ["pt-BR", "Português (Brasil)"], ["ru-RU", "Русский"], ["it-IT", "Italiano"]].map(([tag, name]) => ({ tag, name })) };
     case "get_settings": {
       const count = Number(sessionStorage.getItem(SETTINGS_READ_KEY) ?? 0);
       sessionStorage.setItem(SETTINGS_READ_KEY, String(count + 1));

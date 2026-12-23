@@ -145,6 +145,7 @@ class ReleaseTests(unittest.TestCase):
                 r"%APPDATA%\Nianlai\settings.json", r"%LOCALAPPDATA%\Nianlai\data",
                 r"%LOCALAPPDATA%\Nianlai\logs", "托盘图标右键“退出”", "Ctrl+Alt+Shift+Q",
                 "只运行一个实例", "再次双击会呼出已在运行的面板", "开机自启", "在托盘菜单里勾选",
+                "Ctrl+` (the backtick key)", "Windows x64 portable",
             ):
                 self.assertIn(text, instructions)
             for text in ("Alt+V", "Ctrl+Shift+F12", "NIANLAI_HOTKEY", "NIANLAI_G0_DATA_DIR", "\\g0\\"):

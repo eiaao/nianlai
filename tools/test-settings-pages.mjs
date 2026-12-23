@@ -890,6 +890,15 @@ test("通用页真实六类控件保留 placement 三值，逐行保存并重读
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-settings-page][data-page="habits"] [data-setting="placement"]').length`), 0);
 });
 
+test("界面语言在通用页第一屏就能看到，选了立即保存", async () => {
+  await openSettings("general");
+  const row = await cdp.evaluate(`(() => { const box = document.querySelector('[data-setting="language"]').getBoundingClientRect(); return { top: box.top, bottom: box.bottom, height: innerHeight, first: document.querySelector("[data-save-row]").dataset.saveRow }; })()`);
+  assert.ok(row.top > 0 && row.bottom <= row.height, JSON.stringify(row));
+  assert.equal(row.first, "general.language");
+  await change('[data-setting="language"]', "en-US");
+  await waitFor(() => cdp.evaluate(`window.__settingsPagesTest.settings().language === "en-US"`), "语言已保存");
+});
+
 test("操作习惯承接单击、中键全部选项和 reuse_to_top，旧位置不再重复控件", async () => {
   await openSettings("habits");
   for (const key of ["click", "middle-click"]) {
@@ -963,7 +972,7 @@ test("迷你预览读取真实设置，主内容按钮与设置变化自动演�
     assert.ok(card.width > 0 && card.height > 0);
   }
   assert.doesNotMatch(await preview("node.textContent"), /按[\s\S]*试一下/, "不能引导用户按真实全局呼出键演示");
-  assert.match(await preview("node.textContent"), /用按钮[\s\S]*不会打开真实面板/);
+  assert.match(await preview("node.textContent"), /按钮只在这里演示，不会打开真实面板/);
   await assertSettingsLayout("通用页预览无右栏");
   assert.equal(await preview("node.dataset.placement"), "caret");
   assert.equal(await preview("node.dataset.theme"), "system");
@@ -1151,7 +1160,7 @@ test("收藏真实牌阵呈现多种内容、藏印与只读正面，空状态�
   assert.equal(await cdp.evaluate(`document.querySelector("[data-favorite-grid]").getAttribute("aria-label")`), "收藏");
 
   await openSettings("fav", "favEmpty=1");
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-empty]")?.textContent.includes("还没有收藏的。呼出后选一张，按 Ctrl+D")`), "真实空状态");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-empty]")?.textContent.includes("还没有收藏。选中一条按 Ctrl+D 收藏")`), "真实空状态");
   assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`), /常用牌|常用/);
   assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-card]").length`), 0);
 });
@@ -1300,7 +1309,7 @@ test("常用牌保存失败保留草稿且可重试，不同牌延迟保存互�
   await fill('[data-favorite-field="title"]', "失败草稿");
   await cdp.evaluate("window.__settingsPagesTest.tickClock(500)");
   await waitFor(async () => (await favoriteSaveMark(101)).includes('data-phase="failed"'), "标题失败标记");
-  assert.match(await favoriteSaveMark(101), /标题没保存上，再试一次/);
+  assert.match(await favoriteSaveMark(101), /没存上，再试一次/);
   assert.doesNotMatch(await favoriteSaveMark(101), /✓ 已保存/);
   assert.equal(await cdp.evaluate(`document.querySelector('[data-favorite-field="title"]').value`), "失败草稿");
   await click('[data-favorite-card][data-id="101"] [data-action="retry-label"]');
@@ -1492,7 +1501,7 @@ test("常用牌撤销失败保留重试和真实状态，不伪造成原顺序�
   await waitFor(async () => (await favoriteIds()).length === 3, "先移出第二张");
   await cdp.evaluate(`window.__settingsPagesTest.favoriteScenario({ reorderErrors: 1 })`);
   await click('[data-action="undo-favorite"]');
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-undo]")?.textContent.includes("撤销没完成，再试一次")`), "恢复顺序失败提示");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-undo]")?.textContent.includes("没撤销成，再试一次")`), "恢复顺序失败提示");
   assert.deepEqual(await favoriteIds(), [101, 103, 104, 102], "常用已恢复但顺序失败时必须显示真实末尾位置");
   assert.deepEqual(await cdp.evaluate("window.__settingsPagesTest.favorites().map((item) => item.id)"), [101, 103, 104, 102]);
   assert.equal(await cdp.evaluate(`document.querySelector("[data-favorite-undo]")?.hasAttribute("hidden")`), false);
@@ -1505,7 +1514,7 @@ test("常用牌撤销失败保留重试和真实状态，不伪造成原顺序�
   await cdp.evaluate(`window.__settingsPagesTest.favoriteScenario({ favoriteErrors: 1 })`);
   const ordersBefore = (await ipcCalls("reorder_favorites")).length;
   await click('[data-action="undo-favorite"]');
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-undo]")?.textContent.includes("撤销没完成，再试一次")`), "恢复常用失败提示");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-undo]")?.textContent.includes("没撤销成，再试一次")`), "恢复常用失败提示");
   assert.deepEqual(await favoriteIds(), [101, 102, 103], "恢复常用失败不能伪造卡片");
   assert.equal((await ipcCalls("reorder_favorites")).length, ordersBefore, "恢复常用失败不能继续写顺序");
   await click('[data-action="undo-favorite"]');
@@ -1651,7 +1660,7 @@ test("常用牌修复 最后一张移出后焦点落在撤销", async () => {
   await click('[data-favorite-card][data-id="101"] [data-action="remove-favorite"]');
   await waitFor(() => cdp.evaluate(`!!document.querySelector("[data-favorite-empty]")`), "最后一张后的空状态");
   assert.equal(await cdp.evaluate(`document.activeElement?.dataset.action`), "undo-favorite");
-  assert.match(await cdp.evaluate(`document.querySelector("[data-favorite-empty]").textContent`), /还没有收藏的/);
+  assert.match(await cdp.evaluate(`document.querySelector("[data-favorite-empty]").textContent`), /还没有收藏/);
 });
 
 test("常用牌修复 mock 标题清理只折 CR/LF 并保留连续普通空格", async () => {
@@ -1891,7 +1900,7 @@ test("回收站摊开区可收起且按钮可达，两类减少动画都直接�
   assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length`), 0);
   await cdp.evaluate(`document.querySelector("[data-trash-fan] .fan-actions button:last-child").focus()`);
   assert.equal(await cdp.evaluate(`document.activeElement?.getAttribute("aria-expanded")`), "false");
-  await clickButton("摊开", `document.querySelector("[data-trash-fan]")`);
+  await clickButton("展开", `document.querySelector("[data-trash-fan]")`);
   await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-fan] [data-trash-card]").length === 3`), "重新摊开");
 
   await cdp.evaluate(`window.__settingsPagesTest.save("general.motion", { feedback: { motion: "none" } }, "关闭动效")`);
@@ -1964,7 +1973,7 @@ test("Task8 修复 restoreItem 返回 null 只提示已不在回收站并重读�
   await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
   await waitFor(async () => (await ipcCalls("get_trash")).length >= 2 && (await cdp.evaluate("window.__settingsPagesTest.trashItems().length")) === 1, "null 后真实重读");
   assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")`), null);
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent`), /这张已经不在回收站/);
+  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent`), /这条已经不在回收站/);
   assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-trash-fan]").textContent`), /拿回来了/);
 });
 
@@ -1973,16 +1982,16 @@ test("Task8 修复 恢复非 null 后列表或占用刷新失败，已确认 ID 
   await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 1`), "列表刷新失败场景");
   await cdp.evaluate(`window.__settingsPagesTest.trashScenario({ readErrors: 1 })`);
   await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent.includes("列表没刷新")`), "列表刷新失败提示");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent.includes("没刷新")`), "列表刷新失败提示");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`), null, "已恢复 ID 不能留在旧牌里");
   assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")`), null, "刷新失败不能显示完整成功");
-  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']").textContent`), /已拿回/);
+  assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']").textContent`), /拿回来了/);
 
   await openSettings("data", "trash=1");
   await waitFor(() => cdp.evaluate(`document.querySelectorAll("[data-trash-card]").length === 1`), "占用刷新失败场景");
   await cdp.evaluate(`window.__settingsPagesTest.storageScenario({ readErrors: 1 })`);
   await clickButton("拿回来", `document.querySelector('[data-trash-card][data-id="700"]')`);
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent.includes("占用没刷新")`), "占用刷新失败提示");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")?.textContent.includes("没刷新")`), "占用刷新失败提示");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-trash-card][data-id="700"]')`), null);
   assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")`), null);
   assert.match(await cdp.evaluate(`document.querySelector("[data-settings-page] .banner.error").textContent`), /模拟占用读取失败/);
@@ -2025,7 +2034,7 @@ test("Task8 第二轮 过期 load(true) 旧失败不覆盖新成功或伪造占�
   assert.equal(await cdp.evaluate("window.__settingsPagesTest.storage().trashed.count"), 1);
   assert.equal(await cdp.evaluate(`document.querySelector(".trash-count")?.textContent.trim()`), "1");
   assert.equal(await cdp.evaluate(`document.querySelector("[data-settings-page] .banner.error")`), null, "过期失败不能覆盖较新的成功");
-  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")`), null, "过期 load(true) 不能产生过期的占用没刷新");
+  assert.equal(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='alert']")`), null, "过期 load(true) 不能产生过期的没刷新");
   assert.match(await cdp.evaluate(`document.querySelector("[data-trash-fan] [role='status']")?.textContent`), /拿回来了/);
   assertNoBrowserErrors();
 });
@@ -2228,7 +2237,7 @@ test("Task14 隐私页排除程序使用直白功能文案", async () => {
 
 test("关于版本和目录读取失败可读降级，不写死版本或猜目录", async () => {
   await openSettings("about", "versionError=1&dirError=1");
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-about-version]")?.textContent.includes("版本没读到")`), "版本失败降级");
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-about-version]")?.textContent.includes("没读到")`), "版本失败降级");
   await waitFor(() => cdp.evaluate(`document.querySelector("[data-about-dir]")?.textContent.includes("目录没读到")`), "目录失败降级");
   assert.doesNotMatch(await cdp.evaluate(`document.querySelector(".about-page").textContent`), /0\.1\.0-alpha\.3|AppData/);
 });
@@ -2613,7 +2622,7 @@ test("Task9 真实六页三态截图、常用牌翻背、回收站八张摊开�
 test("设置轻量滚动条：四类真实滚动区的浅深色、悬停、滚动、forced-colors 与长内容截图", async () => {
   const screenshotBaseline = shotManifest.length;
   await openSettings("images");
-  await waitFor(() => cdp.evaluate(`document.querySelector(".picker .foot")?.textContent.includes("共 0 张")`), "默认图片数据仍为空");
+  await waitFor(() => cdp.evaluate(`document.querySelector(".picker .foot")?.textContent.includes("0 张")`), "默认图片数据仍为空");
   assert.equal(await cdp.evaluate(`document.querySelectorAll(".picker .grid").length`), 0, "无 imageGrid 参数时不伪造长网格");
 
   for (const state of VISUAL_STATES.slice(0, 2)) {

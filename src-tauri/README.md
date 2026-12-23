@@ -19,19 +19,21 @@
 | `app.rs` | 应用总装对象 `Controller`：持有面板状态机、历史服务、采集服务、剪贴板写入线程和日志；`start_capture`（启动采集）、`copy_selection`、`shutdown` 在这里 |
 | `recovery.rs` | 守护者：拉起、重启额度、退出码约定 |
 | `settings.rs` | 读写 `settings.json`，叠加测试用的环境变量，给出数据目录、日志目录；`settings::save` 规定保存顺序（写盘 → 换呼出键 → 广播） |
+| `language.rs` | 界面语言：读系统语言、按设置切换、切换后更新托盘和窗口标题；`get_language` 告诉前端用哪一种。文案在 `i18n/`，由 `crates/nianlai-i18n` 编进程序，用 `t!` 取；后端给界面的错误直接就是当前语言，日志不翻译 |
 | `directories.rs` | `Directories`：设置文件、数据、日志目录（纯数据，settings 解析，log 和 history 使用） |
 | `log.rs` | 结构化日志（jsonl），后台线程写，按天和大小清理；不记正文 |
 | `capture/` | 采集**规则**：排除应用、“不要记录”标记、敏感内容、暂停、临时内容 |
-| `history/` | 历史服务（对外只有 `History`，内部是 `Arc`，可 Clone；启动时 `app.manage` 一份，Controller 和采集、剪贴板线程持有同一个）：写入、列表、搜索、收藏、回收站、文件失效检查、存储管理、快照、备份（磁盘库和内存库共用同一个 `Store`）；存储层错误由 `history::user_message` 翻成中文再交给前端（原始错误照常进日志） |
+| `history/` | 历史服务（对外只有 `History`，内部是 `Arc`，可 Clone；启动时 `app.manage` 一份，Controller 和采集、剪贴板线程持有同一个）：写入、列表、搜索、收藏、回收站、文件失效检查、存储管理、快照、备份（磁盘库和内存库共用同一个 `Store`）；存储层错误由 `history::user_message` 换成给用户看的话再交给前端（原始错误照常进日志） |
 | `panel.rs` | 面板状态机（`Panel`、`Action`、`dispatch`）；`dispatch` 在主线程上从 `Controller` 取日志、剪贴板线程、历史服务等 |
 | `paste/` | 粘贴**策略**：能不能粘、用哪种方式、怎么判断粘成了；不直接调系统接口。`outcome.rs` 是一次粘贴的有类型结果 |
 | `shortcut.rs` | 呼出键字符串的解析、保留组合、冲突提示（纯函数，settings 和 hotkey 共用） |
 | `hotkey.rs` | 全局快捷键的注册和更换，结果（成功、冲突、错误）记在状态里交给调用者；不管保存设置 |
 | `tray.rs`、`settings_window.rs` | 托盘菜单、设置窗口 |
 | `platform/windows/` | 唯一的平台实现（只支持 Windows，其他系统编译时直接报错）：剪贴板监听和读写、键盘钩子、窗口和焦点、粘贴执行、图片、来源图标、WebView 挂起 |
-| `platform/windows/queue_hook.rs` | 逐张放期间的专用低层钩子：成对吞下 Ctrl+V（自己跟踪物理左右 Ctrl，注入的 marker 键不算），Esc 成对吞掉、抬起时取消；其它键放行；空闲超时兜底 |
-| `platform/windows/window.rs` | 960×540 透明手牌窗口、按内容包围盒避开光标行的定位（`place_content`，回退顺序：下方→上方→侧边→贴边覆盖）、逐张放小指示，以及按窗口 DPI 换算前端矩形的窗口区域（`SetWindowRgn`）点击穿透；钩子线程不改窗口样式 |
+| `platform/windows/queue_hook.rs` | 逐条粘贴期间的专用低层钩子：成对吞下 Ctrl+V（自己跟踪物理左右 Ctrl，注入的 marker 键不算），Esc 成对吞掉、抬起时取消；其它键放行；空闲超时兜底 |
+| `platform/windows/window.rs` | 960×540 透明手牌窗口、按内容包围盒避开光标行的定位（`place_content`，回退顺序：下方→上方→侧边→贴边覆盖）、逐条粘贴小指示，以及按窗口 DPI 换算前端矩形的窗口区域（`SetWindowRgn`）点击穿透；钩子线程不改窗口样式 |
 | `autocycle.rs`、`samples.rs`、`resuspend.rs` | 测试和测量用：自动循环呼出、示例数据、隐藏后重新挂起 WebView |
+| `crates/nianlai-i18n` | 11 种语言的文案、复数、当前语言；`cargo test` 核对每种语言的键、变量、复数和加粗都齐 |
 | `crates/nianlai-store` | 存储：表结构和升级（`schema`、`migrations`）、写入和缓存（`write`，含内存库）、搜索（`search`）、快照（`snapshot`）、备份（`backup`）、内容和指纹（`content`、`hash`） |
 
 ## 三条主线
@@ -72,7 +74,7 @@
     （日志行 paste 和前端载荷都由 Outcome 序列化，取值字符串由测试钉住）
 ```
 
-### 逐张放：拈一叠 → 收起手牌 → 后续 Ctrl+V
+### 逐条粘贴：拈一叠 → 收起手牌 → 后续 Ctrl+V
 
 ```
 前端 start_queue（顺序固定的一串 id）
@@ -84,7 +86,7 @@
     结果不明确时不自动前进；一起放下（automatic）的非末项文本加分隔（单行编辑框空格，其余换行）
 ```
 
-普通 `paste_item` 仍完全走上图的单条路径。逐张放不修改单条许可或既有 PasteJob；每次后续 Ctrl+V 都是用户的新操作，失败不会改换既有粘贴策略。
+普通 `paste_item` 仍完全走上图的单条路径。逐条粘贴不修改单条许可或既有 PasteJob；每次后续 Ctrl+V 都是用户的新操作，失败不会改换既有粘贴策略。
 
 ### 命中区域与避让（`set_hit_regions`）
 
@@ -98,9 +100,9 @@
 
 前端首次上报的列表外形与它相同，不会触发移动。回退顺序：光标行下方 → 上方 → 侧边（不盖光标）→ 贴空间大的一侧覆盖；内容始终在工作区内，内容以外的透明部分可以伸出工作区。`panel:shown` 带 `caret`（光标行相对窗口的 CSS 坐标）和 `placement`。
 
-### 逐张粘贴停止
+### 逐条粘贴停止
 
-`queue:changed` 停止时带 `remaining: 0`、`remaining_ids`（没粘贴的条目，原顺序）、`stopped`（原因名）、`error`、`skipped`、`dwell_ms`。异常停止（有 `error`）时 `dwell_ms = 3000`：小指示带着错误停留 3 秒再收起（之后才发 `panel:hidden`），停留期间不再接管 Ctrl+V / Esc；放完、取消、Esc、× 为 0，立即收起。Esc 在逐张粘贴期间成对吞掉、抬起时取消。
+`queue:changed` 停止时带 `remaining: 0`、`remaining_ids`（没粘贴的条目，原顺序）、`stopped`（原因名）、`error`、`skipped`、`dwell_ms`。异常停止（有 `error`）时 `dwell_ms = 3000`：小指示带着错误停留 3 秒再收起（之后才发 `panel:hidden`），停留期间不再接管 Ctrl+V / Esc；放完、取消、Esc、× 为 0，立即收起。Esc 在逐条粘贴期间成对吞掉、抬起时取消。
 
 ## 读连接
 

@@ -3,6 +3,7 @@
 //! 这里的清理大多由用户在设置“数据与备份”页手动发起；自动清理默认关，打开后按设置定时执行。
 //! 条目类的清理（失效条目、截图、自动清理）进回收站，收藏的不动；临时导出的 PNG 和恢复时留下的旧库副本是文件，直接删除。
 use super::{DAY_MS, History, user_message};
+use nianlai_i18n::t;
 use nianlai_store::{KindUsage, now_ms};
 use serde::Serialize;
 use serde_json::json;
@@ -16,7 +17,6 @@ use std::{
 const EXPORT_GRACE: Duration = Duration::from_secs(10 * 60);
 /// 手动挑选截图的缩略图长边像素。
 const THUMBNAIL_SIZE: u32 = 240;
-const MEMORY_MODE: &str = "存东西的文件没打开，存储管理暂时用不了";
 
 // 自动清理的设置；启动和保存设置时更新。
 static CLEANUP: std::sync::Mutex<Option<crate::settings::Cleanup>> = std::sync::Mutex::new(None);
@@ -119,7 +119,7 @@ fn exports(directory: &Path) -> Vec<(PathBuf, fs::Metadata)> {
 
 impl History {
     fn storage(&self) -> Result<(nianlai_store::Store, PathBuf), String> {
-        let store = self.store().ok_or(MEMORY_MODE)?;
+        let store = self.store().ok_or(t!(STORAGE_NOT_OPEN))?;
         let directory = store.directory().to_path_buf();
         Ok((store, directory))
     }
@@ -281,7 +281,7 @@ impl History {
             .directory
             .get()
             .cloned()
-            .ok_or(MEMORY_MODE.to_owned())?;
+            .ok_or(t!(STORAGE_NOT_OPEN).to_owned())?;
         let old: Vec<_> = exports(&directory)
             .into_iter()
             .filter(|(_, metadata)| {
@@ -326,10 +326,8 @@ impl History {
         let before = database_bytes(&directory);
         let needed = before + before / 10 + 16 * 1024 * 1024;
         if crate::platform::disk::free_bytes(&directory).is_some_and(|free| free < needed) {
-            return Err(format!(
-                "磁盘剩余空间不够：压缩需要约 {} MB",
-                needed.div_ceil(1024 * 1024)
-            ));
+            let size = needed.div_ceil(1024 * 1024);
+            return Err(t!(STORAGE_NO_SPACE, size = size));
         }
         let started = std::time::Instant::now();
         let result = store.compact();

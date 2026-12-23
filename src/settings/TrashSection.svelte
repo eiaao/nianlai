@@ -2,10 +2,12 @@
   import { keyLabel } from "../lib/platform";
   // 完整回收站：拿回和单项彻底删除保持原 IPC；彻底清空复用四秒原地确认按钮。
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { TrashItem } from "../lib/ipc";
   import ConfirmButton from "./ConfirmButton.svelte";
-  import { message } from "./format";
+  import { typeName } from "../lib/cards";
+  import { message, shortTime } from "./format";
   import { trashTimeLeft } from "./trashFormat";
 
   let { disabled }: { disabled: boolean } = $props();
@@ -16,16 +18,14 @@
   let notice = $state("");
 
   function when(ms: number) {
-    const d = new Date(ms);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return shortTime(ms);
   }
   function left(ms: number) {
     return trashTimeLeft(ms);
   }
   function label(item: TrashItem) {
     const text = (item.preview || item.file_names[0] || "").replace(/\s+/g, " ").trim();
-    return text || item.kind;
+    return text || typeName(item.kind);
   }
   async function load() {
     try {
@@ -53,34 +53,34 @@
 </script>
 
 <div class="group"><div class="card">
-  <p class="note">扔掉的放在这儿，7 天后自动清掉。可以拿回，也可以在完整列表里彻底删除。面板里按 {keyLabel("Ctrl+Z")} 仍能撤销最近的删除。</p>
+  <p class="note">{t("trash.intro", { key: keyLabel("Ctrl+Z") })}</p>
   {#if error}<p class="note error" role="alert">{error}</p>{/if}
   {#if items === null}
-    {#if !error}<p class="note">正在读取…</p>{/if}
+    {#if !error}<p class="note">{t("common.reading")}</p>{/if}
   {:else}
-    <ul class="list" aria-label="回收站" data-settings-scroll>
+    <ul class="list" aria-label={t("trash.title")} data-settings-scroll>
       {#each items as item (item.id)}
         <li>
-          <span class="text" title={label(item)}>{#if item.favorite}<span class="star" aria-label="收藏">藏</span>{/if}{label(item)}</span>
-          <span class="meta">{item.kind} · {when(item.deleted_ms)} 删掉 · {left(item.deleted_ms)}</span>
+          <span class="text" title={label(item)}>{#if item.favorite}<span class="star" aria-label={t("panel.favorites")}>{t("panel.seal")}</span>{/if}{label(item)}</span>
+          <span class="meta">{typeName(item.kind)} · {t("trash.deleted_at", { time: when(item.deleted_ms) })} · {left(item.deleted_ms)}</span>
           <span class="actions">
-            <button type="button" disabled={busy || disabled} onclick={() => run(() => ipc.restoreItem(item.id), "拿回来了")}>拿回来</button>
-            <button type="button" class="danger" disabled={busy || disabled} onclick={() => run(() => ipc.purgeItems([item.id]), "已彻底删除")}>彻底删除</button>
+            <button type="button" disabled={busy || disabled} onclick={() => run(() => ipc.restoreItem(item.id), t("trash.recovered"))}>{t("trash.recover")}</button>
+            <button type="button" class="danger" disabled={busy || disabled} onclick={() => run(() => ipc.purgeItems([item.id]), t("trash.purged"))}>{t("trash.purge")}</button>
           </span>
         </li>
       {:else}
-        <li class="empty">回收站是空的</li>
+        <li class="empty">{t("trash.empty")}</li>
       {/each}
     </ul>
     {#if items.length}
       <div class="foot">
-        <small>共 {items.length} 张{notice ? ` · ${notice}` : ""}；彻底清空后不能拿回来。</small>
+        <small>{t("common.items", { count: items.length })}{notice ? ` · ${notice}` : ""} · {t("trash.purge_warning")}</small>
         <span data-empty-trash>
-          <ConfirmButton label="彻底清空" confirmLabel="再点一次，彻底清空" doneLabel="已彻底清空" danger
+          <ConfirmButton label={t("trash.empty_action")} confirmLabel={t("trash.empty_confirm")} doneLabel={t("trash.emptied")} danger
             disabled={busy || disabled || !items.length}
             action={() => ipc.purgeItems(null)}
             onpending={(pending) => { busy = pending; if (pending) { error = ""; notice = ""; } }}
-            onlanded={async () => { notice = "回收站已彻底清空"; await load(); }} />
+            onlanded={async () => { notice = t("trash.emptied"); await load(); }} />
         </span>
       </div>
     {:else if notice}

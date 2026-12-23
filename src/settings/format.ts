@@ -1,4 +1,5 @@
 // 设置页共用的显示格式。
+import { t, time as format } from "../lib/i18n.svelte";
 
 export function size(bytes: number) {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -7,23 +8,21 @@ export function size(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
 export function time(ms: number) {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return format(ms, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 /** 今天的只写时分，其余写月-日 时:分。 */
 export function shortTime(ms: number) {
   const d = new Date(ms);
   const today = new Date();
-  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return d.toDateString() === today.toDateString() ? `今天 ${clock}` : `${d.getMonth() + 1}-${pad(d.getDate())} ${clock}`;
+  return d.toDateString() === today.toDateString()
+    ? t("time.today", { time: format(ms, { hour: "numeric", minute: "2-digit" }) })
+    : format(ms, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 export function message(error: unknown) {
-  return typeof error === "string" ? error : error instanceof Error ? error.message : "操作没有完成，请重试";
+  return typeof error === "string" ? error : error instanceof Error ? error.message : t("err.generic");
 }
 
 export { count } from "../lib/format";

@@ -2,6 +2,8 @@
   // 导出备份（M2-4 / B07）：先说清楚包含什么、多大、不加密；保存位置用系统的“另存为”，默认文件名带日期。
   // 导出完成后按钮变 ✓，并能显示保存的文件。
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
+  import Rich from "../lib/Rich.svelte";
   import * as ipc from "../lib/ipc";
   import { isMac } from "../lib/platform";
   import type { BackupExported, BackupSummary } from "../lib/ipc";
@@ -50,40 +52,46 @@
       phase = "idle";
     }
   }
+
+  const contents = (from: { items: number; favorites: number; icons: number }) => [
+    t("common.items", { count: from.items }),
+    t("backup.favorites_count", { count: from.favorites }),
+    t("backup.icons_count", { count: from.icons }),
+  ].join(" · ");
 </script>
 
-<p class="page-intro">把复制过的内容、来源图标和一份清单打成一个文件（.nianlai-backup）。<strong>不加密</strong>：文件里有你复制过的文字、图片和文件在哪，请放在自己信得过的地方。</p>
+<p class="page-intro"><Rich text={t("backup.export_intro")} /></p>
 
 <div class="card">
   <div class="setting">
     <span class="setting-copy">
       {#if summary}
-        <strong>包含 {count(summary.items)} 张复制内容 · {count(summary.favorites)} 张收藏 · {count(summary.icons)} 个来源图标</strong>
-        <small>回收站里的不导出。文件只记在哪，不包含文件本身</small>
+        <strong>{contents(summary)}</strong>
+        <small>{t("backup.export_note")}</small>
       {:else if !error}
-        <strong>正在统计…</strong>
+        <strong>{t("storage.counting")}</strong>
       {/if}
     </span>
-    {#if summary}<span class="num" title="导出时会压缩，实际文件通常更小">压缩前 {size(summary.bytes)}</span>{/if}
+    {#if summary}<span class="num" title={t("backup.compressed_tip")}>≤ {size(summary.bytes)}</span>{/if}
   </div>
   <div class="setting">
-    <span class="setting-copy"><strong>保存到</strong><small class="path" title={path ?? ""}>{path ?? "导出时选择位置，默认放在“文档”里"}</small></span>
-    <button type="button" class="ghost" disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={choose}>{path ? "更改…" : "选择…"}</button>
+    <span class="setting-copy"><strong>{t("backup.save_to")}</strong><small class="path" title={path ?? ""}>{path ?? t("backup.choose_on_export")}</small></span>
+    <button type="button" class="ghost" disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={choose}>{path ? t("common.change") : t("common.choose")}</button>
     <button type="button" class="primary" class:done={phase === "done"} disabled={disabled || !summary || phase === "working" || phase === "choosing"} onclick={run}>
-      {#if phase === "working"}<span class="spinner" aria-hidden="true"></span>正在导出…{:else if phase === "done"}<svg viewBox="0 0 16 16" aria-hidden="true"><path class="tick" d="M3.5 8.5l3 3 6-7" /></svg>已导出{:else}导出{/if}
+      {#if phase === "working"}<span class="spinner" aria-hidden="true"></span>{t("backup.exporting")}{:else if phase === "done"}<svg viewBox="0 0 16 16" aria-hidden="true"><path class="tick" d="M3.5 8.5l3 3 6-7" /></svg>{t("backup.exported")}{:else}{t("backup.export")}{/if}
     </button>
   </div>
   {#if result}
     <div class="setting result" role="status">
-      <span class="setting-copy"><strong>已导出 {size(result.bytes)}</strong><small>{count(result.items)} 张复制内容 · {count(result.favorites)} 张收藏 · {count(result.icons)} 个图标{#if result.missing_images}<br />{count(result.missing_images)} 张图片的文件丢了或坏了，没有导出{/if}</small></span>
-      <button type="button" class="link" onclick={() => result && ipc.revealInExplorer(result.path).catch((value) => { error = message(value); })}>{isMac ? "在访达中显示" : "在资源管理器里显示"}</button>
+      <span class="setting-copy"><strong>{t("backup.exported")} · {size(result.bytes)}</strong><small>{contents(result)}{#if result.missing_images}<br />{t("backup.images_lost", { count: result.missing_images })}{/if}</small></span>
+      <button type="button" class="link" onclick={() => result && ipc.revealInExplorer(result.path).catch((value) => { error = message(value); })}>{isMac ? t("backup.reveal_mac") : t("backup.reveal")}</button>
     </div>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
 
 <style>
-  .page-intro strong { color: var(--settings-text); font-weight: 600; }
+  .page-intro :global(b) { color: var(--settings-text); font-weight: 600; }
   .num { color: var(--settings-text); font: 600 13px var(--font-mono); white-space: nowrap; }
   .path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); }
   button { min-height: 28px; flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 12px; border: 1px solid var(--settings-line); border-radius: var(--radius-sm); background: var(--settings-selected); font-size: 12px; white-space: nowrap; }

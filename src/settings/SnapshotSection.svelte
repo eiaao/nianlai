@@ -1,5 +1,6 @@
 <script lang="ts">
   // 全部存档：列表、立即存一份、回到这天、占用上限。恢复 IPC 和重启行为不变。
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import type { AppSettings, SettingsUpdate, SnapshotInfo, SnapshotReason, SnapshotState } from "../lib/ipc";
   import { limitLabel, message, size, time } from "./format";
@@ -15,12 +16,12 @@
   let actionError = $state("");
   let busy = $state<"" | "create" | "restore">("");
   let confirming = $state<string | null>(null);
-  const REASONS: Record<SnapshotReason, string> = {
-    daily: "每天",
-    upgrade: "更新时",
-    manual: "手动",
-    before_restore: "回去之前",
-  };
+  const reasons = $derived<Record<SnapshotReason, string>>({
+    daily: t("snapshot.reason_daily"),
+    upgrade: t("snapshot.reason_upgrade"),
+    manual: t("snapshot.reason_manual"),
+    before_restore: t("snapshot.reason_before"),
+  });
   const LIMITS = [256, 512, 1024, 2048, 5120];
   const total = $derived((snapshots?.items ?? []).reduce((sum, item) => sum + item.bytes, 0));
 
@@ -48,49 +49,49 @@
   }
 </script>
 
-<div><p class="page-intro">每天自动存一份，版本更新后也会额外存一份，留最近 {snapshots?.keep ?? 7} 份。存档包含文字、图片和文件在哪，不包含文件本身。出了问题，可以回到其中任何一天。</p></div>
+<div><p class="page-intro">{t("snapshot.intro", { keep: snapshots?.keep ?? 7 })}</p></div>
 
-<div class="group"><span class="group-title">存档</span><div class="card">
+<div class="group"><span class="group-title">{t("storage.snapshots")}</span><div class="card">
   {#if !snapshots}
-    <p class="note">正在读取…</p>
+    <p class="note">{t("common.reading")}</p>
   {:else}
-    <ul class="list" aria-label="存档列表">
+    <ul class="list" aria-label={t("storage.snapshots")}>
       {#each snapshots.items as item (item.name)}
         <li>
           <div class="row">
             <span class="when">{time(item.created_ms)}</span>
-            <span class="tags"><span class="tag">{item.reason ? REASONS[item.reason] : "自动"}</span>
-            {#if item.version !== null && item.version < snapshots.current_version}<span class="tag" title="这份存档是旧版结构，当前是 v{snapshots.current_version}">旧版本，回去后自动升级</span>{/if}</span>
+            <span class="tags"><span class="tag">{item.reason ? reasons[item.reason] : t("snapshot.reason_auto")}</span>
+            {#if item.version !== null && item.version < snapshots.current_version}<span class="tag" title={`v${item.version} → v${snapshots.current_version}`}>{t("snapshot.old_version")}</span>{/if}</span>
             <span class="bytes">{size(item.bytes)}</span>
-            <button type="button" disabled={!!busy || disabled} onclick={() => { confirming = confirming === item.name ? null : item.name; actionError = ""; }}>回到这天</button>
+            <button type="button" disabled={!!busy || disabled} onclick={() => { confirming = confirming === item.name ? null : item.name; actionError = ""; }}>{t("snapshot.go_back")}</button>
           </div>
           {#if confirming === item.name}
             <div class="confirm" role="alert">
-              <p>回到 {time(item.created_ms)} 的样子？之后复制的会不见。现在的会先另存一份，{snapshots.relaunch ? "拈来会重新打开。" : "然后拈来退出，需要手动重新打开。"}</p>
+              <p>{t("snapshot.confirm", { time: time(item.created_ms) })} {snapshots.relaunch ? t("snapshot.will_relaunch") : t("snapshot.will_quit")}</p>
               <div>
-                <button type="button" class="danger" disabled={!!busy} onclick={() => restore(item)}>{busy === "restore" ? "正在检查这份存档…" : "再点一次，回到这天"}</button>
-                <button type="button" disabled={!!busy} onclick={() => { confirming = null; }}>取消</button>
+                <button type="button" class="danger" disabled={!!busy} onclick={() => restore(item)}>{busy === "restore" ? t("snapshot.checking") : t("snapshot.confirm_action")}</button>
+                <button type="button" disabled={!!busy} onclick={() => { confirming = null; }}>{t("common.cancel")}</button>
               </div>
             </div>
           {/if}
         </li>
       {:else}
-        <li class="empty">还没有存档。拈来启动后会自动存第一份。</li>
+        <li class="empty">{t("snapshot.empty")}</li>
       {/each}
     </ul>
     <div class="foot">
-      <small>共 {snapshots.items.length} 份，占用 {size(total)}</small>
-      <button type="button" disabled={!!busy || disabled} onclick={create}>{busy === "create" ? "正在存档…" : "立即存一份"}</button>
+      <small>{t("storage.snapshot_count", { count: snapshots.items.length })} · {size(total)}</small>
+      <button type="button" disabled={!!busy || disabled} onclick={create}>{busy === "create" ? t("snapshot.creating") : t("snapshot.create")}</button>
     </div>
   {/if}
   {#if actionError}<p class="note error" role="alert">{actionError}</p>{/if}
 </div></div>
 
-<div class="group"><span class="group-title">空间</span><div class="card">
+<div class="group"><span class="group-title">{t("snapshot.space")}</span><div class="card">
   <label class="setting">
-    <span class="setting-copy"><strong>存档最多占多大</strong><small>超了从最早的删，最新一份总会留着。</small></span>
-    <select value={String(maxMb)} {disabled} onchange={(event) => onsave({ snapshots: { max_mb: Number(event.currentTarget.value) } }, "存档上限已保存，下次存档时生效")}>
-      {#each LIMITS as mb}<option value={String(mb)}>{limitLabel(mb)}{mb === 1024 ? "（默认）" : ""}</option>{/each}
+    <span class="setting-copy"><strong>{t("snapshot.max_size")}</strong><small>{t("snapshot.max_size_hint")}</small></span>
+    <select value={String(maxMb)} {disabled} onchange={(event) => onsave({ snapshots: { max_mb: Number(event.currentTarget.value) } }, t("snapshot.max_saved"))}>
+      {#each LIMITS as mb}<option value={String(mb)}>{limitLabel(mb)}{mb === 1024 ? ` ${t("common.default_mark")}` : ""}</option>{/each}
       {#if !LIMITS.includes(maxMb)}<option value={String(maxMb)}>{limitLabel(maxMb)}</option>{/if}
     </select>
   </label>

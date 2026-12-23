@@ -1,6 +1,7 @@
 <script lang="ts">
   // 手牌只有一个真实输入框；首键、输入法与焦点握手仍由 PanelState 独占。它在列表顶部。
   import type { PanelState } from "../state.svelte";
+  import { t } from "../i18n.svelte";
   import { keyLabel } from "../platform";
   let { panel }: { panel: PanelState } = $props();
   const keep = (event: PointerEvent) => event.preventDefault();
@@ -8,14 +9,14 @@
 
 <div class="search-box" class:active={panel.mode === "search"}>
   {#each panel.filterChips as chip (chip.label)}
-    <span class="chip">{chip.label}<button type="button" tabindex="-1" aria-label={`去掉筛选：${chip.label}`} onpointerdown={keep} onclick={() => panel.removeFilter(chip.clear)}>×</button></span>
+    <span class="chip">{chip.label}<button type="button" tabindex="-1" aria-label={t("filter.remove", { name: chip.label })} onpointerdown={keep} onclick={() => panel.removeFilter(chip.clear)}>×</button></span>
   {/each}
   <input
     bind:this={panel.input}
     bind:value={panel.query}
     type="search"
-    aria-label="搜索最近和收藏"
-    placeholder={panel.mode === "search" ? "输入关键词或数字" : "直接打字搜索"}
+    aria-label={t("search.label")}
+    placeholder={panel.mode === "search" ? t("search.placeholder_active") : t("search.placeholder")}
     readonly={panel.locked}
     tabindex={panel.locked ? -1 : 0}
     spellcheck="false"
@@ -26,12 +27,12 @@
     oncompositionstart={panel.startComposition}
     oncompositionend={panel.endComposition}
   />
-  {#if panel.imeActive}<span class="label">拼完再搜</span>
-  {:else if panel.filterHint}<button class="label tab" type="button" tabindex="-1" onpointerdown={keep} onclick={panel.applyFilterHint}>{keyLabel("Tab")} 只看“{panel.filterHint.label}”</button>
+  {#if panel.imeActive}<span class="label">{t("search.composing")}</span>
+  {:else if panel.filterHint}<button class="label tab" type="button" tabindex="-1" onpointerdown={keep} onclick={panel.applyFilterHint}>{t("filter.hint", { key: keyLabel("Tab"), name: panel.filterHint.label })}</button>
   {:else}
     <button class="filters" type="button" tabindex="-1" class:enabled={panel.filterCount > 0 || panel.filterOpen}
       aria-expanded={panel.filterOpen} onpointerdown={(e) => { e.preventDefault(); if (panel.mode === "quick") panel.searchPointer(e); }}
-      onclick={() => { panel.filterOpen = !panel.filterOpen; panel.menu = null; }}>筛选</button>
+      onclick={() => { panel.filterOpen = !panel.filterOpen; panel.menu = null; }}>{t("filter.title")}</button>
   {/if}
 </div>
 

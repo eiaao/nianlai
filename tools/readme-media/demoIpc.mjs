@@ -48,6 +48,24 @@ const favorites = [
   item(50 * DAY, "收到，我看一下，稍后回复你。", { favorite: true, favorite_position: 3, title: "常用回复", ...from("WeChat.exe", "微信") }),
   item(60 * DAY, "9 1310 0000 7178 8888 X", { favorite: true, favorite_position: 4, title: "税号", ...from("msedge.exe", "Microsoft Edge") }),
 ];
+// 英文 README 的配图：同样的条目换成英文内容。
+if (query.get("lang") === "en-US") {
+  const texts = ["Friday 3 pm, small meeting room on the third floor. Bring the projector adapter", null, null, "Image 1920×1080", null, "Quarterly report.docx",
+    "Progress this week:\n1. Search returns in 15 ms across 10,000 items\n2. Favorites can have a title and a note\n3. Fixed typing when an administrator window is in front", null, null,
+    "The meeting notes are in the group chat, have a look when you can", null, "Monday's meeting moves online, link to follow", null, "100 Century Avenue, Floor 21, Pudong, Shanghai", null, null,
+    "Room booked: Wednesday 10:00–11:00, A305", "Thanks for the report! This is fixed in 0.1.0, please update and try again.", null, "Image 1280×720"];
+  texts.forEach((text, index) => { if (text) recent[index].preview = text; });
+  recent[5].file_names = ["Quarterly report.docx", "Data tables.xlsx"];
+  [["100 Century Avenue, Floor 21, Pudong, Shanghai. Ask for 2103 at the front desk", "Office address", "For deliveries"], ["Best regards,\nMing Zhang\nProduct design, Nianlai team", "Email signature"], ["Got it. I'll take a look and get back to you.", "Quick reply"], ["9 1310 0000 7178 8888 X", "Tax ID"]]
+    .forEach(([preview, title, note = null], index) => Object.assign(favorites[index], { preview, title, note }));
+  const names = { "微信": ["WeChat", "W"], "截图工具": ["Snipping Tool", "S"], "文件资源管理器": ["File Explorer", "E"], "终端": ["Terminal", "›_"] };
+  for (const entry of [...recent, ...favorites]) {
+    const name = names[entry.source_name];
+    if (!name) continue;
+    ICONS[entry.source] = [name[1], ICONS[entry.source][1]];
+    Object.assign(entry, { source_name: name[0], source_icon: icon(entry.source) });
+  }
+}
 const scenario = query.get("scenario");
 if (scenario === "empty-favorites") favorites.length = 0;
 if (scenario === "code") recent[1].preview = "setTimeout(() => loadConfig(), 200)";
@@ -130,6 +148,7 @@ export async function invoke(command, args = {}) {
       return { item: clone(entry), removed: [], changed: true };
     }
     case "transform_text": return args.transform === "upper" ? args.text.toUpperCase() : args.text.split(/\n+/).map((line) => line.trim()).join("");
+    case "get_language": return { current: new URLSearchParams(location.search).get("lang") ?? "zh-CN", choices: [{ tag: "zh-CN", name: "简体中文" }, { tag: "en-US", name: "English" }] };
     case "get_settings": return clone(settings);
     case "set_settings": settings = merge(settings, clone(args.settings)); emit("settings:changed", clone(settings)); return clone(settings);
     case "get_history": return history();

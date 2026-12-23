@@ -2,8 +2,10 @@
 import "./lib/theme.css";
 import "./app.css";
 import { mount } from "svelte";
+import { startLocale } from "./lib/locale";
 import Panel from "./lib/panel/Panel.svelte";
 
+await startLocale();
 const app = mount(Panel, { target: document.getElementById("app")! });
 
 export default app;

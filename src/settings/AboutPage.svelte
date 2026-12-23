@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import * as ipc from "../lib/ipc";
   import { isMac } from "../lib/platform";
   import type { AppSettings, GuideSettings, LicenseNotices, SettingsUpdate } from "../lib/ipc";
@@ -20,8 +21,9 @@
     ondeal: () => Promise<string | null>;
   } = $props();
 
-  let version = $state("正在读取版本…");
-  let dataDir = $state("正在读取目录…");
+  let version = $state("…");
+  let dataDir = $state<string | null>(null);
+  let dataDirFailed = $state(false);
   let notices = $state<LicenseNotices | null>(null);
   let noticesError = $state("");
   let directoryError = $state("");
@@ -31,7 +33,7 @@
   let licenseButton = $state<HTMLButtonElement>();
   let actionPending = $state<"replay" | "deal" | "open" | null>(null);
   let actionNotice = $state("");
-  let accessibility = $state("正在读取权限…");
+  let accessibility = $state<"reading" | "on" | "off" | "failed" | "manual">("reading");
   const inFirstRun = $derived(guide.phase === "await_copy" || guide.phase === "await_show" || guide.phase === "await_paste");
   const actionDisabled = $derived(disabled || inFirstRun || dealPending || actionPending !== null || saveState("about.guide").phase === "saving");
 
@@ -44,20 +46,29 @@
   const phaseText = $derived.by(() => {
     if (!update) return "";
     switch (update.phase) {
-      case "downloading": return update.total ? `正在下载 ${size(update.received)} / ${size(update.total)}` : `正在下载 ${size(update.received)}`;
-      case "verifying": return "正在校验下载的文件…";
-      case "installing": return "正在替换程序文件…";
-      case "restarting": return "更新完成，正在重新打开拈来…";
+      case "downloading": return t("about.downloading", { progress: update.total ? `${size(update.received)} / ${size(update.total)}` : size(update.received) });
+      case "verifying": return t("about.verifying");
+      case "installing": return t("about.installing");
+      case "restarting": return t("about.restarting");
       default: return "";
+    }
+  });
+  const accessibilityText = $derived.by(() => {
+    switch (accessibility) {
+      case "on": return t("about.accessibility_on");
+      case "off": return t("about.accessibility_off");
+      case "failed": return t("about.accessibility_failed");
+      case "manual": return t("feedback.open_accessibility");
+      default: return t("common.reading");
     }
   });
   const lastCheckText = $derived.by(() => {
     if (!update) return "";
-    if (update.checking) return "正在检查…";
-    if (update.last_check_ms === null) return "还没检查过";
+    if (update.checking) return t("common.checking");
+    if (update.last_check_ms === null) return t("common.never_checked");
     const when = time(update.last_check_ms);
-    if (update.last_result === "failed") return `${when} 检查失败${update.check_error ? `：${update.check_error}` : ""}`;
-    return `${when} 检查过，${update.has_update ? `发现新版本 ${update.latest_version}` : "已是最新版本"}`;
+    if (update.last_result === "failed") return update.check_error ? t("about.check_failed_reason", { time: when, error: update.check_error }) : t("about.check_failed", { time: when });
+    return update.has_update ? t("about.checked_new", { time: when, version: update.latest_version ?? "" }) : t("about.checked_latest", { time: when });
   });
   async function checkNow() {
     if (checkPending || update?.checking || updating) return;
@@ -79,30 +90,30 @@
   }
   async function openDownloadPage() {
     try { await ipc.openDownloadPage(); }
-    catch (value) { updateNotice = `下载页没打开：${message(value)}`; }
+    catch (value) { updateNotice = t("about.page_failed", { error: message(value) }); }
   }
   let linkNotice = $state("");
   async function openLink(what: "site" | "github" | "author_x") {
     linkNotice = "";
     try { await ipc.openProjectLink(what); }
-    catch (value) { linkNotice = `链接没打开：${message(value)}`; }
+    catch (value) { linkNotice = t("about.link_failed", { error: message(value) }); }
   }
-  const saveAutoCheck = (enabled: boolean) => onsave("about.update", { update: { auto_check: enabled } }, enabled ? "已开启自动检查" : "已关闭自动检查");
+  const saveAutoCheck = (enabled: boolean) => onsave("about.update", { update: { auto_check: enabled } }, enabled ? t("about.auto_on") : t("about.auto_off"));
 
   onMount(() => {
     let alive = true;
     const refreshAccessibility = () => {
       void ipc.macAccessibilityStatus()
-        .then((enabled) => { if (alive) accessibility = enabled ? "已打开，可以直接贴进去" : "还没打开，只能先复制"; })
-        .catch(() => { if (alive) accessibility = "权限没读到，请重新打开这页"; });
+        .then((enabled) => { if (alive) accessibility = enabled ? "on" : "off"; })
+        .catch(() => { if (alive) accessibility = "failed"; });
     };
     if (isMac) { refreshAccessibility(); window.addEventListener("focus", refreshAccessibility); }
     void ipc.appVersion()
       .then((value) => { if (alive) version = value; })
-      .catch(() => { if (alive) version = "版本没读到，重新打开这页试试"; });
+      .catch(() => { if (alive) version = t("about.version_failed"); });
     void ipc.getDataDir()
       .then((value) => { if (alive) dataDir = value; })
-      .catch(() => { if (alive) dataDir = "目录没读到，重新打开这页试试"; });
+      .catch(() => { if (alive) dataDirFailed = true; });
     void loadNotices();
     return () => { alive = false; if (isMac) window.removeEventListener("focus", refreshAccessibility); };
   });
@@ -113,16 +124,16 @@
       notices = value;
       noticesError = "";
     } catch (value) {
-      noticesError = `许可没读到：${message(value)}`;
+      noticesError = t("about.licenses_failed", { error: message(value) });
     }
   }
 
   async function openDirectory() {
-    if (openingDirectory || dataDir.startsWith("正在") || dataDir.startsWith("目录没读到")) return;
+    if (openingDirectory || dataDir === null) return;
     openingDirectory = true;
     directoryError = "";
     try { await ipc.openDataDir(); }
-    catch (value) { directoryError = `文件夹没打开：${message(value)}`; }
+    catch (value) { directoryError = t("about.folder_failed", { error: message(value) }); }
     finally { openingDirectory = false; }
   }
 
@@ -136,10 +147,10 @@
         if (notice) actionNotice = notice;
         return;
       }
-      const saved = await onsave("about.guide", { guide: { version: 1, phase: "await_copy", baseline_ms: null, baseline_total: 0, sample_id: null, cards_dealt: false } }, "首次启动设置已保存");
+      const saved = await onsave("about.guide", { guide: { version: 1, phase: "await_copy", baseline_ms: null, baseline_total: 0, sample_id: null, cards_dealt: false } }, t("about.guide_saved"));
       if (!saved) return;
       // 已保存的 await_copy 不回滚；父层保留 open 失败恢复，页面重挂后仍能只重试开窗。
-      if (await onopenguide()) actionNotice = "首次启动已重新打开";
+      if (await onopenguide()) actionNotice = t("about.guide_reopened");
     } finally {
       actionPending = null;
     }
@@ -150,7 +161,7 @@
     actionPending = "open";
     actionNotice = "";
     try {
-      if (await onopenguide()) actionNotice = "首次启动已重新打开";
+      if (await onopenguide()) actionNotice = t("about.guide_reopened");
     } finally {
       actionPending = null;
     }
@@ -171,28 +182,28 @@
 
 <section class="page about-page">
   <div class="identity">
-    <img src={appIcon} alt="拈来" width="72" height="72" />
-    <div class="wordmark">拈来</div>
+    <img src={appIcon} alt={t("app.name")} width="72" height="72" />
+    <div class="wordmark">{t("app.name")}</div>
     <div class="pinyin">niān lái</div>
-    <p class="slogan">复制过的，信手拈来</p>
-    <p class="gloss"><strong>拈</strong><span>用两三个指头，轻轻拿起来。</span></p>
+    <p class="slogan">{t("app.slogan")}</p>
+    <p class="gloss"><strong>拈</strong><span>{t("app.gloss")}</span></p>
   </div>
 
   {#if update}
     <div class="card update-card" data-update-card>
       <div class="setting">
         <span class="setting-copy">
-          <strong>{update.has_update ? `发现新版本 ${update.latest_version}` : "更新"}{#if update.has_update && update.date}<span class="muted"> · {update.date}</span>{/if}</strong>
-          <small>当前版本 {update.current}{update.has_update ? "" : update.last_result === "latest" ? "，已是最新版本" : ""}{#if update.preview} · 预览模式{/if}</small>
+          <strong>{update.has_update ? t("update.found", { version: update.latest_version ?? "" }) : t("about.updates")}{#if update.has_update && update.date}<span class="muted"> · {update.date}</span>{/if}</strong>
+          <small>{!update.has_update && update.last_result === "latest" ? t("about.current_latest", { version: update.current }) : t("about.current", { version: update.current })}{#if update.preview} · {t("about.preview_mode")}{/if}</small>
         </span>
         {#if update.has_update}
           <span class="update-actions">
             {#if update.install_block}
-              <button type="button" class="primary" data-update-action="download-page" onclick={openDownloadPage}>去下载页</button>
+              <button type="button" class="primary" data-update-action="download-page" onclick={openDownloadPage}>{t("about.download_page")}</button>
             {:else}
-              <button type="button" class="primary" data-update-action="install" disabled={disabled || updating || update.checking} onclick={updateNow}>{updating ? "更新中…" : "立即更新"}</button>
+              <button type="button" class="primary" data-update-action="install" disabled={disabled || updating || update.checking} onclick={updateNow}>{updating ? t("about.updating") : t("about.update_now")}</button>
             {/if}
-            <button type="button" data-update-action="skip" disabled={updating} onclick={toggleSkip}>{update.skipped ? "取消跳过" : "跳过这个版本"}</button>
+            <button type="button" data-update-action="skip" disabled={updating} onclick={toggleSkip}>{update.skipped ? t("about.unskip") : t("about.skip")}</button>
           </span>
         {/if}
       </div>
@@ -208,7 +219,7 @@
           </div>
         {/if}
         {#if update.install_block}<p class="update-line" data-update-block>{update.install_block}</p>{/if}
-        {#if update.skipped}<p class="update-line">已跳过这个版本，有更新的版本时会再提醒。</p>{/if}
+        {#if update.skipped}<p class="update-line">{t("about.skipped")}</p>{/if}
         {#if updating}
           <div class="update-line" data-update-progress role="status">
             <span>{phaseText}</span>
@@ -217,16 +228,16 @@
         {/if}
         {#if update.phase === "failed" && update.error}
           <div class="update-line error" data-update-error role="alert">
-            <span>没更新成：{update.error}。现在的版本不受影响。</span>
-            <button type="button" data-update-action="download-page" onclick={openDownloadPage}>去下载页</button>
+            <span>{t("about.update_failed", { error: update.error })}</span>
+            <button type="button" data-update-action="download-page" onclick={openDownloadPage}>{t("about.download_page")}</button>
           </div>
         {/if}
       {/if}
       {#if updateNotice}<p class="update-line error" role="alert">{updateNotice}</p>{/if}
       <div class="setting">
-        <span class="setting-copy"><strong>自动检查新版本</strong><small>启动后和每天检查一次，只从 GitHub 读取一个版本文件，不上传任何数据。{lastCheckText}</small></span>
-        <input class="switch" type="checkbox" role="switch" data-update-auto aria-label="自动检查新版本" checked={update.auto_check} disabled={disabled} onchange={(event) => { void saveAutoCheck(event.currentTarget.checked); }}>
-        <button type="button" data-update-action="check" disabled={checkPending || update.checking || updating} onclick={checkNow}>{checkPending || update.checking ? "正在检查…" : "立即检查"}</button>
+        <span class="setting-copy"><strong>{t("about.auto")}</strong><small>{t("about.auto_hint")} {lastCheckText}</small></span>
+        <input class="switch" type="checkbox" role="switch" data-update-auto aria-label={t("about.auto")} checked={update.auto_check} disabled={disabled} onchange={(event) => { void saveAutoCheck(event.currentTarget.checked); }}>
+        <button type="button" data-update-action="check" disabled={checkPending || update.checking || updating} onclick={checkNow}>{checkPending || update.checking ? t("common.checking") : t("about.check_now")}</button>
       </div>
       <div class="guide-feedback" data-save-row="about.update"><SaveMark state={saveState("about.update")} /></div>
     </div>
@@ -234,16 +245,16 @@
 
   <div class="card about-rows" data-project-links>
     <div class="setting">
-      <span class="setting-copy"><strong>官网</strong><small>nianlai.top · 不用下载，在网页上就能先试一手。</small></span>
-      <button type="button" data-project-link="site" onclick={() => { void openLink("site"); }}>打开</button>
+      <span class="setting-copy"><strong>{t("about.website")}</strong><small>nianlai.top · {t("about.website_hint")}</small></span>
+      <button type="button" data-project-link="site" onclick={() => { void openLink("site"); }}>{t("common.open")}</button>
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>源代码</strong><small>github.com/eiaao/nianlai · 拈来免费开源，觉得好用的话，去 GitHub 点个 Star 吧。</small></span>
-      <button type="button" data-project-link="github" onclick={() => { void openLink("github"); }}>打开</button>
+      <span class="setting-copy"><strong>{t("about.source")}</strong><small>github.com/eiaao/nianlai · {t("about.source_hint")}</small></span>
+      <button type="button" data-project-link="github" onclick={() => { void openLink("github"); }}>{t("common.open")}</button>
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>作者的 X（Twitter）</strong><small>x.com/aming_ai</small></span>
-      <button type="button" data-project-link="author_x" onclick={() => { void openLink("author_x"); }}>打开</button>
+      <span class="setting-copy"><strong>{t("about.author_x")}</strong><small>x.com/aming_ai</small></span>
+      <button type="button" data-project-link="author_x" onclick={() => { void openLink("author_x"); }}>{t("common.open")}</button>
     </div>
     {#if linkNotice}<p class="update-line error" role="alert">{linkNotice}</p>{/if}
   </div>
@@ -251,29 +262,29 @@
   <div class="card about-rows">
     {#if isMac}
       <div class="setting">
-        <span class="setting-copy"><strong>辅助功能</strong><small>{accessibility}</small></span>
-        <button type="button" onclick={() => { void ipc.macOpenAccessibilitySettings().catch(() => { accessibility = "系统设置没打开，请手动打开辅助功能设置"; }); }}>去设置</button>
+        <span class="setting-copy"><strong>{t("about.accessibility")}</strong><small>{accessibilityText}</small></span>
+        <button type="button" onclick={() => { void ipc.macOpenAccessibilitySettings().catch(() => { accessibility = "manual"; }); }}>{t("feedback.open_settings")}</button>
       </div>
     {/if}
     <div class="setting">
-      <span class="setting-copy"><strong>版本 <span data-about-version>{version}</span></strong><small>东西都存在这台电脑上，不上传。</small></span>
+      <span class="setting-copy"><strong>{t("about.version")} <span data-about-version>{version}</span></strong><small>{t("about.local_only")}</small></span>
     </div>
     <div class="setting directory-row">
-      <span class="setting-copy"><strong>东西存在哪</strong><small class="path" data-about-dir>{dataDir}</small>{#if directoryError}<small class="error" role="alert">{directoryError}</small>{/if}</span>
-      <button type="button" disabled={openingDirectory || dataDir.startsWith("正在") || dataDir.startsWith("目录没读到")} onclick={openDirectory}>{openingDirectory ? "正在打开…" : "打开文件夹"}</button>
+      <span class="setting-copy"><strong>{t("about.data_folder")}</strong><small class="path" data-about-dir>{dataDir ?? (dataDirFailed ? t("about.data_folder_failed") : "…")}</small>{#if directoryError}<small class="error" role="alert">{directoryError}</small>{/if}</span>
+      <button type="button" disabled={openingDirectory || dataDir === null} onclick={openDirectory}>{openingDirectory ? t("common.opening") : t("about.open_folder")}</button>
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>再看一次首次启动</strong><small>{inFirstRun ? "首次启动结束后可以再看一次或恢复新手提示。" : "从复制一句话开始，重新走一遍首次启动。新手提示的显示设置会保留。"}</small></span>
-      <button type="button" data-guide-action="replay" disabled={actionDisabled} onclick={() => { void guideAction("replay"); }}>{actionPending === "replay" ? "正在保存…" : "再看一次"}</button>
+      <span class="setting-copy"><strong>{t("about.replay")}</strong><small>{inFirstRun ? t("about.guide_running") : t("about.replay_hint")}</small></span>
+      <button type="button" data-guide-action="replay" disabled={actionDisabled} onclick={() => { void guideAction("replay"); }}>{actionPending === "replay" ? t("common.saving") : t("about.replay_action")}</button>
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>重新显示新手提示</strong><small>{inFirstRun ? "首次启动结束后可以再看一次或恢复新手提示。" : "下次呼出时，在最近列表下方显示快捷键和开机启动选项。"}</small></span>
-      <button type="button" data-guide-action="deal" disabled={actionDisabled} onclick={() => { void guideAction("deal"); }}>{actionPending === "deal" ? "正在保存…" : "重新显示"}</button>
+      <span class="setting-copy"><strong>{t("about.tips")}</strong><small>{inFirstRun ? t("about.guide_running") : t("about.tips_hint")}</small></span>
+      <button type="button" data-guide-action="deal" disabled={actionDisabled} onclick={() => { void guideAction("deal"); }}>{actionPending === "deal" ? t("common.saving") : t("about.tips_action")}</button>
     </div>
     {#if openRecovery}
       <div class="setting" data-guide-open-recovery>
-        <span class="setting-copy"><strong>首次启动窗口没有打开</strong><small class="error" role="alert">设置已保存，但窗口没打开，请再试一次</small></span>
-        <button type="button" data-guide-action="open" disabled={disabled || actionPending !== null || openRecovery.pending} onclick={() => { void retryGuideOpen(); }}>{openRecovery.pending || actionPending === "open" ? "正在打开…" : "重新打开窗口"}</button>
+        <span class="setting-copy"><strong>{t("about.guide_not_open")}</strong><small class="error" role="alert">{t("about.guide_not_open_hint")}</small></span>
+        <button type="button" data-guide-action="open" disabled={disabled || actionPending !== null || openRecovery.pending} onclick={() => { void retryGuideOpen(); }}>{openRecovery.pending || actionPending === "open" ? t("common.opening") : t("about.reopen_window")}</button>
       </div>
     {/if}
     <div class="guide-feedback" data-save-row="about.guide">
@@ -281,8 +292,8 @@
       {#if actionNotice}<p class="notice" role="status">{actionNotice}</p>{/if}
     </div>
     <div class="setting">
-      <span class="setting-copy"><strong>开源许可</strong><small>拈来 MIT 全文和随包第三方许可说明，都在本机查看。</small></span>
-      <button bind:this={licenseButton} type="button" class="link" onclick={viewLicenses}>查看许可</button>
+      <span class="setting-copy"><strong>{t("about.licenses")}</strong><small>{t("about.licenses_hint")}</small></span>
+      <button bind:this={licenseButton} type="button" class="link" onclick={viewLicenses}>{t("about.view_licenses")}</button>
     </div>
   </div>
 </section>
@@ -292,17 +303,17 @@
     onclose={closedLicenses}
     oncancel={(event) => { event.preventDefault(); closeLicenses(); }}
     onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLicenses(); } }}>
-    <div class="license-head"><h2 id="license-title">开源许可</h2><button type="button" onclick={closeLicenses}>关闭</button></div>
+    <div class="license-head"><h2 id="license-title">{t("about.licenses")}</h2><button type="button" onclick={closeLicenses}>{t("common.close")}</button></div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="license-scroll" role="region" aria-label="许可正文" tabindex="0" data-settings-scroll>
+    <div class="license-scroll" role="region" aria-label={t("about.licenses")} tabindex="0" data-settings-scroll>
       {#if noticesError}
         <p class="error" role="alert">{noticesError}</p>
-        <button type="button" onclick={() => { void loadNotices(); }}>重新读取</button>
+        <button type="button" onclick={() => { void loadNotices(); }}>{t("common.reload")}</button>
       {:else if !notices}
-        <p>正在读取本机许可…</p>
+        <p>{t("common.reading")}</p>
       {:else}
-        <section><h3>拈来 MIT 许可</h3><pre>{notices.nianlai}</pre></section>
-        <section><h3>随包第三方许可说明</h3><pre>{notices.third_party}</pre></section>
+        <section><h3>{t("about.license_own")}</h3><pre>{notices.nianlai}</pre></section>
+        <section><h3>{t("about.license_third")}</h3><pre>{notices.third_party}</pre></section>
       {/if}
     </div>
   </dialog>

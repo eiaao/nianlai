@@ -57,6 +57,11 @@
   --field: var(--hand-card); --star: var(--hand-seal); --danger: var(--state-critical);
 }
 
+/* 汉字、假名和谚文按界面语言选字形；其余语言 Segoe UI 都覆盖。 */
+:root:lang(zh-TW) { --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", sans-serif; }
+:root:lang(ja) { --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", sans-serif; }
+:root:lang(ko) { --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; word-break: keep-all; overflow-wrap: break-word; }
+
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
   color-scheme: dark;

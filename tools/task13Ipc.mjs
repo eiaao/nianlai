@@ -71,6 +71,7 @@ function readAutostart() {
 export async function invoke(command, args = {}) {
   invocations.push({ command, args: clone(args), at: invocations.length + 1 });
   switch (command) {
+    case "get_language": return { current: new URLSearchParams(location.search).get("lang") ?? "zh-CN", choices: [{ tag: "zh-CN", name: "简体中文" }, { tag: "en-US", name: "English" }] };
     case "get_settings": return clone(settings);
     case "set_settings": {
       const update = clone(args.settings);

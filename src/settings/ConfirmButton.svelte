@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { t } from "../lib/i18n.svelte";
   import { reducedMotion } from "../lib/preferences";
   // 原地确认的清理按钮（M2-3）：
   //   点一下 → 按钮变宽、换成琥珀色“确认清理 N 条”，底部一条 4 秒的细线在缩短，走完自动恢复；
   //   再点 → 转圈 → 画出 ✓，同时一个“+N”小标签沿弧线飞向回收站那一行（flyTo），落下时调用 onlanded。
   // 减少动画时不飞、不变宽，只换文字和 ✓。
-  let { label, confirmLabel, doneLabel = "已移到回收站", disabled = false, danger = false, action, flyTo, onlanded, onpending }: {
+  let { label, confirmLabel, doneLabel = t("panel.trashed_single"), disabled = false, danger = false, action, flyTo, onlanded, onpending }: {
     label: string;
     confirmLabel: string;
     doneLabel?: string;
@@ -83,7 +84,7 @@
       timer = setTimeout(reset, 1600);
     } catch (value) {
       if (disposed) return;
-      error = typeof value === "string" ? value : value instanceof Error ? value.message : "清理没有完成，请重试";
+      error = typeof value === "string" ? value : value instanceof Error ? value.message : t("err.generic");
       reset();
     } finally {
       onpending?.(false);

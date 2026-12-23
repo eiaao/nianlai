@@ -6,6 +6,7 @@ use crate::{
     paste::keys::Table,
     platform,
 };
+use nianlai_i18n::t;
 use serde_json::json;
 use std::{
     sync::{
@@ -66,7 +67,7 @@ where
 
 pub(crate) fn copy_guide_sample_to(clipboard: &platform::clipboard::Service) -> Result<(), String> {
     let content = crate::history::content::Content::text(
-        crate::guide_window::SAMPLE_TEXT,
+        crate::guide_window::sample_text(),
         platform::hash::sha256,
     )?;
     clipboard.write_for_capture(content)
@@ -139,7 +140,7 @@ impl Controller {
     }
     /// 完整预览里选中的文字复制到剪贴板（M2-7）：照“纯文本粘贴”的做法登记回声，不会被当成新复制记进历史。
     pub fn copy_selection(&self, id: usize, text: &str) -> Result<(), String> {
-        let content = self.history.get(id)?.ok_or("这张已经不在了")?;
+        let content = self.history.get(id)?.ok_or(t!(ERR_ITEM_GONE))?;
         let copy = crate::history::content::Content::text(text, platform::hash::sha256)?;
         self.clipboard
             .write(

@@ -4,13 +4,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { i18nModule } from "./i18nTest.mjs";
 
-const { GuideFlow } = await import("../src/lib/guide.ts");
-const transpileUrl = (path, replace = (value) => value) => "data:text/javascript;base64," + Buffer.from(replace(ts.transpileModule(
-  readFileSync(new URL(path, import.meta.url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } },
-).outputText)).toString("base64");
-const platformUrl = transpileUrl("../src/lib/platform.ts");
-const { dealtGuideItems, normalizePanelGuide } = await import(transpileUrl("../src/lib/guideCards.ts", (value) => value.replace('"./platform"', JSON.stringify(platformUrl))));
+const url = (code) => "data:text/javascript;base64," + Buffer.from(code).toString("base64");
+const i18nUrl = url(i18nModule());
+const transpile = (path) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } })
+  .outputText.replaceAll('"./i18n.svelte"', JSON.stringify(i18nUrl));
+const { GuideFlow } = await import(url(transpile("../src/lib/guide.ts")));
+const platformUrl = url(transpile("../src/lib/platform.ts"));
+const { dealtGuideItems, normalizePanelGuide } = await import(url(transpile("../src/lib/guideCards.ts").replace('"./platform"', JSON.stringify(platformUrl))));
 
 const healthy = { store: "ready", capture: "recording" };
 const oldSnapshot = {

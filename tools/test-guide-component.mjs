@@ -176,7 +176,7 @@ async function paste(id, result, hide = false) {
 }
 async function openGuide(extra = "", reducedMotion = false) {
   const navigation = ++navigationId;
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 360, deviceScaleFactor: 1, mobile: false });
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 440, deviceScaleFactor: 1, mobile: false });
   await cdp.send("Emulation.setEmulatedMedia", { features: reducedMotion ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [] });
   const target = `${pageUrl}?scenario=component-${navigation}&nav=${navigation}${extra ? `&${extra}` : ""}`;
   await cdp.send("Page.navigate", { url: target });
@@ -240,10 +240,10 @@ async function captureShot(name, metadata) {
   const { data } = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
   const bytes = Buffer.from(data, "base64");
   assert.equal(bytes.subarray(1, 4).toString(), "PNG");
-  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [360, 360]);
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [360, 440]);
   const filename = name.endsWith(".png") ? name : `${name}.png`;
   writeFileSync(resolve(shotDirectory, filename), bytes);
-  shotManifest.push({ name: filename, file: `internal/design/v11-around/shots/implementation/${filename}`, width: 360, height: 360, ...metadata });
+  shotManifest.push({ name: filename, file: `internal/design/v11-around/shots/implementation/${filename}`, width: 360, height: 440, ...metadata });
 }
 
 test("组件：完整三拍只由真实历史、session/ID 与持久化成功推进", async () => {
@@ -688,7 +688,8 @@ test("组件：监听器完整清理，复用现有 panel:hidden，纸笺外无�
   const listeners = await api("activeListeners()");
   const names = listeners.map((entry) => entry.name).sort();
   assert.deepEqual(names, ["capture:changed", "guide:panel-shown", "guide:paste-result", "history:changed", "panel:hidden", "settings:changed"]);
-  assert.ok(listeners.every((entry) => entry.count === 1));
+  // settings:changed 多一份：locale.ts 跟着换语言，和窗口同寿命。
+  assert.ok(listeners.every((entry) => entry.count === (entry.name === "settings:changed" ? 2 : 1)));
   assert.deepEqual(names.filter((name) => name.startsWith("panel:")), ["panel:hidden"], "只复用既有 hidden 广播，不新增普通 panel 事件或订阅");
   const region = await cdp.evaluate(`(() => {
     const paper = document.querySelector("[data-guide-paper]");
@@ -704,7 +705,7 @@ test("组件：监听器完整清理，复用现有 panel:hidden，纸笺外无�
   await api("clearInvokeCalls()");
   await api("destroy()");
   await settle();
-  assert.deepEqual(await api("activeListeners()"), []);
+  assert.deepEqual(await api("activeListeners()"), [{ name: "settings:changed", count: 1 }]);
   const before = (await invokeCalls()).length;
   await emit("history:changed");
   await emit("guide:panel-shown", { session: 99 });

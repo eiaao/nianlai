@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { keyLabel } from "../lib/platform";
   // 操作习惯只负责鼠标和旧内容顺序；呼出位置已移到通用页，存储字段保持原样。
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
@@ -13,32 +14,32 @@
   } = $props();
 
   const off = $derived(!interaction || disabled);
-  const actions: { id: ClickAction; label: string }[] = [
-    { id: "paste", label: "粘贴" },
-    { id: "copy", label: "只复制" },
-    { id: "text", label: "按纯文本粘贴" },
-    { id: "none", label: "不做什么" },
-  ];
+  const actions = $derived<{ id: ClickAction; label: string }[]>([
+    { id: "paste", label: t("panel.paste") },
+    { id: "copy", label: t("menu.copy_only") },
+    { id: "text", label: t("menu.paste_plain") },
+    { id: "none", label: t("habits.none") },
+  ]);
 </script>
 
 <section class="page habits-page">
-  <div><h2>操作习惯</h2><p class="page-intro">鼠标怎么点、粘贴时怎么处理文字。</p></div>
+  <div><h2>{t("settings.habits")}</h2><p class="page-intro">{t("habits.intro")}</p></div>
 
   <div class="mouse-figure">
     <svg viewBox="0 0 44 64" aria-hidden="true"><rect x="2" y="2" width="40" height="60" rx="20" fill="var(--hand-card)" stroke="var(--hand-ink-2)" stroke-width="1.5"/><path d="M2 26h40M22 2v24" stroke="var(--hand-ink-2)" stroke-width="1.5"/><path d="M22 2.75A19.25 19.25 0 0 0 2.75 22v3.25H22z" fill="var(--hand-seal)" opacity=".85"/><rect x="19" y="9" width="6" height="11" rx="3" fill="var(--hand-ink-2)"/></svg>
-    <p>左键点牌，按滚轮是中键。两个可以分开设，比如左键直接粘贴，中键只复制。右键可查看仅复制、纯文本粘贴、收藏等操作。</p>
+    <p>{t("habits.mouse_intro")}</p>
   </div>
 
   <div class="group">
-    <span class="group-title">鼠标</span>
+    <span class="group-title">{t("habits.mouse")}</span>
     <div class="card">
-      <label class="setting" data-save-row="habits.click"><span class="setting-copy"><strong>鼠标点一下牌</strong><small>键盘的 {keyLabel("Enter")} 不受影响。</small></span><SaveMark state={saveState("habits.click")} />
-        <select data-setting="click" aria-label="鼠标点一下牌" value={interaction?.click ?? "paste"} disabled={off} onchange={(event) => onsave("habits.click", { interaction: { click: event.currentTarget.value as ClickAction } }, "鼠标点一下牌的行为已保存")}>
+      <label class="setting" data-save-row="habits.click"><span class="setting-copy"><strong>{t("habits.click")}</strong><small>{t("habits.click_hint", { key: keyLabel("Enter") })}</small></span><SaveMark state={saveState("habits.click")} />
+        <select data-setting="click" aria-label={t("habits.click")} value={interaction?.click ?? "paste"} disabled={off} onchange={(event) => onsave("habits.click", { interaction: { click: event.currentTarget.value as ClickAction } }, t("habits.click_saved"))}>
           {#each actions as action (action.id)}<option value={action.id}>{action.label}</option>{/each}
         </select>
       </label>
-      <label class="setting" data-save-row="habits.middle-click"><span class="setting-copy"><strong>中键点一下</strong><small>按下鼠标滚轮。</small></span><SaveMark state={saveState("habits.middle-click")} />
-        <select data-setting="middle-click" aria-label="中键点一下" value={interaction?.middle_click ?? "text"} disabled={off} onchange={(event) => onsave("habits.middle-click", { interaction: { middle_click: event.currentTarget.value as ClickAction } }, "中键点一下的行为已保存")}>
+      <label class="setting" data-save-row="habits.middle-click"><span class="setting-copy"><strong>{t("habits.middle")}</strong><small>{t("habits.middle_hint")}</small></span><SaveMark state={saveState("habits.middle-click")} />
+        <select data-setting="middle-click" aria-label={t("habits.middle")} value={interaction?.middle_click ?? "text"} disabled={off} onchange={(event) => onsave("habits.middle-click", { interaction: { middle_click: event.currentTarget.value as ClickAction } }, t("habits.middle_saved"))}>
           {#each actions as action (action.id)}<option value={action.id}>{action.label}</option>{/each}
         </select>
       </label>
@@ -46,21 +47,21 @@
   </div>
 
   <div class="group">
-    <span class="group-title">粘贴</span>
+    <span class="group-title">{t("panel.paste")}</span>
     <div class="card">
-      <label class="setting" data-save-row="habits.trim-paste"><span class="setting-copy"><strong>粘贴时去掉首尾的空格和换行</strong><small>历史里的原文不变，只复制时也不处理。整段都有缩进的代码会保留缩进。</small></span><SaveMark state={saveState("habits.trim-paste")} />
-        <input class="switch" data-setting="trim-paste" aria-label="粘贴时去掉首尾的空格和换行" type="checkbox" role="switch" checked={interaction?.trim_paste !== false} disabled={off}
-          onchange={(event) => onsave("habits.trim-paste", { interaction: { trim_paste: event.currentTarget.checked } }, event.currentTarget.checked ? "粘贴时会去掉首尾的空格和换行" : "粘贴时保留首尾的空格和换行")} />
+      <label class="setting" data-save-row="habits.trim-paste"><span class="setting-copy"><strong>{t("habits.trim")}</strong><small>{t("habits.trim_hint")}</small></span><SaveMark state={saveState("habits.trim-paste")} />
+        <input class="switch" data-setting="trim-paste" aria-label={t("habits.trim")} type="checkbox" role="switch" checked={interaction?.trim_paste !== false} disabled={off}
+          onchange={(event) => onsave("habits.trim-paste", { interaction: { trim_paste: event.currentTarget.checked } }, event.currentTarget.checked ? t("habits.trim_on") : t("habits.trim_off"))} />
       </label>
     </div>
   </div>
 
   <div class="group">
-    <span class="group-title">旧内容顺序</span>
+    <span class="group-title">{t("habits.order")}</span>
     <div class="card">
-      <label class="setting reuse-row" data-save-row="habits.reuse-to-top"><span class="setting-copy"><strong>贴过的旧内容挪到最前</strong><small>下次呼出时它是第 1 张。收藏的顺序不受影响。</small><span class="reuse-figure" aria-hidden="true"><i>1</i><i>2</i><i class="changed">5</i><em>贴过之后 →</em><i class="changed">1</i><i>2</i><i>3</i></span></span><SaveMark state={saveState("habits.reuse-to-top")} />
-        <input class="switch" data-setting="reuse-to-top" aria-label="贴过的旧内容挪到最前" type="checkbox" role="switch" checked={reuseToTop} disabled={disabled}
-          onchange={(event) => onsave("habits.reuse-to-top", { history: { reuse_to_top: event.currentTarget.checked } }, event.currentTarget.checked ? "贴过的旧内容会挪到最前" : "贴过的旧内容保持原位置")} />
+      <label class="setting reuse-row" data-save-row="habits.reuse-to-top"><span class="setting-copy"><strong>{t("habits.reuse")}</strong><small>{t("habits.reuse_hint")}</small><span class="reuse-figure" aria-hidden="true"><i>1</i><i>2</i><i class="changed">5</i><em>{t("habits.reuse_after")} →</em><i class="changed">1</i><i>2</i><i>3</i></span></span><SaveMark state={saveState("habits.reuse-to-top")} />
+        <input class="switch" data-setting="reuse-to-top" aria-label={t("habits.reuse")} type="checkbox" role="switch" checked={reuseToTop} disabled={disabled}
+          onchange={(event) => onsave("habits.reuse-to-top", { history: { reuse_to_top: event.currentTarget.checked } }, event.currentTarget.checked ? t("habits.reuse_on") : t("habits.reuse_off"))} />
       </label>
     </div>
   </div>

@@ -3,6 +3,7 @@
 //! 启动时在打开库之前完成替换，替换前先把当前库另拍一份快照，可以从同一个列表恢复回来。
 
 use crate::log::Logger;
+use nianlai_i18n::t;
 use nianlai_store::{Reason, Retention, SNAPSHOT_KEEP, SnapshotInfo};
 use serde::Serialize;
 use serde_json::json;
@@ -106,8 +107,8 @@ pub fn manual(directory: &Path, logger: &Logger) -> Result<(), String> {
     .map_err(|error| {
         logger.event("snapshot_failed", json!({"error_code":error.to_string()}));
         match error {
-            nianlai_store::Error::Busy => "正在生成另一份存档，请稍后再试".to_owned(),
-            _ => "存档没有生成成功，现有存档不受影响".to_owned(),
+            nianlai_store::Error::Busy => t!(SNAPSHOT_BUSY).to_owned(),
+            _ => t!(SNAPSHOT_NOT_CREATED).to_owned(),
         }
     })?;
     logger.event(
@@ -118,7 +119,7 @@ pub fn manual(directory: &Path, logger: &Logger) -> Result<(), String> {
 }
 
 pub fn list(directory: &Path) -> Result<Vec<SnapshotInfo>, String> {
-    nianlai_store::list_snapshots(directory).map_err(|_| "存档列表读取失败".to_owned())
+    nianlai_store::list_snapshots(directory).map_err(|_| t!(SNAPSHOT_LIST_FAILED).to_owned())
 }
 
 pub fn last_restore() -> Option<Restored> {
@@ -128,19 +129,19 @@ pub fn last_restore() -> Option<Restored> {
 /// 先完整校验快照，通过后才登记；校验失败不改动任何东西。
 pub fn schedule_restore(directory: &Path, name: &str, logger: &Logger) -> Result<(), String> {
     let file = nianlai_store::snapshot_file(directory, name)
-        .ok_or_else(|| "找不到这份存档，可能已被轮换删除".to_owned())?;
+        .ok_or_else(|| t!(SNAPSHOT_MISSING).to_owned())?;
     if let Err(error) = nianlai_store::validate_snapshot(&file) {
         logger.event(
             "snapshot_restore_rejected",
             json!({"name":name,"error_code":error.to_string()}),
         );
-        return Err("这份存档有问题，不能用来恢复".to_owned());
+        return Err(t!(SNAPSHOT_DAMAGED).to_owned());
     }
     fs::write(
         directory.join("snapshots").join(PENDING_FILE),
         Pending::Snapshot(name.to_owned()).marker(),
     )
-    .map_err(|_| "恢复没登记上，再试一次".to_owned())?;
+    .map_err(|_| t!(RESTORE_NOT_SCHEDULED).to_owned())?;
     logger.event("snapshot_restore_scheduled", json!({"name":name}));
     Ok(())
 }
@@ -153,15 +154,15 @@ pub fn schedule_import(directory: &Path, token: &str, logger: &Logger) -> Result
             "backup_import_rejected",
             json!({"error_code":error.to_string()}),
         );
-        return Err("这个备份有问题，什么都没动".to_owned());
+        return Err(t!(RESTORE_BACKUP_DAMAGED).to_owned());
     }
     let folder = directory.join("snapshots");
-    fs::create_dir_all(&folder).map_err(|_| "覆盖没登记上，再试一次".to_owned())?;
+    fs::create_dir_all(&folder).map_err(|_| t!(RESTORE_OVERWRITE_NOT_SCHEDULED).to_owned())?;
     fs::write(
         folder.join(PENDING_FILE),
         Pending::Import(token.to_owned()).marker(),
     )
-    .map_err(|_| "覆盖没登记上，再试一次".to_owned())?;
+    .map_err(|_| t!(RESTORE_OVERWRITE_NOT_SCHEDULED).to_owned())?;
     logger.event("backup_import_scheduled", json!({}));
     Ok(())
 }

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { i18nModule } from "./i18nTest.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -27,11 +28,12 @@ async function compilePanel(userAgent = "Windows NT 10.0") {
   const guideCardsPath = join(temporary, "guideCards.mjs");
   const panelActionsPath = join(temporary, "panelActions.mjs");
   const platformPath = join(temporary, "platform.mjs");
+  const i18nPath = join(temporary, "i18n.mjs");
   const cleanup = () => {
     assert.equal(dirname(temporary), temporaryBase);
     assert.ok(basename(temporary).startsWith("nianlai-panel-key-repeat-"));
     // 只删除本次创建的几个文件和空目录，不递归清理任何路径。
-    for (const path of [compiledPath, preferencesPath, cardsPath, guideCardsPath, panelActionsPath, platformPath, ipcPath]) if (existsSync(path)) unlinkSync(path);
+    for (const path of [compiledPath, preferencesPath, cardsPath, guideCardsPath, panelActionsPath, platformPath, i18nPath, ipcPath]) if (existsSync(path)) unlinkSync(path);
     rmdirSync(temporary);
     assert.equal(existsSync(temporary), false);
   };
@@ -154,17 +156,20 @@ export function emit(name, payload) { return handlers.get(name)?.(payload); }
       ["./guideCards", pathToFileURL(guideCardsPath).href],
       ["./panelActions", pathToFileURL(panelActionsPath).href],
       ["./platform", pathToFileURL(platformPath).href],
+      ["./i18n.svelte", pathToFileURL(i18nPath).href],
     ]);
-    writeFileSync(cardsPath, transpile("src/lib/cards.ts"));
-    writeFileSync(guideCardsPath, transpile("src/lib/guideCards.ts").replace('"./platform"', JSON.stringify(pathToFileURL(platformPath).href)));
-    writeFileSync(panelActionsPath, transpile("src/lib/panelActions.ts"));
-    writeFileSync(platformPath, `const navigator = { userAgent: ${JSON.stringify(userAgent)} };\n` + transpile("src/lib/platform.ts"));
+    const linked = (path) => transpile(path).replace(/(from\s+)"(\.\/(?:platform|i18n\.svelte))"/g, (_, prefix, name) => prefix + JSON.stringify(imports.get(name)));
+    writeFileSync(i18nPath, i18nModule({ pasteKey: userAgent.includes("Mac") ? "⌘V" : "Ctrl+V" }));
+    writeFileSync(cardsPath, linked("src/lib/cards.ts"));
+    writeFileSync(guideCardsPath, linked("src/lib/guideCards.ts"));
+    writeFileSync(panelActionsPath, linked("src/lib/panelActions.ts"));
+    writeFileSync(platformPath, `const navigator = { userAgent: ${JSON.stringify(userAgent)} };\n` + linked("src/lib/platform.ts"));
     // 真实的 preferences.ts 一并转译，面板与设置页用同一份偏好映射。
     writeFileSync(preferencesPath, ts.transpileModule(readFileSync(join(root, "src/lib/preferences.ts"), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
     }).outputText);
     const compiled = compileModule(stripped, { filename: "state.svelte.js", generate: "client", dev: false }).js.code
-      .replace(/(from\s+)(["'])(svelte\/internal\/client|svelte|\.\/ipc|\.\/preferences|\.\/cards|\.\/guideCards|\.\/panelActions|\.\/platform)\2/g,
+      .replace(/(from\s+)(["'])(svelte\/internal\/client|svelte|\.\/ipc|\.\/preferences|\.\/cards|\.\/guideCards|\.\/panelActions|\.\/platform|\.\/i18n\.svelte)\2/g,
         (_, prefix, _quote, specifier) => prefix + JSON.stringify(imports.get(specifier)));
     writeFileSync(compiledPath, compiled);
     const { PanelState } = await import(pathToFileURL(compiledPath).href);
@@ -302,7 +307,7 @@ test("macOS 面板使用真实平台分支", async (suite) => {
     ipc.emit("error", { session: 37, message: "已停止", close_only: true });
     ipc.emit("paste-result", pasteResult({ paste_result: "copied_only", reason: "target_changed", hint_dwell_ms: 3000 }));
     assert.equal(panel.feedback, null);
-    ipc.emit("paste-result", pasteResult({ paste_result: "copied_only", reason: "target_is_self", hint_dwell_ms: 3000, hint_message: "已复制。点一下要贴的地方，再按 Ctrl+V" }));
+    ipc.emit("paste-result", pasteResult({ paste_result: "copied_only", reason: "target_is_self", hint_dwell_ms: 3000, hint_message: "已复制。点一下要贴的地方，再按 ⌘V" }));
     assert.equal(panel.interaction, "close_only");
     assert.equal(panel.message, "已复制。点一下要贴的地方，再按 ⌘V");
     assert.equal(panel.feedback.detail, panel.message);
@@ -426,7 +431,7 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
     assert.equal(panel.pendingDom?.id, -1, "确实构造了 Activated DOM 单牌提交");
     keyup(panel, { key: "Enter", code: "Enter" });
     assert.deepEqual(ipc.calls, []);
-    assert.equal(panel.notice, "新手牌是说明，贴不出去");
+    assert.equal(panel.notice, "这是新手提示，贴不出去");
   });
 
   await suite.test("Activated DOM 实际含负数 id 的 queue 在 releaseDomChoice 前零 IPC", async (context) => {
@@ -441,7 +446,7 @@ test("Activated DOM 快速取用、焦点准备与自然搜索输入", async (su
     keyup(panel, { key: "Shift", code: "ShiftLeft", ctrlKey: true });
     keyup(panel, { key: "Control", code: "ControlLeft" });
     assert.deepEqual(ipc.calls, []);
-    assert.equal(panel.notice, "新手牌是说明，贴不出去");
+    assert.equal(panel.notice, "这是新手提示，贴不出去");
   });
 
   for (const action of actions) {
@@ -1905,7 +1910,7 @@ test("v10 手牌：分页、拈一叠、逐张放和数字搜索", async (suite)
     assert.deepEqual(panel.stack.map((item) => item.id), [102, 103]);
     ipc.emit("key", { session: 37, key: "Shift+Enter" });
     assert.deepEqual(ipc.calls, [], "有已选时 Shift+Enter 不执行");
-    assert.match(panel.notice, /已选 2 张，Shift\+↵ 不会丢掉它们/);
+    assert.match(panel.notice, /有 2 条已选。↵ 一起粘贴/);
     assert.deepEqual(panel.stack.map((item) => item.id), [102, 103], "已选没有被悄悄丢掉");
     panel.stack = [];
     ipc.emit("key", { session: 37, key: "Shift+Enter" });
@@ -2317,7 +2322,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
       keydown(panel, action); keyup(panel, action);
       keyup(panel, { key: "Shift", code: "ShiftLeft" });
       assert.deepEqual(ipc.calls, [], "有已选时 Shift+Enter 不执行，也不启动队列");
-      assert.match(panel.notice, /不会丢掉它们/);
+      assert.match(panel.notice, /有 2 条已选/);
       assert.equal(panel.stack.length, 2);
     });
   });
@@ -2343,7 +2348,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     panel.chooseByMouse(0, click());
     ipc.emit("key", { session: 37, key: "1" });
     assert.deepEqual(ipc.calls, []);
-    assert.match(panel.notice, /已在已选里/);
+    assert.match(panel.notice, /已经选了/);
     ipc.emit("key", { session: 37, key: "Delete:down" });
     await flush();
     assert.deepEqual(ipc.calls, [{ command: "deleteItems", ids: [101] }]);
@@ -2496,7 +2501,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.equal(panel.queue, null, "约 3 秒后消失");
     ipc.emit("shown", shown({ session: 38 }));
     assert.deepEqual(panel.stack.map((item) => item.id), [103, 101], "按原顺序放回，过滤已不存在的");
-    assert.match(panel.notice, /上次还剩 2 张没粘贴，已放回已选/);
+    assert.match(panel.notice, /上次还剩 2 条没粘贴，已放回已选/);
   });
 
   for (const stopped of ["done", "cancelled", "escape"]) {
@@ -2517,7 +2522,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     panel.stack = items().slice(0, 2);
     ipc.emit("hidden", { session: 37 });
     ipc.emit("shown", shown({ session: 38 }));
-    assert.match(panel.notice, /还有 2 张已选/);
+    assert.match(panel.notice, /还有 2 条已选/);
   });
 
   await suite.test("收起后清掉手牌画面，下一次 panel:shown 前不留旧牌", async (context) => {
@@ -2544,7 +2549,7 @@ test("v10 前端审查：冻结手牌、当前页数字、一叠和边界保护"
     assert.equal(panel.stack.length, 32);
     panel.selected = 32; panel.takeCurrent();
     assert.equal(panel.stack.length, 32);
-    assert.match(panel.notice, /最多选 32 张/);
+    assert.match(panel.notice, /最多选 32 条/);
     assert.deepEqual(ipc.calls, []);
   });
 
@@ -2653,7 +2658,7 @@ test("九种牌面判定与网址拆分（纯函数）", async (suite) => {
     const now = new Date(2026, 11, 22, 1).getTime();
     const sources = cards.sourceOptions([
       { source: "chrome.exe", source_name: "Google Chrome" }, { source: "GameViewer.exe", source_name: "网易UU远程" },
-      { source: "来源不明", source_name: null }, { source: "chrome.exe", source_name: null },
+      { source: "", source_name: null }, { source: "chrome.exe", source_name: null },
     ]);
     assert.deepEqual(sources.map((option) => option.label), ["Google Chrome", "网易UU远程"]);
     const hint = (query, filter = {}) => cards.suggestFilter(query, filter, now, sources)?.label ?? null;
@@ -2697,8 +2702,7 @@ test("九种牌面判定与网址拆分（纯函数）", async (suite) => {
 
 test("v11 HandCard 藏印与普通点击接线", () => {
   const source = readFileSync(join(root, "src/lib/panel/HandCard.svelte"), "utf8");
-  assert.match(source, /<i class="sl">藏<\/i>/);
-  assert.doesNotMatch(source, /<i class="sl">常<\/i>/);
+  assert.match(source, /<i class="sl">\{t\("panel\.seal"\)\}<\/i>/);
   for (const name of ["sl"]) {
     const rule = source.match(new RegExp(`\\.${name} \\{[^}]*\\}`))?.[0];
     assert.ok(rule, `缺少 .${name} 规则`);
@@ -2762,10 +2766,10 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
     assert.equal(panel.message, "已复制。点一下要贴的地方，再按 Ctrl+V");
   });
 
-  for (const message of ["这张已经删了，没贴", "原文件不在了，没贴", "没读出这张，剪贴板没动", "没放进剪贴板，再试一次"]) {
+  for (const message of ["这条已经删了，没贴", "剪贴板被别的程序占着，这次没贴。再呼出一次"]) {
     await suite.test(`失败标题：${message}`, async (context) => {
       const { panel } = await createPanel(context, PanelState, ipc);
-      ipc.emit("error", { session: 37, message, close_only: false });
+      ipc.emit("error", { session: 37, message, close_only: false, not_pasted: true });
       assert.equal(panel.feedback.title, "没贴上");
       assert.equal(panel.feedback.detail, message);
     });
@@ -2776,7 +2780,7 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
     panel.mode = "quick";
     ipc.store.favoriteMissing = true;
     await panel.toggleFavorite(panel.currentItem.id);
-    assert.equal(panel.message, "这张已经不在了");
+    assert.equal(panel.message, "这条已经不在了");
     ipc.store.favoriteMissing = false;
     ipc.rejectNextMutation();
     await panel.toggleFavorite(panel.currentItem.id);
@@ -2785,7 +2789,7 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
     ipc.store.deletable = false;
     panel.pressDelete();
     await flush();
-    assert.equal(panel.message, "这张已经不在了");
+    assert.equal(panel.message, "这条已经不在了");
     ipc.store.deletable = true;
     ipc.rejectNextMutation();
     panel.pressDelete();
@@ -2847,87 +2851,4 @@ test("v11 D PanelState 用户提示与粘贴结果分支", async (suite) => {
     const { panel } = await createPanel(context, PanelState, ipc, { skipShown: true, rejectSubscription: true });
     assert.equal(panel.message, "拈来没启动好。退出后重新打开");
   });
-});
-
-// 无法在不启动真实应用的前提下实例化的 Svelte 与原生/Tauri 分支，逐句钉住实际渲染源。
-// 这不是禁用词反向断言：每一项都是应当出现的完整新文案。
-const v11CopySources = {
-  "src/lib/cards.ts": ['item.source || "来源不明"'],
-  "src/lib/panel/SearchBox.svelte": ['输入关键词或数字', '>拼完再搜</span>'],
-  "src/lib/panel/HandPanel.svelte": [
-    '正在搜索…', '正在加载更早的…', '<b>{panel.filtered.length}</b>{panel.hasMore ? "+" : ""} 条结果', '"打开设置"', '快捷操作',
-    '往下翻会接着加载更早的', '新来 {panel.arrivals} 条，下次呼出时显示',
-    '没有匹配的内容', '清空搜索', '取用对应条目', '"选 / 不选"', '"最近 / 收藏"', '"直接贴"', '设为收藏', '取消收藏',
-  ],
-  "src/lib/panel/Footer.svelte": [
-    '>知道了</button>', '收藏的要按住 {panel.holdDelete.keys} 才删',
-    '<span class="undo-text">{panel.undo.text ?? "已放进回收站"} ·</span>',
-  ],
-  "src/lib/panel/Panel.svelte": [
-    '这次没贴。收起再呼出一次', '没能开始搜，收起再呼出一次', '打字没反应？点一下这里',
-    '按键没反应？点一下这里', '>点这里继续</button>', '"稍等…"',
-  ],
-  "src/lib/panel/Preview.svelte": [
-    '没找到“${panel.query}”', '还没复制过东西', '复制点什么，它就出现在这里。',
-    '换个短点的词试试。按 Esc 回到全部。', '先显示 {count(full.shown)} 字，往下滚看剩下的 {count(full.total - full.shown)} 字',
-    '这里只显示文字，不显示原来的格式', '（空白）', 'aria-label="连不上"', '>连不上</small>',
-    '原文件不在了，贴不了', '个不在了，只贴剩下的', '网络位置连不上，暂时不知道还在不在',
-    '只记文件在哪，不存文件本身', '有些格式没记下，这里只显示记下的部分',
-  ],
-  "src/lib/panel/HandCard.svelte": ['（空白）', '<span class="missing">不在了</span>'],
-  "src/lib/panel/RecordBanner.svelte": [
-    '"正在打开"', '已暂停，现在复制的不会记下', '正在打开，稍等', '存不进去了：',
-    '现在复制的，关掉拈来就没了', '暂时没在记录，正在自己恢复', '>再看看</button>',
-  ],
-  "src/lib/state.svelte.ts": [
-    '已复制。点一下要贴的地方，再按 Ctrl+V', '没读到，稍后再试', '这张已经不在了',
-    '没设成收藏，再试一次', '没删掉，再试一次', '没有能撤销的', '没撤销成，再试一次',
-    '先选中要复制的字', '没复制成，再试一次', 'title: "没贴上"', 'this.searchFailed = true',
-    '没做成，再试一次', '松开就贴', '松开就收起', '松开就开始逐张放',
-    '窗口变了，请重选一张', '出了点岔子，收起再呼出一次', '正在复制…',
-    '没打开你记下的东西。收起再呼出试试', '拈来没启动好。退出后重新打开',
-    '不确定贴上没有，先看一眼，别贴两遍', '那个程序权限更高，贴不进去。切过去按 Ctrl+V',
-    '窗口换了，怕贴错，只复制了。按 Ctrl+V 贴上', 'title: "复制好了，没贴上"',
-    '贴了，但那边可能没收到', '没能转成纯文字，按原样贴了',
-  ],
-  "src-tauri/src/panel.rs": [
-    '没做成，再试一次', '已复制，按 Ctrl+V 贴上', '已复制。点一下要贴的地方，再按 Ctrl+V',
-    '那个程序权限更高，逐张放用不了。请一张一张粘贴', '请在搜索面板重新选择一张',
-    '选择期间窗口变了，请重选一张', '面板模式变了，请重选一张',
-    '没法确认剪贴板的变化，逐张放没开始。再试一次', '这张已经删了，没贴',
-    '原文件不在了，没贴', '没读出这张，剪贴板没动', '没放进剪贴板，再试一次',
-  ],
-  "src-tauri/src/platform/windows/paste.rs": ['json!("不确定贴上没有，先看一眼，别贴两遍")'],
-  "src-tauri/src/app.rs": ['ok_or("这张已经不在了")'],
-  "src-tauri/src/lib.rs": [
-    '设置没保存上，再试一次', '存东西的文件没打开，暂时不能使用存档',
-    '存档没生成，再试一次', '恢复没完成，再试一次', '文件对话框没完成，再试一次',
-    '没做成，再试一次', '没复制成，再试一次',
-  ],
-  "src-tauri/src/settings.rs": ['呼出键必须是字符串', '没保存上，还是原来的设置'],
-  "src-tauri/src/shortcut.rs": ['这个组合已经留给退出或调试，换一个', '未列出的系统组合也可能用不了'],
-  "src-tauri/src/history/backup.rs": [
-    '存东西的文件没打开，备份与导入暂时用不了', '没能统计备份内容，稍后再试',
-    '没导出成，现有数据没动', '没合并成，现有数据没动',
-  ],
-  "src-tauri/src/history/storage.rs": ['存东西的文件没打开，存储管理暂时用不了'],
-  "src-tauri/src/recovery.rs": ['已停止自动重启。详细信息在 {}'],
-};
-
-for (const [file, expected] of Object.entries(v11CopySources)) {
-  test(`v11 D 源码对照 ${file}`, () => {
-    const source = readFileSync(join(root, file), "utf8");
-    assert.deepEqual(expected.filter((text) => !source.includes(text)), []);
-  });
-}
-
-function handPanelBranch(className) {
-  const source = readFileSync(join(root, "src/lib/panel/HandPanel.svelte"), "utf8");
-  const match = source.match(new RegExp(`<div class="${className}"[\\s\\S]*?</div>`));
-  assert.ok(match, `缺少 ${className} 生产分支`);
-  return match[0];
-}
-
-test("v11 D HandPanel 空白行使用精确说明", () => {
-  assert.ok(handPanelBranch("blank-row").includes('复制点什么，它就出现在这里。文字、图片、文件都可以。'));
 });

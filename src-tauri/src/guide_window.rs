@@ -3,13 +3,17 @@
 //! 窗口按需用代码创建；普通 panel 的窗口、会话、命中区域和粘贴状态机不在这里复用或改写。
 
 use crate::{app::Controller, paste::outcome::Outcome, platform, settings_window};
+use nianlai_i18n::t;
 use platform::monitor::{TargetMonitor, WorkArea, current_target_monitor};
 use serde_json::{Value, json};
 use std::sync::{Mutex, mpsc};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const LABEL: &str = "guide";
-pub const SAMPLE_TEXT: &str = "这是拈来的一句示例，复制后就会记下。";
+/// 引导里让用户试着复制的那句话，按当前语言。
+pub fn sample_text() -> &'static str {
+    t!(GUIDE_SAMPLE)
+}
 
 /// 只有未完成的三拍需要自动出现；完成和整份跳过都不能再次弹出。
 pub fn should_open(phase: crate::settings::GuidePhase) -> bool {
@@ -21,7 +25,7 @@ pub fn should_open(phase: crate::settings::GuidePhase) -> bool {
     )
 }
 
-const GUIDE_SIZE: (f64, f64) = (360.0, 360.0);
+const GUIDE_SIZE: (f64, f64) = (360.0, 440.0);
 const GUIDE_PAPER_WIDTH: f64 = 320.0;
 const GUIDE_TRANSPARENT: bool = true;
 const GUIDE_ALWAYS_ON_TOP: bool = true;
@@ -144,7 +148,7 @@ fn open_with<W>(
     // 创建、配置和复用判断同属一个生命周期临界区；并发的第二个 open 只能复用已建窗口。
     let _open = OPEN_LOCK
         .lock()
-        .map_err(|_| "首次启动窗口的打开状态不可用".to_owned())?;
+        .map_err(|_| t!(GUIDE_WINDOW_FAILED).to_owned())?;
     // 只查询一次：关闭与复用竞争时由主线程原生调用返回错误，不做 check 后 expect。
     if let Some(window) = exists() {
         return on_main(OpenOperation::Reuse(window));
@@ -178,7 +182,7 @@ where
     // 只在 spawn_blocking 的 worker 等待；主线程不等待 worker，也不持有 panel/采集锁。
     receiver
         .recv()
-        .map_err(|_| "首次启动窗口的主线程操作没有返回结果".to_owned())?
+        .map_err(|_| t!(GUIDE_WINDOW_FAILED).to_owned())?
 }
 
 /// 建窗只能在异步 worker；建窗后的全部原生配置、展示与复用展示统一切回主线程。
@@ -187,7 +191,7 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
         || app.get_webview_window(LABEL),
         || {
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("guide.html".into()))
-                .title("拈来 · 首次启动")
+                .title(t!(APP_TITLE_GUIDE))
                 .inner_size(GUIDE_SIZE.0, GUIDE_SIZE.1)
                 .resizable(GUIDE_RESIZABLE)
                 .decorations(GUIDE_DECORATIONS)
@@ -221,14 +225,14 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
 pub async fn open_guide(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || open(&app))
         .await
-        .map_err(|_| "首次启动窗口没打开，再试一次".to_owned())?
+        .map_err(|_| t!(GUIDE_WINDOW_FAILED).to_owned())?
 }
 
 #[tauri::command]
 pub async fn guide_copy_sample(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || app.state::<Controller>().copy_guide_sample())
         .await
-        .map_err(|_| "示例没复制成，再试一次".to_owned())?
+        .map_err(|_| t!(GUIDE_SAMPLE_FAILED).to_owned())?
 }
 
 #[tauri::command]
@@ -606,7 +610,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn task11_window_spec_is_transparent_topmost_unfocused_and_taskbarless() {
-        assert_eq!(GUIDE_SIZE, (360.0, 360.0));
+        assert_eq!(GUIDE_SIZE, (360.0, 440.0));
         assert_eq!(GUIDE_PAPER_WIDTH, 320.0);
         const {
             assert!(GUIDE_TRANSPARENT);
@@ -640,9 +644,9 @@ mod tests {
             guide_layout(work, 1.0, GuideCorner::Tray),
             GuideLayout {
                 x: 1544,
-                y: 704,
+                y: 624,
                 width: 360,
-                height: 360,
+                height: 440,
             }
         );
         assert_eq!(
@@ -651,12 +655,12 @@ mod tests {
                 x: 1544,
                 y: 16,
                 width: 360,
-                height: 360,
+                height: 440,
             }
         );
         let scaled = guide_layout(work, 1.5, GuideCorner::Tray);
-        assert_eq!((scaled.width, scaled.height), (540, 540));
-        assert_eq!((scaled.x, scaled.y), (1356, 516));
+        assert_eq!((scaled.width, scaled.height), (540, 660));
+        assert_eq!((scaled.x, scaled.y), (1356, 396));
         let small = guide_layout(
             WorkArea {
                 left: 10,
@@ -694,9 +698,10 @@ mod tests {
 
     #[test]
     fn task11_sample_text_is_fixed_and_copied_as_plain_text() {
-        assert_eq!(SAMPLE_TEXT, "这是拈来的一句示例，复制后就会记下。");
-        let content = history::content::Content::text(SAMPLE_TEXT, platform::hash::sha256).unwrap();
-        assert_eq!(content.text_value().as_deref(), Some(SAMPLE_TEXT));
+        assert_eq!(sample_text(), "这是拈来的一句示例，复制后就会记下。");
+        let content =
+            history::content::Content::text(sample_text(), platform::hash::sha256).unwrap();
+        assert_eq!(content.text_value().as_deref(), Some(sample_text()));
         assert_eq!(content.formats.len(), 1);
         assert!(content.formats.contains_key(history::content::TEXT));
     }
@@ -863,19 +868,19 @@ mod tests {
                     layout,
                     GuideLayout {
                         x: 3276,
-                        y: 516,
+                        y: 396,
                         width: 540,
-                        height: 540,
+                        height: 660,
                     }
                 );
                 let (hits, bounds) = platform::window::convert_hit_regions(regions, scale).unwrap();
                 assert_eq!(
                     (hits[0].left, hits[0].top, hits[0].right, hits[0].bottom),
-                    (18, 48, 522, 552)
+                    (18, 48, 522, 672)
                 );
                 assert_eq!(
                     bounds.map(|r| (r.left, r.top, r.right, r.bottom)),
-                    Some((30, 60, 510, 540)),
+                    Some((30, 60, 510, 660)),
                     "初始命中区域也必须在最终位置按目标 DPI 换算"
                 );
                 Ok(())

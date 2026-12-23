@@ -12,7 +12,9 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { cleanupHeadlessEdge } from "./headlessEdgeCleanup.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const outDir = resolve(root, process.env.PANEL_SHOT_DIR || "docs/images");
+// README_LANG=en-US 时出英文 README 用的图，放进 docs/images/en。
+const lang = process.env.README_LANG || "zh-CN";
+const outDir = resolve(root, process.env.PANEL_SHOT_DIR || (lang === "zh-CN" ? "docs/images" : `docs/images/${lang.slice(0, 2)}`));
 const temporaryBase = resolve(tmpdir());
 const temporary = mkdtempSync(join(temporaryBase, "nianlai-readme-"));
 const only = new Set(process.argv.slice(2));
@@ -170,7 +172,7 @@ const PANEL = { width: 960, height: 560 };
 let panelBase;
 const demo = (expression) => cdp.evaluate(`window.__demo.${expression}`);
 async function openPanel(theme = "light") {
-  await navigate(`${panelBase}/tools/readme-media/demo.html?theme=${theme}`, PANEL.width, PANEL.height, { dark: theme === "dark" });
+  await navigate(`${panelBase}/tools/readme-media/demo.html?theme=${theme}&lang=${lang}`, PANEL.width, PANEL.height, { dark: theme === "dark" });
   await waitFor(() => cdp.evaluate("!!window.__demo && window.__demo.ready()"), "面板订阅");
   await sleep(300);
 }
@@ -240,7 +242,7 @@ async function settingsScenes() {
   try {
     // 设置页沿用 settingsPagesIpc 的测试数据；收藏、数据页的数据太“测试”，README 只放这两页。
     for (const page of ["general", "privacy"]) {
-      await navigate(`${base}/tools/settingsPagesTest.html?test=readme#${page}`, 1120, 680);
+      await navigate(`${base}/tools/settingsPagesTest.html?test=readme&lang=${lang}#${page}`, 1120, 680);
       await waitFor(() => cdp.evaluate(`document.querySelector("[data-settings-loading='false']") !== null`), "设置加载");
       await cdp.evaluate(`window.__settingsPagesTest.save("general.appearance", { theme: "light", feedback: { motion: "spring", follow_system: false } }, "外观已保存并应用")`);
       await sleep(400);
@@ -252,7 +254,7 @@ async function settingsScenes() {
 async function guideScenes() {
   const { server, base } = await viteFor("tools/guideTestIpc.mjs");
   try {
-    await navigate(`${base}/tools/guideTest.html?phase=await_copy&theme=light`, 360, 360);
+    await navigate(`${base}/tools/guideTest.html?phase=await_copy&theme=light&lang=${lang}`, 360, 440);
     await sleep(600);
     await settle();
     await shot("guide", ".guide-paper");
