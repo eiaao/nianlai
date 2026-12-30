@@ -52,6 +52,13 @@ let favorites = (() => {
     if (saved) return JSON.parse(saved);
   } catch { /* 新场景使用默认收藏。 */ }
   const query = new URLSearchParams(location.search);
+  if (query.has("favRows")) {
+    const length = Number(query.get("favRows"));
+    return Array.from({ length }, (_, i) => {
+      const image = query.has("favImages") && (i < 3 || i === length - 1);
+      return { ...DEFAULT_FAVORITES[image ? 2 : 0], id: 101 + i, favorite_position: i + 1 };
+    });
+  }
   if (query.get("favEmpty") === "1") return [];
   if (query.get("favSingle") === "1") return clone(DEFAULT_FAVORITES.slice(0, 1));
   if (query.get("favPair") === "1") return clone(DEFAULT_FAVORITES.slice(0, 2));
@@ -69,6 +76,7 @@ let deferFavoriteReads = false;
 let deferFavoriteLabels = false;
 let deferFavoriteOrders = false;
 let deferFavoriteWrites = false;
+const deferredImages = [];
 const deferredFavoriteReads = [];
 const deferredFavoriteLabels = [];
 const deferredFavoriteOrders = [];
@@ -340,9 +348,10 @@ export async function invoke(command, args = {}) {
       return;
     case "get_history":
       return {
-        items: recentApps.map((source, id) => ({
-          id, kind: "文本", preview: "来源建议", file_names: [], source, copied_ms: 0,
+        items: recentApps.map((app, id) => ({
+          id, kind: "文本", preview: "来源建议", file_names: [], copied_ms: 0,
           copy_count: 1, partial: false, favorite: false, favorite_position: null, source_name: null, source_icon: null,
+          ...(typeof app === "string" ? { source: app } : app),
         })),
         total: recentApps.length, recording: true, last_recorded_ms: null, store_status: null,
       };
@@ -436,6 +445,12 @@ export async function invoke(command, args = {}) {
       const removed = storage.images[key].count;
       storage.images[key] = { count: 0, bytes: 0 };
       return removed;
+    }
+    case "get_image": {
+      if (!initialQuery.has("favImages")) return null;
+      const call = { ...deferred(), id: args.id };
+      deferredImages.push(call);
+      return call.promise;
     }
     case "get_thumbnail": return null;
     case "get_images": return clone(imageItems);
@@ -616,6 +631,17 @@ export const testApi = {
   },
   settingsReadCount: () => Number(sessionStorage.getItem(SETTINGS_READ_KEY) ?? 0),
   favorites: favoriteList,
+  finishImage: (id, color) => {
+    const call = takeDeferred(deferredImages, id);
+    if (!color) return call.reject(new Error("模拟缩略图读取失败"));
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 36;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    call.resolve({ url: canvas.toDataURL(), width: 1280, height: 720, bytes: 1000 });
+  },
   favoriteScenario: ({ labelErrors = 0, reorderErrors = 0, favoriteErrors = 0, readErrors = 0 } = {}) => {
     favoriteLabelErrors = labelErrors;
     favoriteOrderErrors = reorderErrors;

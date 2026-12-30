@@ -17,6 +17,7 @@
   type UndoState = { item: HistoryItem; ids: number[]; error: string; busy: boolean };
   type DragState = {
     id: number; pointerId: number; startX: number; startY: number; x: number; y: number;
+    scroller: HTMLElement;
     grabX: number; grabY: number; width: number; height: number; moved: boolean; before: HistoryItem[];
   };
 
@@ -35,6 +36,8 @@
   let undoButton = $state<HTMLButtonElement>();
   let emptyState = $state<HTMLParagraphElement>();
   let drag = $state<DragState | null>(null);
+  let scrollFrame = 0;
+  let lastFrame = 0;
   let memberBusy = $state(false);
   let disposed = false;
   let structural: Promise<void> = Promise.resolve();
@@ -74,6 +77,7 @@
     window.addEventListener("focus", refresh);
     return () => {
       disposed = true;
+      cancelAnimationFrame(scrollFrame);
       window.removeEventListener("focus", refresh);
       if (orderTimer !== undefined) clearTimeout(orderTimer);
     };
@@ -131,6 +135,12 @@
     }
   }
 
+  function reordered(entries: HistoryItem[], from: number, to: number) {
+    const next = [...entries];
+    next.splice(to, 0, ...next.splice(from, 1));
+    return next;
+  }
+
   function move(id: number, delta: number) {
     if (drag || memberBusy) return;
     void serialize(async () => {
@@ -139,8 +149,7 @@
       const to = from + delta;
       if (from < 0 || to < 0 || to >= items.length) return;
       const before = [...items];
-      const next = [...items];
-      next.splice(to, 0, ...next.splice(from, 1));
+      const next = reordered(items, from, to);
       items = next;
       await tick();
       list?.querySelector<HTMLElement>(`[data-id="${id}"] [data-favorite-front]`)?.focus();
@@ -164,10 +173,12 @@
     if (event.button !== 0 || disabled || memberBusy || !items || !list || drag) return;
     event.preventDefault();
     const front = event.currentTarget as HTMLElement;
-    front.setPointerCapture?.(event.pointerId);
+    // 换位时行会移动，捕获指针的元素必须留在原处。
+    list.setPointerCapture?.(event.pointerId);
     const rect = front.getBoundingClientRect();
     drag = {
-      id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+      id, pointerId: event.pointerId, scroller: list.closest<HTMLElement>("[data-settings-scroll]")!,
+      startX: event.clientX, startY: event.clientY,
       x: event.clientX, y: event.clientY, grabX: event.clientX - rect.left, grabY: event.clientY - rect.top,
       width: rect.width, height: rect.height, moved: false, before: [...items],
     };
@@ -179,7 +190,35 @@
     drag.y = event.clientY;
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
     drag.moved = true;
-    const target = document.elementsFromPoint(event.clientX, event.clientY)
+    updateOrder();
+    if (!scrollFrame) {
+      lastFrame = performance.now();
+      scrollFrame = requestAnimationFrame(scrollEdge);
+    }
+  }
+
+  // 指针停住后也要按滚过来的行重新判定落点。移出热区或滚到底就不再申请下一帧。
+  function scrollEdge(now: number) {
+    scrollFrame = 0;
+    if (!drag) return;
+    const { scroller, x, y } = drag;
+    const box = scroller.getBoundingClientRect();
+    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return;
+    const edge = 48;
+    const speed = Math.max(0, y - box.bottom + edge) - Math.max(0, box.top + edge - y);
+    if (!speed) return;
+    const before = scroller.scrollTop;
+    const elapsed = Math.min(50, now - lastFrame);
+    lastFrame = now;
+    scroller.scrollTop += Math.sign(speed) * Math.max(1, Math.abs(speed) * 16 * elapsed / 1000);
+    if (scroller.scrollTop === before) return;
+    updateOrder();
+    scrollFrame = requestAnimationFrame(scrollEdge);
+  }
+
+  function updateOrder() {
+    if (!drag || !items) return;
+    const target = document.elementsFromPoint(drag.x, drag.y)
       .map((node) => node.closest<HTMLElement>("[data-favorite-row][data-id]"))
       .find((node) => node && Number(node.dataset.id) !== drag!.id);
     const targetId = Number(target?.dataset.id);
@@ -190,16 +229,31 @@
     // 换过去之后指针要落在自己这一行里才换：有的行正展开着、比别的高，否则会来回跳。
     const box = target!.getBoundingClientRect();
     const height = list?.querySelector(`[data-id="${drag.id}"]`)?.getBoundingClientRect().height ?? drag.height;
-    if (from < to ? event.clientY < box.bottom - height : event.clientY > box.top + height) return;
-    const next = [...items];
-    next.splice(to, 0, ...next.splice(from, 1));
-    items = next;
+    if (from < to ? drag.y < box.bottom - height : drag.y > box.top + height) return;
+    items = reordered(items, from, to);
   }
 
-  function endDrag(event: PointerEvent) {
-    if (!drag || event.pointerId !== drag.pointerId) return;
+  function cancelWithEscape(event: KeyboardEvent) {
+    if (!drag || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+    event.preventDefault();
+    endDrag();
+  }
+
+  function endDrag(event?: PointerEvent) {
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
     const finished = drag;
     drag = null;
+    if (event?.type !== "pointerup") {
+      // 取消只还原这一条的位置，保留拖动期间已保存的标题和备注。
+      if (finished.moved && items) {
+        const from = items.findIndex((item) => item.id === finished.id);
+        const to = finished.before.findIndex((item) => item.id === finished.id);
+        if (from >= 0) items = reordered(items, from, to);
+      }
+      return;
+    }
     if (!finished.moved) {
       void rows[finished.id]?.toggle();
       return;
@@ -302,7 +356,8 @@
   }
 </script>
 
-<svelte:window onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} />
+<svelte:window onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag} onblur={() => endDrag()}
+  onkeydown={cancelWithEscape} />
 
 <section class="page favorite-page" class:with-undo={!!undo} aria-label={t("panel.favorites")}>
   {#if loadError}<p class="load-error" role="alert">{loadError}</p>{/if}
@@ -376,7 +431,7 @@
   .order-status[data-phase="saved"] { color: var(--state-success); }
   .order-status[data-phase="failed"] { color: var(--state-critical); }
   ol { margin: 0; padding: 0; list-style: none; }
-  ol.dragging { user-select: none; cursor: grabbing; }
+  ol.dragging { user-select: none; cursor: grabbing; overflow-anchor: none; }
   li { border-bottom: 1px solid var(--hand-line); }
   li:last-child { border-bottom: 0; }
   li.drag-source { background: var(--hand-card-back); }

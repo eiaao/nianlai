@@ -29,9 +29,9 @@ Nianlai is an open-source clipboard history app for Windows and macOS (Beta). Ev
 
 - **Doesn't interrupt you.** The panel opens without activating its window. The cursor and selection in your app stay as they were, and the item is pasted right there.
 - **Keyboard first.** List on the left, preview on the right. ↑ ↓ to select, 1–7 to paste directly, Enter to paste, Ctrl+Enter to paste as plain text, Shift+Enter to copy only.
-- **Type to search.** Full-text search, including Chinese. Searching 10,000 items takes less than 20 ms.
+- **Type to search.** Full-text search, including Chinese. Searching 10,000 items takes less than 20 ms. Click × next to your keywords to clear them and keep your filters.
 - **Honest about pasting.** Nianlai checks the target and the clipboard before sending any key. When it can't be sure, it tells you the item is copied and asks you to paste it yourself. It never fails silently.
-- **Favorites.** Keep the things you use often in their own tab (← → to switch), in a fixed order, with a title and a note. They don't expire with the history.
+- **Favorites.** Keep the things you use often in their own tab (← → to switch), in a fixed order, with a title and a note. They don't expire with the history. In Settings › Favorites, images have thumbnails. To move an item across a long list, drag it to the top or bottom edge and hold it there to scroll.
 - **Keeps formats.** Text, formatted text, images and files are recorded as they were, with the icon of the app they came from.
 - **11 languages.** English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), Русский and Italiano. Nianlai follows your system language, or you can choose one in Settings › General.
 - **Local.** Your data stays on your computer and is never uploaded.
@@ -123,6 +123,7 @@ A few things worth knowing:
 - On Windows, the history is in `%LOCALAPPDATA%\Nianlai\data`, settings are in `%APPDATA%\Nianlai\settings.json`, and logs are in `%LOCALAPPDATA%\Nianlai\logs`.
 - No analytics and no telemetry. The update check only downloads one small version file from GitHub, and you can turn it off in Settings › About. A new version is downloaded only when you ask for it, and it is installed only if the publisher's signature is valid.
 - Nianlai respects the "don't record" mark set by password managers and other apps.
+- In Settings › Recording & privacy, recent apps show their name when available alongside their identifier. This helps you tell apps with the same name apart. Selecting an app saves its identifier.
 - Logs never contain clipboard text or window titles.
 - When you copy files, only their paths are saved, not the files.
 - Nothing is deleted automatically by default. In Settings › Data & backup you can see how much space is used, clean up by hand, or turn on automatic cleanup. Items you clean up stay in Trash for 7 days, and favorites are never cleaned up.

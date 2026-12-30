@@ -175,6 +175,7 @@
   "search.failed": "Search failed",
   "search.none_hint": "No matches. Press {key} to show only {name}.",
   "search.none": "No matches. Try a shorter word or fewer filters.",
+  "search.clear_query": "Clear keywords",
   "search.clear": "Clear search",
   "filter.words.text": "text",
   "filter.words.rich": "rich,formatted",

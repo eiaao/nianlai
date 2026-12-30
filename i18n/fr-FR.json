@@ -175,6 +175,7 @@
   "search.failed": "Échec de la recherche",
   "search.none_hint": "Aucun résultat. {key} pour afficher seulement « {name} ».",
   "search.none": "Aucun résultat. Essayez un mot plus court ou moins de filtres.",
+  "search.clear_query": "Effacer les mots-clés",
   "search.clear": "Effacer la recherche",
   "filter.words.text": "texte,textes",
   "filter.words.rich": "formaté,formate,enrichi,riche",

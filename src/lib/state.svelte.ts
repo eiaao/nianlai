@@ -1632,6 +1632,16 @@ export class PanelState {
     return true;
   }
 
+  // 和删空输入框一样，由 watch 刷新当前筛选或回到最近列表。Esc 仍然清掉全部搜索条件。
+  clearQuery = () => {
+    if (this.mode !== "search" || !this.interactive || this.busy || this.editing || this.composing) return;
+    this.clearDomChoice();
+    this.previewOpen = false;
+    this.undoShortcut = false;
+    this.query = "";
+    if (document.hasFocus()) this.input?.focus({ preventScroll: true });
+  };
+
   clearSearch = () => {
     if (this.mode !== "search") return false;
     this.filter = {};

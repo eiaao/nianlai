@@ -18,9 +18,11 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
     await waitFor(() => read('document.activeElement?.tagName === "INPUT"'), "搜索框聚焦");
     await sleep(90);
   };
-  const press = async (key, code, windowsVirtualKeyCode, modifiers = 0, text = "") => {
+  const press = async (key, code, windowsVirtualKeyCode, modifiers = 0, text = "", editCommand) => {
     const args = { key, code, windowsVirtualKeyCode, modifiers };
-    await cdp.send("Input.dispatchKeyEvent", { ...args, type: "keyDown", text });
+    // Mac 上 CDP 合成按键不会经过 AppKit 的文本按键绑定，需要附带对应的原生编辑命令。
+    const commands = process.platform === "darwin" && editCommand ? [editCommand] : undefined;
+    await cdp.send("Input.dispatchKeyEvent", { ...args, type: "keyDown", text, commands });
     await cdp.send("Input.dispatchKeyEvent", { ...args, type: "keyUp" });
     await sleep(85);
   };
@@ -43,7 +45,48 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   const calls = () => demo("calls()");
   const enter = () => press("Enter", "Enter", 13);
   const esc = () => press("Escape", "Escape", 27);
-  const undo = () => press("z", "KeyZ", 90, 2);
+  const mac = await read('navigator.userAgent.includes("Mac")');
+  const primary = mac ? 4 : 2;
+  const undo = () => press("z", "KeyZ", 90, primary);
+
+  // 清词只移除输入内容，筛选和输入焦点保留；Esc 仍负责清掉整个搜索。
+  await fresh();
+  await focus();
+  for (const term of ["微信", "文本"]) {
+    await input(term);
+    await press("Tab", "Tab", 9);
+  }
+  const chips = () => read('[...document.querySelectorAll(".chip")].map(el => el.textContent.replace("×", ""))');
+  assert.deepEqual(await chips(), ["文本", "微信"]);
+  const filtered = await rows();
+  assert.ok(filtered.includes(14) && !filtered.includes(17));
+  await input("会议");
+  assert.deepEqual(await rows(), [1, 10, 12]);
+  const clear = '.search-box button[aria-label="清空关键词"]';
+  assert.ok(await read('!!document.querySelector(' + JSON.stringify(clear) + ')'), "有词时显示清词按钮");
+  await capture("clear-keywords");
+  await click(clear);
+  assert.deepEqual(await chips(), ["文本", "微信"]);
+  assert.deepEqual(await rows(), filtered);
+  assert.ok(await read('document.activeElement === document.querySelector(".search-box input") && !document.activeElement.value'));
+  await input("慢");
+  await click(clear);
+  await sleep(450);
+  assert.deepEqual(await rows(), filtered, "旧请求不得覆盖清词后的结果");
+  await cdp.send("Input.imeSetComposition", { text: "hui", selectionStart: 3, selectionEnd: 3 });
+  await sleep(90);
+  assert.equal(await read('!!document.querySelector(' + JSON.stringify(clear) + ')'), false);
+  await input("会议");
+  await click(clear);
+  await press("Backspace", "Backspace", 8);
+  assert.deepEqual(await chips(), ["文本"], "空查询的退格仍然只去掉最后一个筛选");
+  await esc();
+  assert.deepEqual(await chips(), []);
+  await input("会议");
+  await click(clear);
+  assert.equal(await selected(), 1);
+  assert.ok((await rows()).length > 5 && await read('document.activeElement?.tagName === "INPUT"'));
+  assert.deepEqual(await calls(), []);
 
   await fresh("manual");
   await focus();
@@ -56,7 +99,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   assert.equal(await selected(), 10);
   await read('document.querySelector(".card.on").parentElement.style.opacity = "0"');
   await enter();
-  await press("Delete", "Delete", 46, 2);
+  await press("Delete", "Delete", 46, primary);
   assert.deepEqual(await calls(), [], "隐藏行不可提交或删除");
   await read('document.querySelector(".card.on").parentElement.style.opacity = "1"');
   await enter();
@@ -86,13 +129,13 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await sleep(450);
   assert.deepEqual(await rows(), [1, 10, 12, 17]);
   assert.deepEqual(await calls(), []);
-  await press("Delete", "Delete", 46, 2);
+  await press("Delete", "Delete", 46, primary);
   assert.deepEqual(await rows(), [10, 12, 17]);
   await undo();
   assert.equal((await calls()).at(-1)?.command, "undo_delete");
   assert.equal(await read('document.querySelector("input").value'), "会议");
   assert.deepEqual(await rows(), [1, 10, 12, 17]);
-  await press("d", "KeyD", 68, 2);
+  await press("d", "KeyD", 68, primary);
   assert.equal((await calls()).at(-1)?.command, "set_favorite");
   assert.equal((await calls()).at(-1)?.id, 10);
   await esc();
@@ -114,7 +157,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await fresh();
   await focus();
   await input("会议");
-  await press("Delete", "Delete", 46, 2);
+  await press("Delete", "Delete", 46, primary);
   await input("纪");
   assert.equal(await read('document.querySelector(".undo kbd") ? 1 : null'), null);
   await undo();
@@ -145,7 +188,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await focus();
   await input("needle");
   assert.deepEqual(await rows(), [1, 2, 3]);
-  await press("End", "End", 35, 2);
+  await press("End", "End", 35, primary);
   for (const id of [2, 3]) assert.ok(await read(`(() => { const row = document.querySelector('[data-card-id="${id}"] .r1'), hit = row.querySelector("mark"); return hit.getBoundingClientRect().right <= row.getBoundingClientRect().right; })()`), `第 ${id} 条看得见命中`);
   assert.match(await content('[data-card-id="3"] .r1'), /^github\.com\/….*needle/);
   await capture("long-hits");
@@ -199,7 +242,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await fresh();
   await click('[data-card-id="1"]', "right");
   assert.ok(await read('document.querySelector(".actions").getBoundingClientRect().bottom <= 489'), "菜单不超出面板");
-  assert.match(await content(".actions"), /编辑\s*Ctrl\+E/);
+  assert.match(await content(".actions"), mac ? /编辑\s*⌘E/ : /编辑\s*Ctrl\+E/);
   await capture("text-menu");
   await key("Ctrl+J", 120);
   assert.deepEqual([(await calls()).at(-1)?.id, (await calls()).at(-1)?.mode], [1, "flat"]);
@@ -209,17 +252,17 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await fresh();
   await key("Ctrl+E", 60);
   await waitFor(() => read('document.activeElement?.tagName === "TEXTAREA" && !document.activeElement.readOnly'), "编辑框聚焦");
-  await press("a", "KeyA", 65, 2);
+  await press("a", "KeyA", 65, primary, "", "selectAll");
   await input("第一行\n第二行");
   await capture("editor");
   await click(".editor header button:nth-of-type(1)");
   assert.equal(await read('document.querySelector("textarea").value'), "第一行第二行");
-  await undo();
+  await press("z", "KeyZ", 90, primary, "", "undo");
   assert.equal(await read('document.querySelector("textarea").value'), "第一行\n第二行");
   await esc();
   assert.match(await content(".editor .note"), /还没保存/);
   await input("！");
-  await press("s", "KeyS", 83, 2);
+  await press("s", "KeyS", 83, primary);
   assert.equal(await content(".editor"), "");
   assert.equal((await calls()).at(-1)?.command, "edit_item");
   assert.match((await calls()).at(-1)?.text, /！/);
@@ -233,7 +276,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await key("Space", 90);
   await capture("batch");
   const before = await rows();
-  assert.match(await content(".acts"), /Ctrl\+D[\s\S]*Delete/);
+  assert.match(await content(".acts"), mac ? /⌘D[\s\S]*删除已选/ : /Ctrl\+D[\s\S]*Delete/);
   assert.deepEqual(await read('[...document.querySelectorAll(".kc.pick")].map(el => el.textContent)'), ["1", "2"], "行里标着第几个选的");
   assert.equal(await read('getComputedStyle(document.querySelector(\'[data-card-id="1"] .r1\')).opacity'), "1", "已选的文字不变淡");
   await click(".acts button:nth-child(3)");
@@ -283,7 +326,7 @@ export async function runPanelRegression({ cdp, demo, key, show, panelBase, navi
   await fresh();
   await focus();
   await input("截图");
-  assert.match(await content(".search-box"), /Tab 只看“图片”/);
+  assert.match(await content(".search-box"), mac ? /⇥ 只看“图片”/ : /Tab 只看“图片”/);
   await press("Tab", "Tab", 9);
   await sleep(120);
   assert.deepEqual(await rows(), [4, 20]);

@@ -21,13 +21,38 @@
 
   const off = $derived(!capture || disabled);
   const excluded = $derived(capture?.excluded_apps ?? []);
-  const missingDefaults = $derived(status?.default_excluded_apps.filter((app) => !excluded.some((name) => same(name, app))) ?? []);
-  const suggestions = $derived([...new Set(recentApps
-    .filter(({ source, source_name }) => !excluded.some((name) => same(name, source)
-      || (isMac && !!source_name && same(name, source_name))))
-    .map(({ source }) => source))].slice(0, 8));
+  // 与 capture/rules.rs 的 eq_ignore_ascii_case 一致，保存时仍用原值。
+  const appKey = (id: string) => id.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const excludedById = $derived.by(() => {
+    const ids = new Map<string, string>();
+    for (const app of excluded) {
+      const key = appKey(app);
+      if (!ids.has(key)) ids.set(key, app);
+    }
+    return ids;
+  });
+  const missingDefaults = $derived(status?.default_excluded_apps.filter((app) => !excludedById.has(appKey(app))) ?? []);
+  // 使用最近一次的原始标识。系统名称可能要等后台刷新，旧记录也能补上它。
+  const apps = $derived.by(() => {
+    const byId = new Map<string, { id: string; name: string }>();
+    for (const { source, source_name } of recentApps) {
+      const key = appKey(source);
+      const app = byId.get(key) ?? { id: source, name: "" };
+      const name = source_name?.trim();
+      // 存储层会把 Bundle ID 当文件名去掉最后一段，不能把这个前缀当成应用名。
+      if (!app.name && name && appKey(name) !== key && appKey(name) !== "exe"
+        && !(isMac && key.startsWith(appKey(name) + "."))) app.name = name;
+      byId.set(key, app);
+    }
+    return byId;
+  });
+  const suggestions = $derived([...apps.values()].filter(({ id, name }) =>
+    !excludedById.has(appKey(id)) && !(isMac && name && excludedById.has(appKey(name)))).slice(0, 8));
 
-  function same(a: string, b: string) { return a.toLowerCase() === b.toLowerCase(); }
+  function label(id: string) {
+    const name = apps.get(appKey(id))?.name;
+    return name ? `${name} (${id})` : id;
+  }
 
   onMount(() => {
     let unlisten: (() => void) | undefined;
@@ -42,7 +67,7 @@
       try {
         const history = await ipc.getHistory();
         if (!disposed) recentApps = history.items.filter(({ source }) => isMac
-          ? !!source && !same(source, "app.nianlai") : /\.exe$/i.test(source));
+          ? !!source && appKey(source) !== "app.nianlai" : /\.exe$/i.test(source));
       } catch {
         if (!disposed) recentApps = [];
       }
@@ -87,7 +112,7 @@
     draftError = "";
     if (!value) return;
     if (/[\\/]/.test(value)) { draftError = isMac ? t("capture.only_name_mac") : t("capture.only_name"); return; }
-    if (excluded.some((app) => same(app, value))) { draftError = t("capture.already", { name: value }); return; }
+    if (excludedById.has(appKey(value))) { draftError = t("capture.already", { name: value }); return; }
     if (await saveApps([...excluded, value], t("capture.excluded", { name: value }))) draft = "";
   }
   // 默认开的规则关掉时记进 sensitive_off，默认关的规则（身份证号、银行卡号）打开时记进 sensitive_on。
@@ -159,8 +184,8 @@
           <button type="button" class="btn link" disabled={off} onclick={() => saveApps([...excluded, ...missingDefaults], t("capture.defaults_restored"))}>{t("capture.restore_defaults")}</button>
         {/if}
         <ul class="chips" aria-label={t("capture.apps_list")}>
-          {#each excluded as app (app)}
-            <li><span>{app}</span><button type="button" aria-label={t("capture.remove", { name: app })} disabled={off} onclick={() => saveApps(excluded.filter((name) => name !== app), t("capture.removed", { name: app }))}>×</button></li>
+          {#each excludedById as [key, app] (key)}
+            <li><span>{label(app)}</span><button type="button" aria-label={t("capture.remove", { name: label(app) })} disabled={off} onclick={() => saveApps(excluded.filter((name) => appKey(name) !== key), t("capture.removed", { name: label(app) }))}>×</button></li>
           {:else}
             <li class="empty">{t("capture.apps_empty")}</li>
           {/each}
@@ -172,7 +197,7 @@
         {#if draftError}<p class="error" role="alert">{draftError}</p>{/if}
         {#if suggestions.length}
           <div class="suggest"><small>{t("capture.recent_apps")}</small>
-            {#each suggestions as app (app)}<button type="button" disabled={off} onclick={() => addApp(app)}>+ {app}</button>{/each}
+            {#each suggestions as app (app.id)}<button type="button" disabled={off} onclick={() => addApp(app.id)}>+ {label(app.id)}</button>{/each}
           </div>
         {/if}
       </div>
@@ -218,7 +243,8 @@
   .chips { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .chips li { min-height: 26px; display: inline-flex; align-items: center; gap: 4px; padding: 0 3px 0 10px; border-radius: 13px; background: var(--hand-card-back); font-size: 12px; }
   .chips li.empty { padding-right: 10px; background: none; padding-left: 0; color: var(--hand-ink-3); }
-  .chips button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--hand-ink-3); line-height: 1; }
+  .chips li, .suggest button { max-width: 100%; overflow-wrap: anywhere; }
+  .chips button { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--hand-ink-3); line-height: 1; }
   .chips button:hover:not(:disabled) { background: var(--hand-card); color: var(--state-critical); }
   .add { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px; }
   .add input { min-width: 180px; max-width: 300px; height: 32px; flex: 1; padding: 0 10px; border: 1px solid var(--hand-line-strong); border-radius: 6px; background: var(--hand-paper); font-size: 13px; }

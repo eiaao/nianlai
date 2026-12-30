@@ -5,6 +5,7 @@
   import type { HistoryItem } from "../lib/ipc";
   import { kindName, cardKind, imageSize } from "../lib/cards";
   import { message } from "./format";
+  import { lazyThumb } from "./thumbs";
   import SaveMark, { type SaveMarkState } from "./SaveMark.svelte";
 
   const TITLE_MAX = 200;
@@ -39,6 +40,9 @@
   let destroyed = false;
 
   const kind = $derived(cardKind(item));
+  // 父列表按 item.id 复用行。小图与面板共用同一尺寸的内存及磁盘缓存。
+  let thumb = $state<string | null>();
+  const loadThumb = async (id: number) => (await ipc.getImage(id, 320))?.url ?? null;
   const original = $derived.by(() => {
     if (kind === "image") return `${t("kind.image")}${imageSize(item) ? ` · ${imageSize(item)}` : ""}`;
     if (kind === "file") return item.file_names.join(", ") || item.preview || t("kind.file");
@@ -182,6 +186,12 @@
   >
     <span class="grip" aria-hidden="true"></span>
     <span class="position">{index + 1}</span>
+    {#if kind === "image"}
+      <span class="thumb" aria-hidden="true" use:lazyThumb={{ id: item.id, load: loadThumb, done: (url) => { thumb = url; } }}>
+        {#if thumb}<img src={thumb} alt="" draggable="false" onerror={() => { thumb = null; }} />
+        {:else if thumb === null}<span title={t("images.no_preview")}>—</span>{/if}
+      </span>
+    {/if}
     <span class="copy">
       <strong class:untitled={!item.title}>{item.title || t("favorites.untitled")}</strong>
       <span class="content">{original}</span>
@@ -224,6 +234,8 @@
   .grip { width: 6px; height: 14px; flex: none; background: radial-gradient(circle, var(--hand-ink-3) 1px, transparent 1.2px) 0 0 / 4px 5px; opacity: .7; }
   .position { min-width: 22px; height: 22px; flex: none; padding: 0 4px; border: 1px solid var(--hand-key-line); border-radius: 4px; background: var(--hand-key); font: 600 12px/20px var(--font-ui); text-align: center; font-variant-numeric: tabular-nums; }
   .copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
+  .thumb { width: 52px; height: 36px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 4px; background: var(--hand-card-back); color: var(--hand-ink-3); }
+  .thumb img { width: 52px; height: 36px; object-fit: contain; }
   .copy strong, .content { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .copy strong { font-size: 13px; font-weight: 500; line-height: 1.5; }
   .copy strong.untitled { color: var(--hand-ink-3); font-weight: 400; }
