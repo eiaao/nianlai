@@ -155,6 +155,7 @@
   "search.failed": "搜尋失敗",
   "search.none_hint": "沒有符合的內容。按 {key} 只看「{name}」。",
   "search.none": "沒有符合的內容，試試縮短關鍵字或減少篩選條件。",
+  "search.clear_query": "清除關鍵字",
   "search.clear": "清除搜尋",
   "filter.words.text": "文字,純文字",
   "filter.words.rich": "格式化文字,富文字",

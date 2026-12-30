@@ -173,11 +173,24 @@ afterEach(() => {
   finally { browserErrors.length = 0; }
 });
 
+// 生产代码通过 UA 选择平台界面。仅在对应场景加载前切换，退出后恢复宿主浏览器的 UA。
+async function onPlatform(platform, run) {
+  const agent = await cdp.evaluate("navigator.userAgent");
+  try {
+    await cdp.send("Emulation.setUserAgentOverride", { userAgent: platform === "mac" ? "Macintosh" : "Windows NT 10.0" });
+    await run();
+  } finally {
+    await cdp.send("Emulation.setUserAgentOverride", { userAgent: agent });
+  }
+}
+
 async function openSettings(hash = "", query = "", reuseId = null) {
   const id = reuseId ?? ++scenarioId;
   const navigation = ++navigationId;
   const knownContexts = new Set(executionContexts.map((context) => context.id));
   assertNoBrowserErrors();
+  // 隔离浏览器里后台标签不会执行 requestAnimationFrame，导航前确保测试页可见。
+  await cdp.send("Page.bringToFront");
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 940, height: 680, deviceScaleFactor: 1, mobile: false });
   await cdp.send("Emulation.setEmulatedMedia", { features: [] });
   const target = `${pageUrl}?test=${id}&nav=${navigation}${query ? `&${query}` : ""}#${hash}`;
@@ -968,7 +981,7 @@ test("呼出与粘贴承接单击、滚轮全部选项和 reuse_to_top，别的�
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-setting="reuse-to-top"], [data-setting="click"]').length`), 0);
 });
 
-test("Win+V 接管默认关，打开后提示需要重启资源管理器，确认两次才重启", async () => {
+test("Win+V 接管默认关，打开后提示需要重启资源管理器，确认两次才重启", () => onPlatform("windows", async () => {
   await openSettings("open");
   await waitFor(() => cdp.evaluate(`!!document.querySelector('[data-setting="win-v"]')`), "Win+V 开关");
   assert.equal(await cdp.evaluate(`document.querySelector('[data-setting="win-v"]').checked`), false);
@@ -986,7 +999,7 @@ test("Win+V 接管默认关，打开后提示需要重启资源管理器，确�
   await click('[data-action="restart-explorer"]');
   await waitFor(() => cdp.evaluate(`document.querySelector('[data-win-v-status]').dataset.winVStatus === "active"`), "重启后已接管");
   assert.equal(await cdp.evaluate(`document.querySelectorAll('[data-action="restart-explorer"]').length`), 0);
-});
+}));
 
 test("自动清理默认关，打开后才出现三项条件，保存的是 history.cleanup 的局部更新", async () => {
   await openSettings("data");
@@ -1155,7 +1168,8 @@ test("收藏列表呈现多种内容、序号和操作，空状态使用收藏�
   assert.equal(await cdp.evaluate(`document.querySelector("[data-favorite-list]").getAttribute("aria-label")`), "收藏");
 
   await openSettings("fav", "favEmpty=1");
-  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-empty]")?.textContent.includes("还没有收藏。选中一条按 Ctrl+D 收藏")`), "真实空状态");
+  const favoriteKey = await cdp.evaluate('navigator.userAgent.includes("Mac")') ? "⌘D" : "Ctrl+D";
+  await waitFor(() => cdp.evaluate(`document.querySelector("[data-favorite-empty]")?.textContent.includes("还没有收藏。选中一条按 ${favoriteKey} 收藏")`), "真实空状态");
   assert.doesNotMatch(await cdp.evaluate(`document.querySelector("[data-settings-page]").textContent`), /常用/);
   assert.equal(await cdp.evaluate(`document.querySelectorAll("[data-favorite-row]").length`), 0);
 });
@@ -1399,6 +1413,113 @@ test("Task14 收藏排队后的读取错误属于实际执行顺序，后续 foc
   await settleDom();
   assert.equal(await cdp.evaluate(`document.querySelector(".load-error")`), null);
   assert.deepEqual(await favoriteIds(), [102, 101]);
+});
+
+test("收藏图片按需取小图，失败保留文字，迟到的图片在排序后仍属于原条目", async () => {
+  await openSettings("fav", "favRows=40&favImages");
+  await waitFor(async () => (await favoriteIds()).length === 40, "图片列表");
+  await settleDom();
+  const row = (id) => `[data-favorite-row][data-id="${id}"]`;
+  const height = () => cdp.evaluate(`document.querySelector('${row(101)}').getBoundingClientRect().height`);
+  const pending = await height();
+  assert.equal(pending, await cdp.evaluate(`document.querySelector('${row(104)}').getBoundingClientRect().height`), "与普通文字行等高");
+  const images = await ipcCalls("get_image");
+  assert.deepEqual(images.map(({ args }) => args.id).sort(), [101, 102, 103], "只允许三个在途请求");
+  assert.equal(await cdp.evaluate('document.querySelectorAll("[data-favorite-row] img").length'), 0);
+  await mousePoint(row(140));
+  await settleDom();
+  assert.equal((await ipcCalls("get_image")).length, 3, "滚动到第四张时仍限制三个在途请求");
+  await mousePoint(row(101));
+  await keyOn(row(101) + " [data-favorite-front]", { key: "ArrowDown", altKey: true });
+  await waitFor(async () => (await favoriteIds())[0] === 102, "交换两行");
+  await cdp.evaluate(`window.__settingsPagesTest.finishImage(102, "#0000ff");
+    window.__settingsPagesTest.finishImage(103, null);
+    window.__settingsPagesTest.finishImage(101, "#ff0000")`);
+  const pixel = (id) => cdp.evaluate(`(() => {
+    const img = document.querySelector('${row(id)} img');
+    if (!img?.naturalWidth || !img.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    const r = img.getBoundingClientRect();
+    if (r.width < 36 || r.height < 28 || !img.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return null;
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  })()`);
+  await waitFor(() => pixel(101), "排序后缩略图已解码且无遮挡");
+  assert.deepEqual(await pixel(101), [255, 0, 0, 255]);
+  assert.deepEqual(await pixel(102), [0, 0, 255, 255]);
+  assert.equal(await pixel(103), null);
+  assert.match(await cdp.evaluate(`document.querySelector('${row(103)}').textContent`), /1280.*720/);
+  assert.equal(await height(), pending);
+  const calls = await ipcCalls("get_image");
+  assert.deepEqual(calls.map(({ args }) => args.id).sort(), [101, 102, 103, 140]);
+  assert.ok(calls.every(({ args }) => args.max === 320), "复用面板缓存规格，不取原图");
+  assert.equal(calls.filter(({ args }) => args.id === 101).length, 1);
+  await assertSettingsLayout("图片收藏排序后");
+  await clickPage("general");
+  await clickPage("fav");
+  await mousePoint(row(140));
+  await cdp.evaluate('window.__settingsPagesTest.finishImage(140, "green")');
+  await settleDom();
+  assert.equal(await pixel(140), null, "旧页面的迟到请求不能填充新页面");
+});
+
+test("收藏拖到边缘后指针停住也能双向跨屏排序，离开、取消和放下立即停止", async () => {
+  const scene = await openSettings("fav", "favRows=42");
+  await waitFor(async () => (await favoriteIds()).length === 42, "长收藏列表");
+  const original = await favoriteIds();
+  const scroll = () => cdp.evaluate('document.querySelector(".content[data-settings-scroll]").scrollTop');
+  const box = await cdp.evaluate(`document.querySelector(".content[data-settings-scroll]").getBoundingClientRect().toJSON()`);
+  const x = Math.round(box.x + box.width / 3);
+  const down = Math.floor(box.bottom - 16), up = Math.ceil(box.top + 16);
+  const mouse = (type, y) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const start = async (y) => {
+    const point = await mousePoint('[data-favorite-row][data-id="101"] [data-favorite-front]');
+    await mouse("mousePressed", point.y);
+    await mouse("mouseMoved", y);
+    await settleDom();
+    assert.ok(await cdp.evaluate('!!document.querySelector(".drag-ghost")'));
+  };
+  const stopped = async () => {
+    const at = await scroll();
+    await new Promise((done) => setTimeout(done, 180));
+    assert.equal(await scroll(), at, "停止后没有残留滚动帧");
+  };
+  await start(down);
+  await waitFor(async () => await scroll() > box.height * 1.3, "停在底部跨屏", 5000);
+  await mouse("mouseReleased", down);
+  await stopped();
+  const landed = await favoriteIds();
+  const index = landed.indexOf(101);
+  assert.ok(index > 17 && index < 41, "按滚动后的实际行插入");
+  assert.deepEqual(landed.filter((id) => id !== 101), original.slice(1));
+  assert.deepEqual((await ipcCalls("reorder_favorites"))[0].args.ids, landed);
+  await openSettings("fav", "", scene.id);
+  assert.deepEqual(await favoriteIds(), landed);
+  await start(up);
+  await waitFor(async () => await scroll() === 0 && (await favoriteIds())[0] === 101, "停在顶部滚回第一行", 6000);
+  await mouse("mouseReleased", up);
+  await stopped();
+  assert.deepEqual((await ipcCalls("reorder_favorites"))[0].args.ids, original);
+  await openSettings("fav", "", scene.id);
+  assert.deepEqual(await favoriteIds(), original);
+  await start(down);
+  await waitFor(async () => await scroll() > 80, "再次滚动");
+  await mouse("mouseMoved", box.top + box.height / 2);
+  await stopped();
+  const at = await scroll();
+  await mouse("mouseMoved", down);
+  await waitFor(async () => await scroll() > at + 80, "回到边缘恢复滚动");
+  await cdp.evaluate('window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }))');
+  await stopped();
+  await mouse("mouseReleased", down);
+  assert.deepEqual(await favoriteIds(), original, "取消不能留下临时顺序");
+  await start(down);
+  await waitFor(async () => await scroll() > 80, "Esc 取消前已滚动");
+  await keyPair(ESCAPE_KEY);
+  await stopped();
+  await mouse("mouseReleased", down);
+  assert.deepEqual(await favoriteIds(), original, "Esc 取消恢复原顺序");
+  assert.equal((await ipcCalls("reorder_favorites")).length, 0);
 });
 
 test("收藏真实指针拖动保存完整 ID 列表并更新数字", async () => {
@@ -1722,6 +1843,59 @@ test("Task8 修复 记录与隐私保留全部控件，等待时间只在跳过�
   assert.ok(await cdp.evaluate(`${switchFor("登录凭证（JWT）")} !== null`));
 });
 
+test("来源建议与排除名单用友好名称区分同名程序，按原始标识保存和删除", async () => {
+  for (const platform of ["windows", "mac"]) {
+    await onPlatform(platform, async () => {
+      const mac = platform === "mac";
+      const scene = await openSettings("general");
+      const first = mac ? "com.test.First" : "Code.exe";
+      const second = mac ? "com.test.Second" : "notepad.exe";
+      const unknown = mac ? "org.other.Unknown" : "Other.exe";
+      const apps = [
+        { source: first, source_name: null },
+        { source: first.toUpperCase(), source_name: "Editor" },
+        { source: second, source_name: "Editor" },
+        { source: unknown, source_name: mac ? "org.other" : "exe" },
+        { source: "EXAMPLE.EXE", source_name: "Example App" },
+        { source: "app.nianlai", source_name: "Nianlai" },
+        { source: "", source_name: "Empty" },
+      ];
+      if (mac) apps.push({ source: "org.legacy.tool", source_name: "Legacy" });
+      const original = ["Example.exe", "EXAMPLE.EXE", ...(mac ? ["Legacy"] : [])];
+      await cdp.evaluate(`window.__settingsPagesTest.save("privacy", { capture: { excluded_apps: ${JSON.stringify(original)} } }, "test")`);
+      const show = async () => {
+        await cdp.evaluate(`window.__settingsPagesTest.captureScenario({ apps: ${JSON.stringify(apps)} })`);
+        await clickPage("privacy");
+        await waitFor(() => cdp.evaluate('!!document.querySelector(".suggest button")'), "最近程序");
+      };
+      await show();
+      const labels = () => cdp.evaluate('[...document.querySelectorAll(".suggest button")].map(b => b.textContent.trim())');
+      const before = await labels();
+      assert.equal(before.length, 3, "按原始 ID 忽略大小写，保留同名不同 ID，排除已有应用");
+      assert.ok(before[0].includes("Editor") && before[0].includes(first));
+      assert.ok(before[1].includes("Editor") && before[1].includes(second));
+      assert.equal(before[2], "+ " + unknown, "不猜测被截断的包名或 exe 后缀");
+      await nativeClick(".suggest button");
+      await waitFor(async () => (await labels()).length === 2, "加入后只移除对应 ID 的建议");
+      assert.deepEqual((await calls()).at(-1).update.capture.excluded_apps, [...original, first]);
+      await openSettings("general", "", scene.id);
+      await show();
+      const chips = await cdp.evaluate('[...document.querySelectorAll(".chips li")].map(li => li.textContent)');
+      assert.equal(chips.length, original.length, "旧设置的重复项只展示一次，另有一项新加入的应用");
+      assert.match(chips[0], /Example App/);
+      assert.ok(chips.at(-1).includes("Editor") && chips.at(-1).includes(first));
+      assert.ok((await labels())[0].includes(second));
+      await assertSettingsLayout(mac ? "Mac 来源应用" : "Windows 来源应用");
+      await nativeClick(".chips li:last-child button");
+      await waitFor(async () => (await labels()).length === 3, "删除后恢复建议");
+      assert.deepEqual((await calls()).at(-1).update.capture.excluded_apps, original);
+      await nativeClick(".chips li:first-child button");
+      await waitFor(async () => (await labels()).length === 4, "明确移除时解除重复 ID 的排除");
+      assert.deepEqual((await calls()).at(-1).update.capture.excluded_apps, original.slice(2));
+    });
+  }
+});
+
 test("暂停、下一次复制不记、排除程序建议与默认名单继续走真实 IPC", async () => {
   await openSettings("privacy", "recent=1");
   await waitFor(() => cdp.evaluate(`document.querySelector("form.add") && !${switchFor("暂停记录")}.disabled`), "记录状态与来源建议");
@@ -1741,7 +1915,8 @@ test("暂停、下一次复制不记、排除程序建议与默认名单继续�
   const beforeInvalid = (await calls()).length;
   await fill("form.add input", "C:\\KeePass.exe");
   await cdp.evaluate(`document.querySelector("form.add").requestSubmit()`);
-  assert.match(await cdp.evaluate(`document.querySelector("form.add")?.parentElement.textContent`), /只填程序名，比如 KeePass.exe/);
+  const mac = await cdp.evaluate('navigator.userAgent.includes("Mac")');
+  assert.match(await cdp.evaluate(`document.querySelector("form.add")?.parentElement.textContent`), mac ? /只填 App 名称或 Bundle ID，比如 1Password/ : /只填程序名，比如 KeePass\.exe/);
   assert.equal((await calls()).length, beforeInvalid, "路径不能写入排除名单");
   await fill("form.add input", "example.exe");
   await cdp.evaluate(`document.querySelector("form.add").requestSubmit()`);

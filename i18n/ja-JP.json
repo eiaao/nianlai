@@ -155,6 +155,7 @@
   "search.failed": "検索できませんでした",
   "search.none_hint": "一致する項目はありません。{key}で「{name}」のみ表示します。",
   "search.none": "一致する項目はありません。キーワードを短くするか、絞り込みを減らしてください。",
+  "search.clear_query": "キーワードを消去",
   "search.clear": "検索をクリア",
   "filter.words.text": "テキスト,文字",
   "filter.words.rich": "リッチテキスト,書式",

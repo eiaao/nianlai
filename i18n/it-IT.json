@@ -175,6 +175,7 @@
   "search.failed": "Ricerca non riuscita",
   "search.none_hint": "Nessun risultato. Premi {key} per vedere solo “{name}”.",
   "search.none": "Nessun risultato. Prova con una parola più corta o meno filtri.",
+  "search.clear_query": "Cancella parole chiave",
   "search.clear": "Cancella ricerca",
   "filter.words.text": "testo,testi",
   "filter.words.rich": "formattato,formattati",

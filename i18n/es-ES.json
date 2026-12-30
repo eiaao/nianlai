@@ -175,6 +175,7 @@
   "search.failed": "La búsqueda ha fallado",
   "search.none_hint": "Sin coincidencias. Pulsa {key} para ver solo “{name}”.",
   "search.none": "Sin coincidencias. Prueba con una palabra más corta o menos filtros.",
+  "search.clear_query": "Borrar palabras clave",
   "search.clear": "Borrar búsqueda",
   "filter.words.text": "texto,textos",
   "filter.words.rich": "enriquecido,formato",

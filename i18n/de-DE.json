@@ -175,6 +175,7 @@
   "search.failed": "Suche fehlgeschlagen",
   "search.none_hint": "Keine Treffer. Mit {key} nur {name} anzeigen.",
   "search.none": "Keine Treffer. Versuch ein kürzeres Wort oder weniger Filter.",
+  "search.clear_query": "Suchbegriffe löschen",
   "search.clear": "Suche leeren",
   "filter.words.text": "text",
   "filter.words.rich": "rich,richtext,formatiert",

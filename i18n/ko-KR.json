@@ -155,6 +155,7 @@
   "search.failed": "검색 실패",
   "search.none_hint": "일치하는 항목이 없어요. {key} 키를 누르면 “{name}”만 보여요.",
   "search.none": "일치하는 항목이 없어요. 검색어를 줄이거나 필터를 줄여 보세요.",
+  "search.clear_query": "키워드 지우기",
   "search.clear": "검색어 지우기",
   "filter.words.text": "텍스트,글",
   "filter.words.rich": "서식,서식텍스트,리치텍스트",

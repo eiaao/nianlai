@@ -175,6 +175,7 @@
   "search.failed": "A pesquisa falhou",
   "search.none_hint": "Nada encontrado. Pressione {key} para ver só {name}.",
   "search.none": "Nada encontrado. Tente uma palavra mais curta ou menos filtros.",
+  "search.clear_query": "Limpar palavras-chave",
   "search.clear": "Limpar pesquisa",
   "filter.words.text": "texto,textos",
   "filter.words.rich": "formatado,formatados,rico",

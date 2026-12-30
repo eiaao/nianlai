@@ -155,6 +155,7 @@
   "search.failed": "搜索失败",
   "search.none_hint": "没有匹配的内容。按 {key} 只看“{name}”。",
   "search.none": "没有匹配的内容，试试缩短关键词或减少筛选条件。",
+  "search.clear_query": "清空关键词",
   "search.clear": "清空搜索",
   "filter.words.text": "文本",
   "filter.words.rich": "富文本",
